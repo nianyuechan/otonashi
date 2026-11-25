@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=700,initial-scale=1">
+<title>网易云点歌 · OTONASHI</title>
+<style>
+{{.DesignCSS}}
+:root{--nt-radius:14px}
+body{width:700px;min-height:100vh}
+.nt-card{padding:14px}
+.nt-paper{display:flex;flex-direction:column;min-height:calc(100vh - 28px);padding:20px 22px 16px;overflow:hidden;backdrop-filter:none;-webkit-backdrop-filter:none}
+.nt-star{position:absolute;top:12px;width:22px;height:22px;color:var(--corner);opacity:.72;pointer-events:none;z-index:0}
+.nt-star--tl{left:14px}
+.nt-star--tr{right:14px;transform:scaleX(-1)}
+.nt-stack{position:relative;z-index:1;display:flex;flex-direction:column;flex:1;min-height:0}
+.nt-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+.nt-headline{display:flex;align-items:center;gap:14px;min-width:0}
+.nt-art{display:grid;place-items:center;width:56px;height:56px;border-radius:18px;overflow:hidden;flex:0 0 auto;
+background:var(--hero-bg);border:1px solid var(--line-strong);box-shadow:var(--hero-shadow);color:var(--accent-ink)}
+.nt-art img{display:block;width:100%;height:100%;object-fit:cover}
+.nt-art svg{width:25px;height:25px;opacity:.86}
+.nt-headcopy{min-width:0}
+.nt-kicker{display:inline-flex;align-items:center;gap:8px;font-size:10px;line-height:1;font-weight:750;letter-spacing:.16em;color:var(--accent-ink)}
+.nt-eq{display:inline-flex;align-items:flex-end;gap:2px;height:11px}
+.nt-eq i{display:block;width:2px;border-radius:2px;background:var(--accent);opacity:.85}
+.nt-eq i:nth-child(1){height:5px}.nt-eq i:nth-child(2){height:10px}.nt-eq i:nth-child(3){height:7px}.nt-eq i:nth-child(4){height:11px}
+.nt-title{margin-top:7px;font-size:25px;line-height:1.18;font-weight:820;letter-spacing:-.015em;color:var(--ink);white-space:nowrap}
+.nt-count{display:flex;align-items:flex-end;gap:7px;flex:0 0 auto;padding:7px 12px 6px;border-radius:15px;
+background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent-ink)}
+.nt-count strong{font-size:29px;line-height:.9;font-weight:840;letter-spacing:-.03em}
+.nt-count span{font-size:10px;line-height:1.1;font-weight:700;letter-spacing:.08em;opacity:.85;padding-bottom:1px}
+.nt-query-row{display:flex;align-items:center;gap:10px;margin-bottom:14px;min-width:0}
+.nt-query{max-width:440px;height:29px;padding:0 13px;font-size:11.5px;font-weight:650;letter-spacing:.02em;
+overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-query em{font-style:normal;color:var(--muted);font-weight:600;letter-spacing:.04em}
+.nt-command{margin-left:auto;flex:0 0 auto;font-size:10.5px;letter-spacing:.04em;color:var(--muted)}
+.nt-list{display:flex;flex-direction:column;gap:8px}
+.nt-track{display:flex;align-items:center;gap:12px;min-height:58px;padding:8px 12px 8px 10px;border-radius:var(--nt-radius);
+background:rgba(255,255,255,.57);border:1px solid var(--line);min-width:0}
+.nt-index{display:grid;place-items:center;width:39px;height:39px;border-radius:12px;flex:0 0 auto;
+background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent-ink);
+font-size:15px;line-height:1;font-weight:820;letter-spacing:.04em}
+.nt-copy{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+.nt-name{font-size:16px;line-height:1.22;font-weight:780;letter-spacing:-.01em;color:var(--ink);
+overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-meta{font-size:11.5px;line-height:1.25;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-duration{display:inline-flex;align-items:center;justify-content:center;min-width:56px;height:26px;padding:0 9px;
+border-radius:999px;background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink);
+font-size:11px;line-height:1;font-weight:720;letter-spacing:.04em;flex:0 0 auto}
+.nt-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:auto;padding-top:12px;
+border-top:1px solid var(--line);font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
+.nt-footer .watermark{font-weight:800;letter-spacing:.2em;color:var(--accent-ink)}
+.nt-source{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;
+background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink);
+font-size:9.5px;font-weight:700;letter-spacing:.12em;white-space:nowrap}
+.nt-source .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--dot-glow)}
+</style>
+</head>
+<body>
+<main id="ready" class="card {{.ThemeClass}} nt-card">
+  <section class="paper nt-paper">
+    <svg class="nt-star nt-star--tl" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l2.4 7.4L22 12l-7.6 2.4L12 21.8l-2.4-7.4L2 12l7.6-2.4L12 2.2z" fill="currentColor"/></svg>
+    <svg class="nt-star nt-star--tr" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l2.4 7.4L22 12l-7.6 2.4L12 21.8l-2.4-7.4L2 12l7.6-2.4L12 2.2z" fill="currentColor"/></svg>
+    <div class="nt-stack">
+      <header class="nt-header">
+        <div class="nt-headline">
+          <figure class="nt-art">
+            {{if .Cover}}<img src="{{.Cover}}" alt="">{{else}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>{{end}}
+          </figure>
+          <div class="nt-headcopy">
+            <span class="nt-kicker"><span class="nt-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>NETEASE CLOUD MUSIC</span>
+            <h1 class="nt-title">今晚，听点什么</h1>
+          </div>
+        </div>
+        <div class="nt-count"><strong>{{.Count}}</strong><span>首候选</span></div>
+      </header>
+      <div class="nt-query-row">
+        <span class="pill pill--accent nt-query"><em>关键词 ·</em>&nbsp;{{.Keyword}}</span>
+        <span class="nt-command">发送 #听1 ~ #听{{.Count}}</span>
+      </div>
+      <section class="nt-list">
+        {{range .Tracks}}
+        <article class="nt-track">
+          <span class="nt-index">{{.Index}}</span>
+          <div class="nt-copy">
+            <h2 class="nt-name">{{.Name}}</h2>
+            {{if .Subtitle}}<p class="nt-meta">{{.Subtitle}}</p>{{end}}
+          </div>
+          <span class="nt-duration">{{.Duration}}</span>
+        </article>
+        {{end}}
+      </section>
+      <footer class="nt-footer">
+        <span class="watermark">OTONASHI</span>
+        <span class="nt-source"><span class="dot"></span>NETEASE · RCONSOLE</span>
+      </footer>
+    </div>
+  </section>
+</main>
+</body>
+</html>

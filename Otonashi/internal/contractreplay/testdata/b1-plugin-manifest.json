@@ -1,0 +1,613 @@
+{
+  "suite": "otonashi-m0-contract-replay",
+  "schema_version": 1,
+  "generated_by": "otonashi M0 batch 2 static-spec plugin matrix",
+  "cases": [
+    {
+      "case_id": "b1/logier/poke/self-image-wire",
+      "profile": "b1.poke",
+      "transport": "wire",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "handlePoke"},
+          {"layer": "go-enhancement", "path": "plugins/logier/emojihub.go", "symbol": "emojiImageVerifySegment"},
+          {"layer": "doc", "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md", "symbol": "6.5 内置插件"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"emoji": {"mode": "image"}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 10
+      },
+      "expected": {
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "image", "data": {"file": "base64://iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}}]
+            },
+            "result": {"message_id": 9001}
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/logier/poke/other-target-silent",
+      "profile": "b1.poke",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "handlePoke target guard"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"emoji": {"mode": "image"}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 30
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/logier/poke/threshold-emoji-side",
+      "profile": "b1.poke",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "handlePoke emoji_rate branch"},
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "readSettings defaultEmojiRate"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": ["rand"],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "rand": [0.69],
+        "text": {"mode": "ok", "value": "hi"},
+        "emoji": {"mode": "image"},
+        "settings": {"logier.poke": {"defaults": {"emoji_rate": 0.7}}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 10
+      },
+      "expected": {
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "image", "data": {"file": "base64://iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/logier/poke/threshold-text-side",
+      "profile": "b1.poke",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "handlePoke emoji_rate branch"},
+          {"layer": "go-enhancement", "path": "plugins/logier/poke.go", "symbol": "TextProvider"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": ["rand", "text provider"],
+      "missing_fields": [],
+      "differences": [
+        {"id": "text-provider-injection", "status": "intentional-change", "reason": "Go 版通过注入 TextProvider 固定文本分支；原版依赖外部 LLM 接口，离线回放不请求网络。"}
+      ],
+      "setup": {
+        "rand": [0.9],
+        "text": {"mode": "ok", "value": "hi"},
+        "emoji": {"mode": "image"},
+        "settings": {"logier.poke": {"defaults": {"emoji_rate": 0.7}}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 10
+      },
+      "expected": {
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "hi"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/logier/poke/text-error-fallback",
+      "profile": "b1.poke",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "handlePoke text error degradation"},
+          {"layer": "go-enhancement", "path": "plugins/logier/emojihub.go", "symbol": "emojiImageVerifySegment"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": ["rand", "text provider"],
+      "missing_fields": [],
+      "differences": [
+        {"id": "text-provider-injection", "status": "intentional-change", "reason": "Go 版通过注入 TextProvider 固定失败分支；原版依赖外部 LLM 接口，离线回放不请求网络。"}
+      ],
+      "setup": {
+        "rand": [0.9],
+        "text": {"mode": "error"},
+        "emoji": {"mode": "image"},
+        "settings": {"logier.poke": {"defaults": {"emoji_rate": 0.7}}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 10
+      },
+      "expected": {
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "image", "data": {"file": "base64://iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/logier/poke/invalid-image-fallback",
+      "profile": "b1.poke",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "sendEmoji errPokeInvalidSegment"},
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "FallbackText"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": ["emoji provider invalid segment"],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"emoji": {"mode": "invalid"}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 10
+      },
+      "expected": {
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "[logier] 戳一戳表情暂时不可用"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/logier/poke/account-no-material",
+      "profile": "b1.poke",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-enhancement", "path": "plugins/logier/poke.go", "symbol": "emojiSelection.selectForAccount"},
+          {"layer": "go-enhancement", "path": "plugins/logier/poke.go", "symbol": "pokeAccountNoMaterialText"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": ["emoji account selector"],
+      "missing_fields": [],
+      "differences": [
+        {"id": "account-emoji-selector", "status": "intentional-change", "reason": "Go 增强：按账号选择 emoji provider，账号无素材时不回退默认图，也不复用临时失败文案。"}
+      ],
+      "setup": {
+        "emoji_accounts": {"10": {"mode": "none"}, "11": {"mode": "image"}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 10
+      },
+      "expected": {
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "[logier] 当前账号没有可用的表情素材"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/logier/poke/account-has-material",
+      "profile": "b1.poke",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-enhancement", "path": "plugins/logier/poke.go", "symbol": "emojiSelection.selectForAccount"},
+          {"layer": "go-enhancement", "path": "plugins/logier/emojihub.go", "symbol": "emojiImageVerifySegment"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": ["emoji account selector"],
+      "missing_fields": [],
+      "differences": [
+        {"id": "account-emoji-selector", "status": "intentional-change", "reason": "Go 增强：按账号选择 emoji provider，账号素材互不串用。"}
+      ],
+      "setup": {
+        "emoji_accounts": {"10": {"mode": "none"}, "11": {"mode": "image"}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 11,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 11
+      },
+      "expected": {
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "image", "data": {"file": "base64://iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/logier/poke/disabled-silent",
+      "profile": "b1.poke",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "handlePoke enabled guard"},
+          {"layer": "doc", "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md", "symbol": "6.3 配置读取"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"emoji": {"mode": "image"}, "settings": {"logier.poke": {"defaults": {"enabled": false}}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "notify",
+        "sub_type": "poke",
+        "group_id": 100,
+        "user_id": 20,
+        "target_id": 10
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/system/recall/master-wire",
+      "profile": "b1.system",
+      "transport": "wire",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "handleRecall"},
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "ReplyTargetID"},
+          {"layer": "doc", "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md", "symbol": "6.5 #撤回"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 51,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "222"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 20, "nickname": "master", "role": "member"}
+      },
+      "expected": {
+        "actions": [
+          {"action": "delete_msg", "params": {"message_id": 222}},
+          {"action": "delete_msg", "params": {"message_id": 51}}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/system/recall/ordinary-silent",
+      "profile": "b1.system",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "handleRecall master guard"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 52,
+        "user_id": 30,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "222"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 30, "nickname": "member", "role": "member"}
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/system/recall/no-reply-silent",
+      "profile": "b1.system",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "handleRecall reply guard"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/reply.go", "symbol": "ReplyTargetID"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 53,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#撤回"}}],
+        "sender": {"user_id": 20, "nickname": "master", "role": "member"}
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/system/recall/malformed-reply-silent",
+      "profile": "b1.system",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/reply.go", "symbol": "positiveSegmentID"},
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "handleRecall reply guard"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 54,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "abc"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 20, "nickname": "master", "role": "member"}
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/system/recall/exact-int64-wire",
+      "profile": "b1.system",
+      "transport": "wire",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "handleRecall"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/reply.go", "symbol": "exactDecimalInt64"},
+          {"layer": "go-contract", "path": "internal/adapter/onebotv11/event.go", "symbol": "decodeMessageSegments UseNumber"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 55,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": 9007199254740993}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 20, "nickname": "master", "role": "member"}
+      },
+      "expected": {
+        "actions": [
+          {"action": "delete_msg", "params": {"message_id": 9007199254740993}},
+          {"action": "delete_msg", "params": {"message_id": 55}}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/product/recall/system-with-poke",
+      "profile": "b1.product",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "handleRecall"},
+          {"layer": "go-contract", "path": "plugins/logier/poke.go", "symbol": "Descriptor priority"},
+          {"layer": "doc", "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md", "symbol": "6.5 插件共存"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}, "emoji": {"mode": "image"}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 56,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "222"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 20, "nickname": "master", "role": "member"}
+      },
+      "expected": {
+        "actions": [
+          {"action": "delete_msg", "params": {"message_id": 222}},
+          {"action": "delete_msg", "params": {"message_id": 56}}
+        ]
+      }
+    }
+  ]
+}

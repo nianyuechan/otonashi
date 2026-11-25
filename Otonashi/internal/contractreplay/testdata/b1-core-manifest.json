@@ -1,0 +1,792 @@
+{
+  "suite": "otonashi-m0-contract-replay",
+  "schema_version": 1,
+  "generated_by": "otonashi M0 batch 2 static-spec replay matrix",
+  "cases": [
+    {
+      "case_id": "b1/core/order/next-stop",
+      "profile": "core.order",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "dispatchRules"},
+          {"layer": "go-contract", "path": "internal/plugin/manager.go", "symbol": "sortPlugins"},
+          {"layer": "doc", "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md", "symbol": "6.2 dispatch 顺序与结果"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 1,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "order"}}],
+        "sender": {"user_id": 20, "nickname": "tester", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["replay.order.c.rule", "replay.order.a.rule", "replay.order.b.first"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "C"}}]
+            }
+          },
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "A"}}]
+            }
+          },
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "B1"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/accept/next-plugin",
+      "profile": "core.accept",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "dispatchAccept"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/sdk.go", "symbol": "AcceptDecision"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"settings": {"replay.accept.p1": {"defaults": {"mode": "next"}}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 2,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "accept"}}],
+        "sender": {"user_id": 20, "nickname": "tester", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["accept:replay.accept.p1", "accept:replay.accept.p2", "replay.accept.p1.rule", "replay.accept.p2.rule"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "one"}}]
+            }
+          },
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "two"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/accept/break",
+      "profile": "core.accept",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "dispatchAccept"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/sdk.go", "symbol": "AcceptBreak"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"settings": {"replay.accept.p1": {"defaults": {"mode": "break"}}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 3,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "accept"}}],
+        "sender": {"user_id": 20, "nickname": "tester", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["accept:replay.accept.p1", "replay.accept.p1.rule", "replay.accept.p2.rule"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "one"}}]
+            }
+          },
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "two"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/accept/return",
+      "profile": "core.accept",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "dispatchAccept"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/sdk.go", "symbol": "AcceptReturn"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"settings": {"replay.accept.p1": {"defaults": {"mode": "return"}}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 4,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "accept"}}],
+        "sender": {"user_id": 20, "nickname": "tester", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["accept:replay.accept.p1"]
+      }
+    },
+    {
+      "case_id": "b1/core/permission/master-allowed",
+      "profile": "core.permission",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "allowed"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/permissions.go", "symbol": "PermissionMaster"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 5,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#master"}}],
+        "sender": {"user_id": 20, "nickname": "master", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["replay.permission.master"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "master-ok"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/permission/master-denied",
+      "profile": "core.permission",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "permissionDenial"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/permissions.go", "symbol": "PermissionMaster"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 6,
+        "user_id": 30,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#master"}}],
+        "sender": {"user_id": 30, "nickname": "member", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": [],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "暂无权限，只有主人才能操作"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/permission/owner-allowed",
+      "profile": "core.permission",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "allowed"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/permissions.go", "symbol": "PermissionOwner"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 7,
+        "user_id": 40,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#owner"}}],
+        "sender": {"user_id": 40, "nickname": "owner", "role": "owner"}
+      },
+      "expected": {
+        "matched_rules": ["replay.permission.owner"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "owner-ok"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/permission/owner-denied",
+      "profile": "core.permission",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "permissionDenial"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/permissions.go", "symbol": "PermissionOwner"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 8,
+        "user_id": 30,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#owner"}}],
+        "sender": {"user_id": 30, "nickname": "member", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": [],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "暂无权限，只有群主才能操作"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/permission/admin-allowed",
+      "profile": "core.permission",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "allowed"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/permissions.go", "symbol": "PermissionAdmin"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 9,
+        "user_id": 50,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#admin"}}],
+        "sender": {"user_id": 50, "nickname": "admin", "role": "admin"}
+      },
+      "expected": {
+        "matched_rules": ["replay.permission.admin"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "admin-ok"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/permission/admin-denied",
+      "profile": "core.permission",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "permissionDenial"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/permissions.go", "symbol": "PermissionAdmin"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 10,
+        "user_id": 30,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#admin"}}],
+        "sender": {"user_id": 30, "nickname": "member", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": [],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "暂无权限，只有管理员才能操作"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/permission/private-owner-bypass",
+      "profile": "core.permission",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "permissionDenial private branch"},
+          {"layer": "go-contract", "path": "pkg/plugin/sdk/permissions.go", "symbol": "PermissionOwner"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "private",
+        "sub_type": "friend",
+        "message_id": 11,
+        "user_id": 30,
+        "group_id": 0,
+        "message": [{"type": "text", "data": {"text": "#owner"}}],
+        "sender": {"user_id": 30, "nickname": "member", "role": ""}
+      },
+      "expected": {
+        "matched_rules": ["replay.permission.owner"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "private",
+              "user_id": 30,
+              "group_id": 0,
+              "message": [{"type": "text", "data": {"text": "owner-ok"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/config/group-override",
+      "profile": "core.config",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/pluginconfig/config.go", "symbol": "Snapshot.Resolve"},
+          {"layer": "doc", "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md", "symbol": "6.3 配置层优先级"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "settings": {
+          "replay.config": {
+            "defaults": {"alpha": "default-alpha", "beta": "default-beta"},
+            "groups": {
+              "10:default": {"alpha": "account-alpha"},
+              "100": {"beta": "group-beta"},
+              "10:100": {"alpha": "account-group-alpha"}
+            }
+          }
+        }
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 12,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#config"}}],
+        "sender": {"user_id": 20, "nickname": "tester", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["replay.config.rule"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "alpha=account-group-alpha;beta=group-beta"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/config/private-default",
+      "profile": "core.config",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/pluginconfig/config.go", "symbol": "Snapshot.Resolve"},
+          {"layer": "doc", "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md", "symbol": "6.3 配置层优先级"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "settings": {
+          "replay.config": {
+            "defaults": {"alpha": "default-alpha", "beta": "default-beta"},
+            "groups": {
+              "10:default": {"alpha": "account-alpha"},
+              "100": {"beta": "group-beta"},
+              "10:100": {"alpha": "account-group-alpha"}
+            }
+          }
+        }
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "private",
+        "sub_type": "friend",
+        "message_id": 13,
+        "user_id": 30,
+        "group_id": 0,
+        "message": [{"type": "text", "data": {"text": "#config"}}],
+        "sender": {"user_id": 30, "nickname": "tester", "role": ""}
+      },
+      "expected": {
+        "matched_rules": ["replay.config.rule"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "private",
+              "user_id": 30,
+              "group_id": 0,
+              "message": [{"type": "text", "data": {"text": "alpha=default-alpha;beta=default-beta"}}]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/store/set-delete-order",
+      "profile": "core.store",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/storage/memory.go", "symbol": "Memory.Scope"},
+          {"layer": "go-contract", "path": "internal/plugin/manager.go", "symbol": "storeFor"},
+          {"layer": "doc", "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md", "symbol": "6.4 插件存储"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"seed": [{"plugin": "replay.store", "key": "seed-key", "value": "seed-value"}]},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 14,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#store"}}],
+        "sender": {"user_id": 20, "nickname": "tester", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["replay.store.rule"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "store-done"}}]
+            }
+          }
+        ],
+        "store": [
+          {"op": "get", "namespace": "yzgo:replay.store:v1", "key": "missing", "result": "not_found"},
+          {"op": "set", "namespace": "yzgo:replay.store:v1", "key": "k1", "value": "v1", "ttl_ms": 0, "result": "ok"},
+          {"op": "get", "namespace": "yzgo:replay.store:v1", "key": "k1", "value": "v1", "result": "found"},
+          {"op": "set", "namespace": "yzgo:replay.store:v1", "key": "k2", "value": "v2", "ttl_ms": 90000, "result": "ok"},
+          {"op": "delete", "namespace": "yzgo:replay.store:v1", "key": "k1", "result": "ok"},
+          {"op": "get", "namespace": "yzgo:replay.store:v1", "key": "k1", "result": "not_found"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/error/handler-failure",
+      "profile": "core.error",
+      "transport": "memory",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "record"},
+          {"layer": "go-contract", "path": "internal/plugin/manager.go", "symbol": "HandleEvent"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 15,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#error"}}],
+        "sender": {"user_id": 20, "nickname": "tester", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["replay.error.rule"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "before-error"}}]
+            }
+          }
+        ],
+        "errors": [
+          {"category": "handler.error", "plugin": "replay.error", "stage": "rule replay.error.rule"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/core/wireerror/api-retcode",
+      "profile": "core.wireerror",
+      "transport": "wire",
+      "trace": "sdk",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "internal/adapter/onebotv11/client.go", "symbol": "APIError"},
+          {"layer": "go-contract", "path": "internal/plugin/dispatch.go", "symbol": "record"},
+          {"layer": "go-contract", "path": "internal/contractreplay/runner.go", "symbol": "ClassifyError"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": ["wire_error_retcode"],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"wire_error_retcode": 100},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 16,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [{"type": "text", "data": {"text": "#wireerror"}}],
+        "sender": {"user_id": 20, "nickname": "tester", "role": "member"}
+      },
+      "expected": {
+        "matched_rules": ["replay.wireerror.rule"],
+        "actions": [
+          {
+            "action": "send_msg",
+            "params": {
+              "message_type": "group",
+              "user_id": 0,
+              "group_id": 100,
+              "message": [{"type": "text", "data": {"text": "wire-error"}}]
+            },
+            "result": {}
+          }
+        ],
+        "errors": [
+          {"category": "transport.api_error", "plugin": "replay.wireerror", "stage": "rule replay.wireerror.rule", "retcode": 100}
+        ]
+      }
+    }
+  ]
+}

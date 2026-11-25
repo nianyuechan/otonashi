@@ -1,0 +1,62 @@
+# 运行时与构建产物
+*.exe
+*.test.exe
+*.test
+*.dll
+*.log
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.prof
+*.pprof
+coverage.out
+bin/
+**/bin/
+logs/
+data/
+**/data/
+node_modules/
+.screenshots/
+results/
+
+# 本地配置与真实凭据：config.example.yaml 可以入库，带 token 的本地配置一律不入库。
+config.local.yaml
+config.local.*
+**/config.local.yaml
+**/config.local.*
+*.local.yaml
+config.yaml
+**/config.yaml
+.env
+.env.*
+!.env.example
+
+# IDE / 编辑器临时文件
+.idea/
+.vscode/
+.vs/
+*.swp
+*.swo
+.DS_Store
+
+# 内部评估、验证证据与参考源码快照：只保留在本机，不进公开仓库。
+2026-11-12/
+2026-11-13/
+docs/evidence/
+reference/
+**/reference/
+
+# 基准环境与运行产物：均由脚本重建/重采，只留本机，一律不入库。
+bench/env/
+mysy2/
+
+# Go 缓存（通常在项目目录之外，这里仅作兜底）
+gocache/
+gopath/
+gotmp/
+
+# 重复备份/临时副本，禁止随源码入库。
+AGENTS-*.md
+.gitignore-*
+.gitattributes-*

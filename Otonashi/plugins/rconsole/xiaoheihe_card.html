@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=700,initial-scale=1">
+<title>小黑盒 · OTONASHI</title>
+<style>
+{{.DesignCSS}}
+:root{--xhh-radius:14px}
+body{width:700px;min-height:100vh}
+.xhh-card{padding:14px}
+.xhh-paper{min-height:calc(100vh - 28px);padding:20px 22px 20px;overflow:hidden;backdrop-filter:none;-webkit-backdrop-filter:none}
+.xhh-star{position:absolute;top:12px;width:22px;height:22px;color:var(--corner);opacity:.72;pointer-events:none;z-index:0}
+.xhh-star--tl{left:14px}
+.xhh-star--tr{right:14px;transform:scaleX(-1)}
+.xhh-stack{position:relative;z-index:1}
+.xhh-hero{height:260px;margin:0 0 16px;border-radius:var(--xhh-radius);overflow:hidden;background:var(--hero-bg);border:1px solid var(--line-strong);box-shadow:var(--hero-shadow)}
+.xhh-hero img{display:block;width:100%;height:100%;object-fit:cover}
+.xhh-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
+margin:2px 0 13px;font-size:25px;line-height:1.3;font-weight:800;letter-spacing:-.012em;color:var(--ink)}
+.xhh-card--cover .xhh-title{-webkit-line-clamp:2;margin-top:0}
+.xhh-meta{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.xhh-meta .pill{height:28px;padding:0 12px;font-size:11.5px;line-height:1;letter-spacing:.02em;
+border-radius:999px;background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink)}
+.xhh-meta .pill--author{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-ink);font-weight:700}
+.xhh-summary{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;
+padding:14px 16px 16px;border-radius:var(--xhh-radius);background:var(--note-bg);border:1px solid var(--line);
+font-size:13.5px;line-height:1.65;color:var(--ink);opacity:.9;word-break:break-word}
+.xhh-emoji{display:inline-block;width:1.25em;height:1.25em;vertical-align:-0.22em;margin:0 1px;object-fit:contain}
+.xhh-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}
+.xhh-stat{display:flex;align-items:center;justify-content:space-between;gap:8px;
+padding:10px 12px;border-radius:var(--xhh-radius);background:var(--stat-bg);border:1px solid var(--line);min-width:0}
+.xhh-stat-copy{display:flex;flex-direction:column;gap:4px;min-width:0}
+.xhh-stat-label{font-size:10px;line-height:1;letter-spacing:.12em;color:var(--muted)}
+.xhh-stat-value{font-size:20px;line-height:1.08;font-weight:780;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xhh-stat svg{flex:none;width:24px;height:24px;color:var(--accent-ink);opacity:.9}
+.xhh-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;
+margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
+.xhh-footer .watermark{font-weight:800;letter-spacing:.2em;color:var(--accent-ink)}
+.xhh-source{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;
+background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink);
+font-size:9.5px;font-weight:700;letter-spacing:.12em;white-space:nowrap}
+.xhh-source .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--dot-glow)}
+</style>
+</head>
+<body>
+<main id="ready" class="card {{.ThemeClass}} xhh-card{{if .Cover}} xhh-card--cover{{end}}">
+  <section class="paper xhh-paper">
+    <svg class="xhh-star xhh-star--tl" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l2.4 7.4L22 12l-7.6 2.4L12 21.8l-2.4-7.4L2 12l7.6-2.4L12 2.2z" fill="currentColor"/></svg>
+    <svg class="xhh-star xhh-star--tr" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l2.4 7.4L22 12l-7.6 2.4L12 21.8l-2.4-7.4L2 12l7.6-2.4L12 2.2z" fill="currentColor"/></svg>
+    <div class="xhh-stack">
+      {{if .Cover}}<figure class="xhh-hero"><img src="{{.Cover}}" alt=""></figure>{{end}}
+      <h1 class="xhh-title">{{.Title}}</h1>
+      <div class="xhh-meta">
+        <span class="pill pill--author">作者 · {{.Author}}</span>
+        {{if .Topic}}<span class="pill">专区 · {{.Topic}}</span>{{end}}
+        {{if .Published}}<span class="pill">{{.Published}}</span>{{end}}
+      </div>
+      <section class="xhh-summary">{{range .SummaryTokens}}{{if .Emoji}}<img class="xhh-emoji" src="{{.Emoji.URL}}" alt="{{.Emoji.Alt}}">{{else}}{{.Text}}{{end}}{{end}}</section>
+      <section class="xhh-stats">
+        <article class="xhh-stat">
+          <span class="xhh-stat-copy"><span class="xhh-stat-label">点赞</span><span class="xhh-stat-value">{{.Likes}}</span></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v10H4.5A1.5 1.5 0 0 1 3 18.5v-7A1.5 1.5 0 0 1 4.5 10H7z"/><path d="M7 19.5l1.7.5h7.1a2 2 0 0 0 1.9-1.4l1.2-5.2a1.6 1.6 0 0 0-1.6-2H14V6.2a2.2 2.2 0 0 0-2.2-2.2L7 10"/></svg>
+        </article>
+        <article class="xhh-stat">
+          <span class="xhh-stat-copy"><span class="xhh-stat-label">评论</span><span class="xhh-stat-value">{{.Comments}}</span></span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        </article>
+        <article class="xhh-stat">
+          <span class="xhh-stat-copy"><span class="xhh-stat-label">收藏</span><span class="xhh-stat-value">{{.Favorites}}</span></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5h11a1.5 1.5 0 0 1 1.5 1.5v16l-7-4.2-7 4.2V5A1.5 1.5 0 0 1 6.5 3.5z"/></svg>
+        </article>
+      </section>
+      <footer class="xhh-footer">
+        <span class="watermark">OTONASHI</span>
+        <span class="xhh-source"><span class="dot"></span>HEYBOX · RCONSOLE</span>
+      </footer>
+    </div>
+  </section>
+</main>
+</body>
+</html>

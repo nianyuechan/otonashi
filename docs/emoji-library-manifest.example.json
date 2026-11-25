@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "categories": {
+    "default": ["images/poke-01.png"],
+    "阿夸": ["images/aqua-01.png", "images/aqua-02.jpg"],
+    "自定义": ["images/custom-01.gif"]
+  }
+}

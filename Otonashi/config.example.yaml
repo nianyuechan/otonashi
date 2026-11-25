@@ -1,0 +1,166 @@
+onebot:
+  url: "ws://127.0.0.1:3001/"
+  # 请在本地或通过密钥注入流程替换；绝不要提交真实 token。
+  access_token: "replace-with-onebot-access-token"
+  request_timeout: 30s
+  heartbeat_interval: 20s
+  # 单帧入站 WebSocket 读取上限（字节）；默认 16 MiB，最大 64 MiB，避免库默认 32 KiB 下大图/合并转发断连。
+  read_limit: 16777216
+  reconnect:
+    initial: 500ms
+    max: 30s
+  # 多账号模式：保留上面的单连接 url/access_token 作为缺省值，下面的条目可
+  # 覆盖自己的 url/access_token。self_id 是目标机器人账号（非 0 时连接会拒绝
+  # 其他 self_id 的事件）；default_account 是无事件上下文的主动发送默认账号。
+  # accounts 为空时仍按原来的单连接模式运行，现有配置无需修改。
+  accounts: []
+  default_account: 0
+  # 反向 WebSocket：协议端主动连入本进程。可与上面的正向连接同时使用；
+  # 留空 access_token 时复用 onebot.access_token。协议端须携带 X-Self-ID 头。
+  reverse_ws:
+    enabled: false
+    listen: "127.0.0.1:3002"
+    path: "/onebot/v11/ws"
+    access_token: ""
+  # 多账号示例（取消注释并填写 token）：
+  # accounts:
+  #   - self_id: 10001
+  #     url: "ws://127.0.0.1:3001/"
+  #     access_token: "replace-with-onebot-access-token"
+  #   - self_id: 10002
+  #     url: "ws://127.0.0.1:3002/"
+  #     access_token: "replace-with-onebot-access-token"
+  # default_account: 10001
+render:
+  url: "http://127.0.0.1:8080"
+  timeout: 15s
+  max_retries: 1
+  retry_backoff: 100ms
+  max_concurrent: 4
+  fallback_text: "图片暂时不可用"
+  # 可选；与 go-render 的 -auth-token / OTONASHI_RENDER_AUTH_TOKEN 一致时才会附带 Bearer 头。留空表示不鉴权。
+  auth_token: ""
+log:
+  level: info
+dispatch:
+  # 同时处理的事件上限；200 msg/s 设计目标下默认 256 足够，突发可调高。
+  max_concurrent: 256
+  # 等待执行的事件容量；队列满时立即拒绝并计入 DroppedCount，不阻塞 OneBot 读循环。
+  queue_size: 1024
+  # 单个事件整条 handler 链的执行上限；超时释放分区，慢渲染不能永久占住群/私聊。
+  handler_timeout: 30s
+debug:
+  # 内置调试插件默认关闭；仅在本地验证时显式开启。
+  enabled: false
+  reply: "[Otonashi] M1 调试回复"
+storage:
+  backend: sqlite
+  # 相对启动目录；在本项目 G 盘目录启动时，数据库也保存在 G 盘。
+  path: "data/plugin-state.sqlite"
+  redis:
+    addr: "127.0.0.1:6379"
+    username: ""
+    password: ""
+    db: 0
+    max_retries: 2
+    dial_timeout: 2s
+    read_timeout: 2s
+    write_timeout: 2s
+observability:
+  # 可选只读健康/状态端点；默认空串关闭。启用时只允许回环地址
+  # （127.0.0.0/8 或 ::1），如 "127.0.0.1:6061"。
+  # 环境变量 OTONASHI_STATUS_ADDR 会覆盖本字段。
+  status_addr: ""
+plugins:
+  # 按机器人账号配置主人用户 ID；默认不授予任何人主人权限。
+  masters: {}
+  # 空能力白名单表示不限制；内置调试插件使用 messages、render 和 storage。
+  allowed_capabilities: []
+  allow_users: []
+  deny_users: []
+  allow_groups: []
+  deny_groups: []
+  cooldown: 0s
+  # 可选：绝对本地表情图库根目录（目录内固定读取 manifest.json）。留空表示
+  # 默认无素材，表情命令明确说明不可用。只在启动时读取一次并生成只读快照，
+  # 更新素材需重启；不扫描目录、不访问网络、不回写配置。示例格式见
+  # docs/emoji-library-manifest.example.json。
+  emoji_library_root: ""
+  # 可选：按机器人账号（SelfID）选择独立图库根，覆盖上面的默认根。键必须是规范的
+  # 正十进制 int64（普通 YAML 的 10 与 "10" 均可），最多 16 条（显式空值也计数）；
+  # 值必须是 YAML 字符串形式的绝对本地目录。唯一空串 "" 表示该账号明确无素材，
+  # 不回落默认根、其他账号或占位图。未映射账号才使用 emoji_library_root；两者都
+  # 为空时账号无素材。各库仍只在启动时读取一次，更新素材需重启；相同规范化根
+  # 共享同一只读快照，所有实际加载快照的原始图片字节合计上限 64 MiB（默认根
+  # 也计入）。null、布尔、数字、数组/对象、带首尾空白的值都不是禁用，会整份
+  # 配置报错。
+  emoji_library_roots: {}
+  settings:
+    builtin.debug:
+      defaults:
+        note_max_bytes: 4096
+      user: {}
+      # 浅覆盖顺序：default、账号:default、群、账号:群。
+      groups: {}
+    logier.suangua:
+      defaults:
+        enabled: true
+    logier.emojihub:
+      defaults:
+        enabled: true
+        # 对应原版 Config.CustomerRate：通用仓库走自定义素材的概率。
+        custom_rate: 0
+        # 对应原版 EmojiHub.BlackList；group 为 default 或群号，
+        # Emojiindexs 字段在 Go 配置中更名为 categories。
+        blacklist:
+          - group: default
+            categories: []
+    # 卡片插画（签到、运势共用）支持两种模式：
+    # 1) 本地图库：默认扫描 ./data/illustrations 下的
+    #    jpg/jpeg/png/webp（最多 16 张/16 MiB），按账号+用户避开最近用过的
+    #    图片轮换，零网络请求，适合离线或高速出图。
+    # 2) 远程接口：remote_illustration_enabled: true 且 illustration_urls
+    #    非空时，每次签到实时请求随机图接口，由 Go 经 pluginkit 缩放并校验
+    #    后内联给 go-render；请求超时或失败自动降级到本地真实图库。
+    # 两处都为空时，卡片顶部只保留主题渐变与手账边框，不再回退任何自绘
+    #  SVG/PNG 人物图。sources 仍兼容旧配置，最多 4 条本地绝对路径 + 8 条
+    # http(s) URL。远程下载失败会短暂退避，渲染器始终 allow-network=false。
+    # allow_private_hosts 仅供本机假服务/受控内网，默认拒绝回环与私网地址。
+    # 签到头像另由 avatar_enabled 单独控制，默认 false；开启后即使只使用
+    # 本地目录插画也会自动拉取 qlogo 头像。avatar_source 缺省走 pluginkit
+    # 的 q1.qlogo.cn 640→100 回退，128 px JPEG 缓存 24 小时；自定义模板必须
+    # 且只能包含一个 {user_id} 占位符；下载失败仍回退首字占位。
+    # 详见 docs/logier-illustration-2026-11-17.md。
+    logier.illustration:
+      defaults:
+        illustration_dir: "./data/illustrations"
+        sources: []
+        illustration_urls: []
+        remote_illustration_enabled: false
+        allow_private_hosts: false
+        avatar_enabled: false
+        # avatar_source: "https://q1.qlogo.cn/g?b=qq&nk={user_id}&s=640"
+    # 自定义图片命令：整条消息文字精确等于 command 时，发送 category 的一张
+    # 本地图库图片（素材来自 plugins.emoji_library_root，不读取旧 FunctionName/
+    # imageUrls，不访问网络）。commands 原始 JSON 不得大于 32 KiB、最多 32 条，
+    # command 与 category 各 1..64 字符；不允许首尾空白、控制字符、重复命令、
+    # 未知对象字段或保留命令 "#图片指令"，任何一处不合法则整份列表失效（不半用）。
+    # 缺失 commands 或写 [] 表示当前层没有可用命令；null 会按畸形列表整份失效。
+    # commands 是数组字段，群覆盖按浅覆盖语义整体替换而不是与默认项合并。
+    # 若 command 与已注册的消息命令重名（例如 "#状态"、"早上好"），装配层会保留
+    # 内置回复、让本切片静默让行；该命令不会出现在 "#图片指令" 目录与帮助菜单。
+    logier.customapi:
+      defaults:
+        enabled: true
+        commands: []
+      user: {}
+      groups: {}
+    # R插件（rconsole）纯 Go MVP：监听 B站 BV/av/b23.tv/bili2233.cn 链接，
+    # 快路径发送简介卡片，慢路径后台下载 progressive MP4 后发送视频。
+    # send_video=false 时只发卡片；max_video_mb 默认 70，超过上限或无直链时
+    # 只补发原视频链接。卡片固定压缩到 256 KiB 内，封面最多 640px。
+    rconsole:
+      defaults:
+        enabled: true
+        send_video: true
+        max_video_mb: 70

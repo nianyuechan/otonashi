@@ -1,0 +1,423 @@
+{
+  "suite": "otonashi-m0-contract-replay",
+  "schema_version": 1,
+  "generated_by": "otonashi M0 batch 1 static-spec decoder fixtures",
+  "cases": [
+    {
+      "case_id": "decoder/group/text/exact-int64-id",
+      "profile": "decoder.static",
+      "transport": "decoder",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {
+            "layer": "go-contract",
+            "path": "internal/adapter/onebotv11/event.go",
+            "symbol": "DecodeEvent"
+          },
+          {
+            "layer": "go-contract",
+            "path": "internal/message/message.go",
+            "symbol": "Segment.Segment"
+          },
+          {
+            "layer": "doc",
+            "path": "docs/TRSS-Yunzai-Go-native-rewrite-blueprint.md",
+            "symbol": "6.1.2 field coverage"
+          }
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10001,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 9007199254740993,
+        "user_id": 20002,
+        "group_id": 30003,
+        "message": [
+          {
+            "type": "text",
+            "data": {
+              "text": "#状态"
+            }
+          }
+        ],
+        "sender": {
+          "user_id": 20002,
+          "nickname": "tester",
+          "card": "card-a",
+          "sex": "unknown",
+          "age": 20,
+          "role": "member"
+        }
+      },
+      "expected": {
+        "event": {
+          "time": 1700000000,
+          "self_id": 10001,
+          "post_type": "message",
+          "message_type": "group",
+          "sub_type": "normal",
+          "message_id": 9007199254740993,
+          "user_id": 20002,
+          "group_id": 30003,
+          "message": [
+            {
+              "type": "text",
+              "data": {
+                "text": "#状态"
+              }
+            }
+          ],
+          "sender": {
+            "user_id": 20002,
+            "nickname": "tester",
+            "card": "card-a",
+            "card_old": "",
+            "sex": "unknown",
+            "age": 20,
+            "role": "member"
+          },
+          "notice_type": "",
+          "request_type": "",
+          "meta_event_type": "",
+          "target_id": 0,
+          "operator_id": 0,
+          "flag": "",
+          "comment": "",
+          "interval": 0,
+          "status": null
+        }
+      }
+    },
+    {
+      "case_id": "decoder/private/mixed/unknown-segment",
+      "profile": "decoder.static",
+      "transport": "decoder",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {
+            "layer": "go-contract",
+            "path": "internal/adapter/onebotv11/event.go",
+            "symbol": "decodeMessageSegments"
+          },
+          {
+            "layer": "go-contract",
+            "path": "internal/message/message.go",
+            "symbol": "Segment"
+          }
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {},
+      "event": {
+        "time": 1700000001,
+        "self_id": 10001,
+        "post_type": "message",
+        "message_type": "private",
+        "sub_type": "friend",
+        "message_id": 42,
+        "user_id": 20003,
+        "message": [
+          {
+            "type": "text",
+            "data": {
+              "text": "hello"
+            }
+          },
+          {
+            "type": "image",
+            "data": {
+              "file": "fixture://image/1",
+              "url": "fixture://image/1",
+              "summary": "[图片]",
+              "big": 9007199254740995
+            }
+          },
+          {
+            "type": "mface",
+            "data": {
+              "emoji_id": "abc",
+              "emoji_package_id": 123,
+              "key": "k",
+              "extra": {
+                "nested": 1
+              }
+            }
+          },
+          {
+            "type": "at",
+            "data": {
+              "qq": "20003"
+            }
+          }
+        ],
+        "sender": {
+          "user_id": 20003,
+          "nickname": "mixed"
+        }
+      },
+      "expected": {
+        "event": {
+          "time": 1700000001,
+          "self_id": 10001,
+          "post_type": "message",
+          "message_type": "private",
+          "sub_type": "friend",
+          "message_id": 42,
+          "user_id": 20003,
+          "group_id": 0,
+          "message": [
+            {
+              "type": "text",
+              "data": {
+                "text": "hello"
+              }
+            },
+            {
+              "type": "image",
+              "data": {
+                "file": "fixture://image/1",
+                "url": "fixture://image/1",
+                "summary": "[图片]",
+                "big": 9007199254740995
+              }
+            },
+            {
+              "type": "mface",
+              "data": {
+                "emoji_id": "abc",
+                "emoji_package_id": 123,
+                "key": "k",
+                "extra": {
+                  "nested": 1
+                }
+              }
+            },
+            {
+              "type": "at",
+              "data": {
+                "qq": "20003"
+              }
+            }
+          ],
+          "sender": {
+            "user_id": 20003,
+            "nickname": "mixed",
+            "card": "",
+            "card_old": "",
+            "sex": "",
+            "age": 0,
+            "role": ""
+          },
+          "notice_type": "",
+          "request_type": "",
+          "meta_event_type": "",
+          "target_id": 0,
+          "operator_id": 0,
+          "flag": "",
+          "comment": "",
+          "interval": 0,
+          "status": null
+        }
+      }
+    },
+    {
+      "case_id": "decoder/group/malformed/empty-array",
+      "profile": "decoder.static",
+      "transport": "decoder",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {
+            "layer": "go-contract",
+            "path": "internal/adapter/onebotv11/event.go",
+            "symbol": "DecodeEvent"
+          }
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {},
+      "event": {
+        "post_type": "message",
+        "message_type": "group",
+        "self_id": 1,
+        "user_id": 2,
+        "group_id": 3,
+        "message": []
+      },
+      "expected": {
+        "event_error": "decode.message_empty"
+      }
+    },
+    {
+      "case_id": "decoder/group/malformed/non-array-message",
+      "profile": "decoder.static",
+      "transport": "decoder",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {
+            "layer": "go-contract",
+            "path": "internal/adapter/onebotv11/event.go",
+            "symbol": "decodeMessageSegments"
+          }
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {},
+      "event": {
+        "post_type": "message",
+        "message_type": "group",
+        "self_id": 1,
+        "user_id": 2,
+        "group_id": 3,
+        "message": {
+          "type": "text",
+          "data": {
+            "text": "x"
+          }
+        }
+      },
+      "expected": {
+        "event_error": "decode.segment_shape"
+      }
+    },
+    {
+      "case_id": "decoder/group/malformed/missing-message",
+      "profile": "decoder.static",
+      "transport": "decoder",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {
+            "layer": "go-contract",
+            "path": "internal/adapter/onebotv11/event.go",
+            "symbol": "DecodeEvent"
+          }
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {},
+      "event": {
+        "post_type": "message",
+        "message_type": "group",
+        "self_id": 1,
+        "user_id": 2,
+        "group_id": 3
+      },
+      "expected": {
+        "event_error": "decode.message_required"
+      }
+    },
+    {
+      "case_id": "decoder/notice/group-increase/member-identity",
+      "profile": "decoder.static",
+      "transport": "decoder",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {
+            "layer": "go-contract",
+            "path": "internal/adapter/onebotv11/event.go",
+            "symbol": "DecodeEvent notice member identity"
+          },
+          {
+            "layer": "js-static-source",
+            "path": "plugins/logier/welcome.js",
+            "symbol": "welcome notice"
+          }
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [
+        "post_type",
+        "notice_type",
+        "sub_type",
+        "member.card_old"
+      ],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {},
+      "event": {
+        "time": 1700000002,
+        "self_id": 10001,
+        "post_type": "notice",
+        "notice_type": "group_increase",
+        "sub_type": "approve",
+        "group_id": 30003,
+        "user_id": 20004,
+        "operator_id": 20005,
+        "member": {
+          "user_id": 20004,
+          "nickname": "m-nick",
+          "card": "m-card",
+          "card_old": "m-old"
+        }
+      },
+      "expected": {
+        "event": {
+          "time": 1700000002,
+          "self_id": 10001,
+          "post_type": "notice",
+          "message_type": "",
+          "sub_type": "approve",
+          "message_id": 0,
+          "user_id": 20004,
+          "group_id": 30003,
+          "message": null,
+          "sender": {
+            "user_id": 20004,
+            "nickname": "m-nick",
+            "card": "m-card",
+            "card_old": "m-old",
+            "sex": "",
+            "age": 0,
+            "role": ""
+          },
+          "notice_type": "group_increase",
+          "request_type": "",
+          "meta_event_type": "",
+          "target_id": 0,
+          "operator_id": 20005,
+          "flag": "",
+          "comment": "",
+          "interval": 0,
+          "status": null
+        }
+      }
+    }
+  ]
+}

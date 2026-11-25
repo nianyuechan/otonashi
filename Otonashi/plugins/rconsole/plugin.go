@@ -1,0 +1,1110 @@
+package rconsole
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"log/slog"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+)
+
+const (
+	PluginID       = "rconsole"
+	PluginVersion  = "0.1.0"
+	PluginPriority = 4500
+
+	helpRuleID = "rconsole.help"
+	linkRuleID = "rconsole.bili_link"
+	xhhRuleID  = "rconsole.xhh_link"
+
+	neteasePickRuleID   = "rconsole.netease_pick"
+	neteaseListenRuleID = "rconsole.netease_listen"
+	neteasePlayRuleID   = "rconsole.netease_play"
+
+	defaultQueueSize = 64
+	defaultWorkers   = 2
+	cooldownPeriod   = 10 * time.Second
+	metadataTimeout  = 10 * time.Second
+	coverTimeout     = 4 * time.Second
+	cardCacheTTL     = 10 * time.Minute
+
+	neteaseSelectionTTL  = 5 * time.Minute
+	neteaseCardBase      = 300
+	neteaseTrackHeight   = 60
+	neteaseMaxCardHeight = neteaseCardBase + neteaseMaxCandidates*neteaseTrackHeight
+
+	xhhCardBase            = 273
+	xhhCoverExtra          = 276
+	xhhTitleLineHeight     = 33
+	xhhSummaryLineHeight   = 23
+	xhhSummaryUnitsPerLine = 42
+)
+
+//go:embed card.html
+var cardHTML []byte
+
+//go:embed xiaoheihe_card.html
+var xhhCardHTML []byte
+
+//go:embed netease_card.html
+var neteaseCardHTML []byte
+
+// Options injects test seams. Zero values use the process-wide pooled HTTP
+// client, api.bilibili.com/api.xiaoheihe.cn/music.163.com, the OS temp
+// directory, two workers and a 64-job queue.
+type Options struct {
+	HTTPClient      *http.Client
+	APIBase         string
+	XHHAPIBase      string
+	NeteaseAPIBase  string
+	XHHImageFetcher XHHImageFetcher
+	// XHHEmojiFetcher is the emoji-only test seam. Production uses the 512 KiB
+	// capped downloader; the host allowlist is enforced before either path.
+	XHHEmojiFetcher XHHImageFetcher
+	// XHHEmojiCatalogURL optionally points at a public JSON emoji catalog. The
+	// built-in official table remains the offline fallback.
+	XHHEmojiCatalogURL string
+	TempDir            string
+	Logger             *slog.Logger
+	Now                func() time.Time
+	QueueSize          int
+	Workers            int
+}
+
+type plugin struct {
+	options  Options
+	logger   *slog.Logger
+	http     *http.Client
+	bili     *biliClient
+	xhh      *xhhClient
+	netease  *neteaseClient
+	resolver *shortResolver
+	now      func() time.Time
+	tempDir  string
+
+	template    *sdk.HTMLTemplate
+	cardOptions pluginkit.CardOptions
+	cardOnce    sync.Once
+	card        *pluginkit.CardRenderer
+	cardErr     error
+
+	xhhTemplate     *sdk.HTMLTemplate
+	neteaseTemplate *sdk.HTMLTemplate
+
+	cacheOnce sync.Once
+	cardCache *pluginkit.Loader
+
+	startMu     sync.Mutex
+	ctx         context.Context
+	cancel      context.CancelFunc
+	started     bool
+	workers     sync.WaitGroup
+	jobs        chan videoJob
+	galleryJobs chan galleryJob
+
+	cooldownMu sync.Mutex
+	cooldowns  map[string]time.Time
+
+	setupErr error
+}
+
+type cardData struct {
+	Title     string
+	Owner     string
+	Desc      string
+	BVID      string
+	PageLabel string
+	URL       string
+	Published string
+	Cover     template.URL
+	Views     string
+	Likes     string
+	Coins     string
+	Favorites string
+	Shares    string
+	Replies   string
+	Duration  string
+
+	Online      bool
+	OnlineTotal string
+	OnlineCount string
+
+	ThemeClass string
+	DesignCSS  template.CSS
+	Corners    template.HTML
+}
+
+type xhhCardData struct {
+	Title         string
+	Author        string
+	Topic         string
+	Published     string
+	Summary       string
+	SummaryTokens []xhhSummaryToken
+	URL           string
+	LinkID        string
+	Cover         template.URL
+	Likes         string
+	Comments      string
+	Favorites     string
+
+	ThemeClass string
+	DesignCSS  template.CSS
+}
+
+type xhhSummaryToken struct {
+	Text  string
+	Emoji *xhhEmojiToken
+}
+
+type xhhEmojiToken struct {
+	URL template.URL
+	Alt string
+}
+
+type galleryJob struct {
+	sender   sdk.Sender
+	outgoing sdk.Outgoing
+	title    string
+	urls     []string
+	selfID   int64
+	linkID   string
+}
+
+// cachedCard keeps the already-compressed bytes, not the HTML or the render
+// request, so concurrent groups share one screenshot and one JPEG conversion.
+type cachedCard struct {
+	Format string `json:"format"`
+	Data   []byte `json:"data"`
+}
+
+// New constructs the R plugin. Embedded-template and API-base failures are
+// carried to Register, so application startup fails before traffic is accepted
+// instead of discovering a broken card on the first link.
+func New(options Options) sdk.Plugin {
+	if options.HTTPClient == nil {
+		options.HTTPClient = pluginkit.HTTPClient()
+	}
+	if options.APIBase == "" {
+		options.APIBase = "https://api.bilibili.com"
+	}
+	if options.XHHAPIBase == "" {
+		options.XHHAPIBase = "https://api.xiaoheihe.cn"
+	}
+	if options.Logger == nil {
+		options.Logger = slog.Default()
+	}
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	if options.QueueSize <= 0 {
+		options.QueueSize = defaultQueueSize
+	}
+	if options.Workers <= 0 {
+		options.Workers = defaultWorkers
+	}
+	tempDir := options.TempDir
+	if tempDir == "" {
+		tempDir = os.TempDir()
+	}
+	instance := &plugin{
+		options: options, logger: options.Logger, http: options.HTTPClient,
+		now: options.Now, tempDir: tempDir,
+		cardOptions: pluginkit.CardOptions{Width: pluginkit.DefaultCardWidth, Height: 730, Timeout: 12 * time.Second,
+			// The cover is an inline data URI, so DOMContentLoaded is enough: the
+			// image is decoded from memory and no network asset remains. Waiting for
+			// document "complete" adds 70-100 ms on this 700x730 template without
+			// improving fidelity.
+			WaitUntil: "dom_content_loaded"},
+		jobs:        make(chan videoJob, options.QueueSize),
+		galleryJobs: make(chan galleryJob, options.QueueSize),
+		cooldowns:   make(map[string]time.Time),
+	}
+	parsed, err := sdk.ParseHTMLTemplate("rconsole.card", string(cardHTML))
+	if err != nil {
+		instance.setupErr = err
+	} else {
+		instance.template = parsed
+	}
+	parsedXhh, err := sdk.ParseHTMLTemplate("rconsole.xiaoheihe", string(xhhCardHTML))
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	} else {
+		instance.xhhTemplate = parsedXhh
+	}
+	parsedNetease, err := sdk.ParseHTMLTemplate("rconsole.netease", string(neteaseCardHTML))
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	} else {
+		instance.neteaseTemplate = parsedNetease
+	}
+	client, err := newBiliClient(options.HTTPClient, options.APIBase, options.Now)
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	}
+	instance.bili = client
+	xhhClient, err := newXhhClient(options.HTTPClient, options.XHHAPIBase, options.Now)
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	}
+	if xhhClient != nil {
+		xhhClient.emojiCatalogURL = strings.TrimSpace(options.XHHEmojiCatalogURL)
+	}
+	instance.xhh = xhhClient
+	neteaseClient, err := newNeteaseClient(options.HTTPClient, options.NeteaseAPIBase, options.Now)
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	}
+	instance.netease = neteaseClient
+	instance.resolver = newShortResolver(options.HTTPClient)
+	return instance
+}
+
+func (p *plugin) Descriptor() sdk.Descriptor {
+	return sdk.Descriptor{
+		ID: PluginID, Version: PluginVersion, Priority: PluginPriority,
+		Description: "B站视频、小黑盒帖子链接解析与网易云公开点歌",
+		Events:      []string{"message"},
+		Capabilities: []sdk.Capability{
+			sdk.CapabilityMessages, sdk.CapabilityRender, sdk.CapabilityStorage,
+		},
+	}
+}
+
+func (p *plugin) Register(router sdk.Router) error {
+	if p.setupErr != nil {
+		return p.setupErr
+	}
+	if p.template == nil || p.bili == nil || p.xhh == nil || p.xhhTemplate == nil ||
+		p.netease == nil || p.neteaseTemplate == nil || p.resolver == nil {
+		return errors.New("rconsole: plugin is not initialized")
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: helpRuleID, Event: "message",
+		Description: "查看 R 插件功能说明",
+		Pattern:     `^#?(R帮助|r帮助|R菜单|r菜单)$`,
+	}, p.handleHelp); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: neteasePickRuleID, Event: "message",
+		Description: "搜索网易云公开音乐并生成点歌候选卡片",
+		Pattern:     `^#?(点歌|网易云点歌)\s*(.+)$`,
+	}, p.handleNeteasePick); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: neteaseListenRuleID, Event: "message",
+		Description: "按候选编号试听当前会话的网易云歌曲",
+		Pattern:     `^#?听\s*([1-9][0-9]*)$`,
+	}, p.handleNeteaseListen); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: neteasePlayRuleID, Event: "message",
+		Description: "搜索网易云音乐并直接播放第一首可用曲目",
+		Pattern:     `^#?播放\s*(.+)$`,
+	}, p.handleNeteasePlay); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: xhhRuleID, Event: "message",
+		Description: "自动解析小黑盒帖子链接并回复简介卡片",
+		Pattern:     `(?i)(xiaoheihe\.cn|heybox\.cn)`,
+	}, p.handleXiaoheiheMessage); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: linkRuleID, Event: "message",
+		Description: "自动解析 B站链接并回复简介卡片",
+		Pattern:     `(?i)(b23\.tv|bili2233\.cn|bilibili\.com/video|BV[0-9A-Za-z]{10}|\bav[0-9]{1,12}\b)`,
+	}, p.handleMessage); err != nil {
+		return err
+	}
+	// A QQ share card carries its URL inside a json segment, so the text-only
+	// rule pattern cannot see it. The accept hook runs before ordinary rules
+	// and returns AcceptReturn only after this plugin actually handled the
+	// event; unrelated json segments fall through untouched.
+	return router.Accept(p.acceptJSONCard)
+}
+
+func (p *plugin) Start(ctx context.Context) error {
+	p.startMu.Lock()
+	defer p.startMu.Unlock()
+	if p.started {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p.ctx, p.cancel = context.WithCancel(ctx)
+	p.started = true
+	for index := 0; index < p.options.Workers; index++ {
+		p.workers.Add(1)
+		go p.worker()
+	}
+	return nil
+}
+
+func (p *plugin) Stop(ctx context.Context) error {
+	p.startMu.Lock()
+	if !p.started {
+		p.startMu.Unlock()
+		return nil
+	}
+	p.started = false
+	cancel := p.cancel
+	p.cancel = nil
+	p.startMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	done := make(chan struct{})
+	go func() {
+		p.workers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		p.drainJobs()
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// drainJobs discards work that was queued but not started before shutdown. A
+// plugin generation must not replay stale senders into a later Start.
+func (p *plugin) drainJobs() {
+	for {
+		select {
+		case <-p.jobs:
+		default:
+			for {
+				select {
+				case <-p.galleryJobs:
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+func (p *plugin) worker() {
+	defer p.workers.Done()
+	for {
+		p.startMu.Lock()
+		ctx := p.ctx
+		p.startMu.Unlock()
+		if ctx == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case job := <-p.jobs:
+			p.deliverVideo(ctx, job)
+		case job := <-p.galleryJobs:
+			p.deliverGallery(ctx, job)
+		}
+	}
+}
+
+func (p *plugin) handleHelp(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil || c.Sender == nil {
+		return sdk.Next, nil
+	}
+	config := readSettings(c.Config)
+	if !config.Enabled {
+		return sdk.Next, nil
+	}
+	_, err := c.Reply(ctx, sdk.Text(helpText))
+	return sdk.Stop, err
+}
+
+func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil || c.Sender == nil || c.Render == nil {
+		return sdk.Next, nil
+	}
+	event := c.Event
+	if event.PostType != "message" || (event.MessageType != "group" && event.MessageType != "private") {
+		return sdk.Next, nil
+	}
+	if event.UserID <= 0 || event.SelfID <= 0 || event.UserID == event.SelfID {
+		return sdk.Next, nil
+	}
+	if event.MessageType == "group" && event.GroupID <= 0 {
+		return sdk.Next, nil
+	}
+	config := readSettings(c.Config)
+	if !config.Enabled {
+		return sdk.Next, nil
+	}
+	refs := parseVideoRefsFromSegments(event.Message)
+	if len(refs) == 0 {
+		return sdk.Next, nil
+	}
+	if !p.allowCooldown(cooldownKey(c)) {
+		return sdk.Stop, nil
+	}
+	ref := refs[0]
+	if ref.isShort() {
+		resolved, err := p.resolver.resolve(ctx, ref)
+		if err != nil {
+			p.logger.Warn("rconsole short link failed", "account", accountID(c), "error", err)
+			if _, sendErr := c.Reply(ctx, sdk.Text("B站短链解析失败，请直接发送视频 BV 号或完整链接。")); sendErr != nil {
+				return sdk.Stop, sendErr
+			}
+			return sdk.Stop, nil
+		}
+		ref = resolved
+	}
+	account := accountID(c)
+	p.bili.bindStore(c.Store)
+	metadataCtx, cancel := context.WithTimeout(ctx, metadataTimeout)
+	meta, err := p.bili.metadata(metadataCtx, account, ref)
+	cancel()
+	if err != nil {
+		p.logger.Warn("rconsole metadata failed", "account", account, "video", ref.key(), "error", err)
+		fallback := "B站视频解析失败，已保留原链接：\n" + ref.URL
+		if _, sendErr := c.Reply(ctx, sdk.Text(fallback)); sendErr != nil {
+			return sdk.Stop, sendErr
+		}
+		return sdk.Stop, nil
+	}
+	if meta.CID > 0 {
+		onlineCtx, onlineCancel := context.WithTimeout(ctx, onlineTimeout)
+		viewers, onlineErr := p.bili.onlineTotal(onlineCtx, meta.BVID, meta.CID)
+		onlineCancel()
+		if onlineErr == nil {
+			meta.Online = &viewers
+		}
+	}
+	fallback := videoFallback(meta)
+	result := p.renderCard(ctx, c.Store, c.Render, account, meta, fallback)
+	var segments []sdk.Segment
+	if result.Image {
+		segments = append(segments, result.Segment)
+	} else {
+		text := result.Text
+		if text == "" {
+			text = fallback
+		}
+		segments = append(segments, sdk.Text(text))
+	}
+	if _, err := c.Reply(ctx, segments...); err != nil {
+		return sdk.Stop, fmt.Errorf("rconsole: send card: %w", err)
+	}
+	if config.SendVideo {
+		job := videoJob{
+			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
+			meta: meta, maxBytes: config.MaxVideoMB << 20,
+		}
+		if !p.enqueue(job) {
+			p.logger.Warn("rconsole video queue full or stopped", "account", account, "video", meta.BVID)
+		}
+	}
+	return sdk.Stop, nil
+}
+
+func (p *plugin) handleXiaoheiheMessage(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil || c.Sender == nil {
+		return sdk.Next, nil
+	}
+	event := c.Event
+	if event.PostType != "message" || (event.MessageType != "group" && event.MessageType != "private") {
+		return sdk.Next, nil
+	}
+	if event.UserID <= 0 || event.SelfID <= 0 || event.UserID == event.SelfID {
+		return sdk.Next, nil
+	}
+	if event.MessageType == "group" && event.GroupID <= 0 {
+		return sdk.Next, nil
+	}
+	config := readSettings(c.Config)
+	if !config.Enabled {
+		return sdk.Next, nil
+	}
+	refs := parseXiaoheiheRefsFromSegments(event.Message)
+	if len(refs) == 0 {
+		return sdk.Next, nil
+	}
+	if !p.allowCooldown(cooldownKey(c) + ":xhh") {
+		return sdk.Stop, nil
+	}
+	ref := refs[0]
+	account := accountID(c)
+	p.xhh.bindStore(c.Store)
+	apiCtx, cancel := context.WithTimeout(ctx, xhhAPITimeout)
+	meta, err := p.xhh.metadata(apiCtx, account, ref)
+	cancel()
+	if err != nil {
+		p.logger.Warn("rconsole Heybox metadata failed", "account", account, "link", ref.ID, "error", err)
+		fallback := "小黑盒帖子解析失败，已保留原链接：\n" + ref.URL
+		if _, sendErr := c.Reply(ctx, sdk.Text(fallback)); sendErr != nil {
+			return sdk.Stop, sendErr
+		}
+		return sdk.Stop, nil
+	}
+	fallback := xhhFallback(meta)
+	result := p.renderXhhCard(ctx, c.Store, c.Render, account, meta, fallback)
+	var segments []sdk.Segment
+	if result.Image {
+		segments = append(segments, result.Segment)
+	} else {
+		text := result.Text
+		if text == "" {
+			text = fallback
+		}
+		segments = append(segments, sdk.Text(text))
+	}
+	if _, err := c.Reply(ctx, segments...); err != nil {
+		return sdk.Stop, fmt.Errorf("rconsole: send Heybox card: %w", err)
+	}
+	if len(meta.Images) > 1 {
+		urls := meta.Images
+		if len(urls) > xhhGalleryMaxImages {
+			urls = urls[:xhhGalleryMaxImages]
+		}
+		job := galleryJob{
+			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
+			title: meta.Title, urls: urls, selfID: event.SelfID, linkID: meta.LinkID,
+		}
+		if !p.enqueueGallery(job) {
+			p.logger.Warn("rconsole Heybox gallery queue full or stopped", "account", account, "link", meta.LinkID)
+		}
+	}
+	return sdk.Stop, nil
+}
+
+func (p *plugin) enqueueGallery(job galleryJob) bool {
+	p.startMu.Lock()
+	ctx := p.ctx
+	p.startMu.Unlock()
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case p.galleryJobs <- job:
+		return true
+	case <-ctx.Done():
+		return false
+	default:
+		return false
+	}
+}
+
+func (p *plugin) enqueue(job videoJob) bool {
+	p.startMu.Lock()
+	ctx := p.ctx
+	p.startMu.Unlock()
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case p.jobs <- job:
+		return true
+	case <-ctx.Done():
+		return false
+	default:
+		return false
+	}
+}
+
+func (p *plugin) cardRenderer(renderer sdk.Renderer) (*pluginkit.CardRenderer, error) {
+	p.cardOnce.Do(func() {
+		p.card, p.cardErr = pluginkit.NewCardRendererFromTemplate(renderer, p.template, p.cardOptions)
+	})
+	return p.card, p.cardErr
+}
+
+func (p *plugin) xhhCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
+	if renderer == nil {
+		return nil, sdk.ErrRenderUnavailable
+	}
+	if height <= 0 {
+		height = xhhCardBase
+	}
+	return pluginkit.NewCardRendererFromTemplate(renderer, p.xhhTemplate, pluginkit.CardOptions{
+		Width: pluginkit.DefaultCardWidth, Height: height,
+		Timeout: 12 * time.Second, WaitUntil: "dom_content_loaded",
+	})
+}
+
+func (p *plugin) bindCardCache(store sdk.KVStore) {
+	p.cacheOnce.Do(func() {
+		p.cardCache = pluginkit.NewLoader(store, cardCacheTTL)
+	})
+}
+
+// cacheRenderedCard writes the successful payload before the single-flight
+// waiter is released. The loader also writes after returning, but this earlier
+// write closes the tiny window where a late caller could start a second render
+// between the flight teardown and the loader's cache write.
+func cacheRenderedCard(ctx context.Context, store sdk.KVStore, key string, payload []byte, cacheable bool) {
+	if !cacheable || store == nil || len(payload) == 0 {
+		return
+	}
+	_ = store.Set(ctx, key, payload, cardCacheTTL)
+}
+
+// renderCard coalesces successful card pipelines, not just Bilibili metadata:
+// concurrent groups posting the same video share one cover download, one HTML
+// render and one JPEG compression. A cover download failure deliberately
+// bypasses the KV cache so a placeholder card cannot be cached for ten minutes.
+func (p *plugin) renderCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta videoMeta, fallback string) pluginkit.CardResult {
+	card, err := p.cardRenderer(renderer)
+	if err != nil {
+		return pluginkit.CardResult{Text: fallback, Err: err}
+	}
+	data := buildCardData(meta)
+	p.bindCardCache(store)
+	videoKey := meta.BVID
+	if videoKey == "" {
+		videoKey = strconv.FormatInt(meta.AID, 10)
+	}
+	cacheKey := fmt.Sprintf("rconsole:card:v9:%d:%s:%d", account, videoKey, meta.Page)
+	if meta.Online != nil {
+		cacheKey += fmt.Sprintf(":online:%d:%d", meta.Online.Total, meta.Online.Count)
+	}
+
+	coverFailed := false
+	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
+		if data.Cover != "" {
+			coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
+			uri, coverErr := pluginkit.CoverDataURI(coverCtx, p.http, string(data.Cover), pluginkit.DefaultCoverMaxWidth)
+			coverCancel()
+			if coverErr != nil {
+				coverFailed = true
+				data.Cover = ""
+				p.logger.Warn("rconsole cover failed", "account", account, "video", videoKey, "error", coverErr)
+			} else {
+				data.Cover = template.URL(uri)
+			}
+		}
+		payload, renderErr := p.renderCardPayload(loadCtx, card, data, fallback)
+		if renderErr == nil {
+			cacheRenderedCard(loadCtx, store, cacheKey, payload, !coverFailed)
+		}
+		return payload, renderErr
+	}, func([]byte) bool {
+		return !coverFailed
+	})
+	if err != nil {
+		return pluginkit.CardResult{Text: fallback, Err: err}
+	}
+	return decodeCardPayload(payload, fallback)
+}
+
+// renderXhhCard mirrors the Bilibili pipeline, but picks a different viewport
+// when a cover exists. A failed cover download is not cached, so a later retry
+// can recover the visual card instead of serving a text-only variant for ten
+// minutes.
+func (p *plugin) renderXhhCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta xhhMeta, fallback string) pluginkit.CardResult {
+	if renderer == nil {
+		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}
+	}
+	data := buildXhhCardData(meta)
+	p.bindCardCache(store)
+	cacheKey := fmt.Sprintf("rconsole:xhh:card:v3:%d:%s", account, meta.LinkID)
+	coverFailed := false
+	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
+		hasCover := data.Cover != ""
+		if hasCover {
+			coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
+			uri, coverErr := p.xhhCoverDataURI(coverCtx, string(data.Cover))
+			coverCancel()
+			if coverErr != nil {
+				coverFailed = true
+				hasCover = false
+				data.Cover = ""
+				p.logger.Warn("rconsole Heybox cover failed", "account", account, "link", meta.LinkID, "error", coverErr)
+			} else {
+				data.Cover = template.URL(uri)
+			}
+		}
+		emojiURIs := p.xhhEmojiDataURIs(loadCtx, account, data.Summary, meta.EmojiMap)
+		data.SummaryTokens = xhhSummaryTokens(data.Summary, emojiURIs)
+		card, cardErr := p.xhhCardRenderer(renderer, xhhCardHeight(data, hasCover))
+		if cardErr != nil {
+			return nil, cardErr
+		}
+		payload, renderErr := p.renderXhhCardPayload(loadCtx, card, data, fallback)
+		if renderErr == nil {
+			cacheRenderedCard(loadCtx, store, cacheKey, payload, !coverFailed)
+		}
+		return payload, renderErr
+	}, func([]byte) bool {
+		return !coverFailed
+	})
+	if err != nil {
+		return pluginkit.CardResult{Text: fallback, Err: err}
+	}
+	return decodeCardPayload(payload, fallback)
+}
+
+func (p *plugin) renderXhhCardPayload(ctx context.Context, card *pluginkit.CardRenderer, data xhhCardData, fallback string) ([]byte, error) {
+	result := card.Render(ctx, data, fallback)
+	if !result.Image {
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		return nil, errors.New("rconsole: Heybox card renderer returned text")
+	}
+	decoded, format, err := pluginkit.DecodeCardBytes(result.Segment)
+	if err != nil {
+		return nil, err
+	}
+	if len(decoded) > pluginkit.MaxCardBytes {
+		return nil, errors.New("rconsole: rendered Heybox card exceeds the OneBot image budget")
+	}
+	return json.Marshal(cachedCard{Format: format, Data: decoded})
+}
+
+func (p *plugin) renderCardPayload(ctx context.Context, card *pluginkit.CardRenderer, data cardData, fallback string) ([]byte, error) {
+	result := card.Render(ctx, data, fallback)
+	if !result.Image {
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		return nil, errors.New("rconsole: card renderer returned text")
+	}
+	decoded, format, err := pluginkit.DecodeCardBytes(result.Segment)
+	if err != nil {
+		return nil, err
+	}
+	if len(decoded) > pluginkit.MaxCardBytes {
+		return nil, errors.New("rconsole: rendered card exceeds the OneBot image budget")
+	}
+	return json.Marshal(cachedCard{Format: format, Data: decoded})
+}
+
+func decodeCardPayload(payload []byte, fallback string) pluginkit.CardResult {
+	var cached cachedCard
+	if err := json.Unmarshal(payload, &cached); err != nil {
+		return pluginkit.CardResult{Text: fallback, Err: err}
+	}
+	if len(cached.Data) == 0 || len(cached.Data) > pluginkit.MaxCardBytes {
+		return pluginkit.CardResult{Text: fallback, Err: errors.New("rconsole: cached card has an invalid size")}
+	}
+	segment := sdk.ImagePNG(cached.Data)
+	if cached.Format == "jpeg" {
+		segment = sdk.ImageJPEG(cached.Data)
+	}
+	return pluginkit.CardResult{Segment: segment, Image: true}
+}
+
+func (p *plugin) allowCooldown(key string) bool {
+	now := p.now()
+	p.cooldownMu.Lock()
+	defer p.cooldownMu.Unlock()
+	if until, exists := p.cooldowns[key]; exists && now.Before(until) {
+		return false
+	}
+	p.cooldowns[key] = now.Add(cooldownPeriod)
+	if len(p.cooldowns) > 512 {
+		for candidate, until := range p.cooldowns {
+			if now.After(until) {
+				delete(p.cooldowns, candidate)
+			}
+		}
+	}
+	return true
+}
+
+func (p *plugin) acceptJSONCard(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision, error) {
+	if c == nil || c.Event == nil || c.Sender == nil {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if !hasJSONSegment(c.Event.Message) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	// Route by the host actually present in the card. Checking Heybox first
+	// keeps the two parsers from both claiming a card that happens to carry
+	// several unrelated URL fields.
+	if refs := parseXiaoheiheRefsFromSegments(c.Event.Message); len(refs) > 0 {
+		result, err := p.handleXiaoheiheMessage(ctx, c)
+		if err != nil {
+			return sdk.AcceptNextPlugin, err
+		}
+		if result == sdk.Stop {
+			return sdk.AcceptReturn, nil
+		}
+	}
+	result, err := p.handleMessage(ctx, c)
+	if err != nil {
+		return sdk.AcceptNextPlugin, err
+	}
+	if result == sdk.Stop {
+		return sdk.AcceptReturn, nil
+	}
+	return sdk.AcceptNextPlugin, nil
+}
+
+func hasJSONSegment(segments []sdk.Segment) bool {
+	for _, segment := range segments {
+		if strings.EqualFold(strings.TrimSpace(segment.Type), "json") {
+			return true
+		}
+	}
+	return false
+}
+
+func accountID(c *sdk.Context) int64 {
+	if c == nil {
+		return 0
+	}
+	if c.Runtime.AccountID > 0 {
+		return c.Runtime.AccountID
+	}
+	if c.Event != nil {
+		return c.Event.SelfID
+	}
+	return 0
+}
+
+func cooldownKey(c *sdk.Context) string {
+	if c == nil || c.Event == nil {
+		return ""
+	}
+	if c.Event.MessageType == "group" {
+		return fmt.Sprintf("%d:group:%d", accountID(c), c.Event.GroupID)
+	}
+	return fmt.Sprintf("%d:private:%d", accountID(c), c.Event.UserID)
+}
+
+func outgoingFor(event *sdk.Event, accountID int64, segments []sdk.Segment) sdk.Outgoing {
+	if event == nil {
+		return sdk.Outgoing{Message: segments, AccountID: accountID}
+	}
+	if event.MessageType == "group" {
+		return sdk.Outgoing{MessageType: "group", GroupID: event.GroupID, Message: segments, AccountID: accountID}
+	}
+	return sdk.Outgoing{MessageType: "private", UserID: event.UserID, Message: segments, AccountID: accountID}
+}
+
+func buildCardData(meta videoMeta) cardData {
+	pageLabel := "P1"
+	if meta.Page > 1 {
+		pageLabel = "P" + strconv.Itoa(meta.Page)
+	}
+	desc := strings.TrimSpace(meta.Desc)
+	if desc == "" {
+		desc = "（暂无简介）"
+	}
+	if utf8.RuneCountInString(desc) > 120 {
+		desc = string([]rune(desc)[:120]) + "…"
+	}
+	published := "日期未公开"
+	if meta.PubDate > 0 {
+		published = time.Unix(meta.PubDate, 0).Format("2006.01.02")
+	}
+	onlineTotal, onlineCount := "", ""
+	if meta.Online != nil {
+		onlineTotal = formatCount(meta.Online.Total)
+		onlineCount = formatCount(meta.Online.Count)
+	}
+	return cardData{
+		Title: meta.Title, Owner: meta.Owner, Desc: desc,
+		BVID: meta.BVID, PageLabel: pageLabel, URL: meta.URL, Published: published,
+		Cover: template.URL(meta.Cover),
+		Views: formatCount(meta.Stats.View), Likes: formatCount(meta.Stats.Like),
+		Coins: formatCount(meta.Stats.Coin), Favorites: formatCount(meta.Stats.Favorite),
+		Shares:   formatCount(meta.Stats.Share),
+		Replies:  formatCount(meta.Stats.Reply),
+		Duration: formatDuration(meta.Duration),
+		Online:   meta.Online != nil, OnlineTotal: onlineTotal, OnlineCount: onlineCount,
+		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
+		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		Corners:    template.HTML(pluginkit.JournalCornersHTML()),
+	}
+}
+
+func buildXhhCardData(meta xhhMeta) xhhCardData {
+	title := strings.TrimSpace(meta.Title)
+	if title == "" {
+		title = "小黑盒帖子"
+	}
+	summary := strings.TrimSpace(meta.Summary)
+	if summary == "" {
+		summary = "（暂无正文摘要）"
+	}
+	published := ""
+	if meta.PublishTime != "" && meta.PublishTime != "日期未公开" {
+		published = meta.PublishTime + " 发布"
+	}
+	return xhhCardData{
+		Title: title, Author: meta.Author, Topic: meta.Topic, Published: published,
+		Summary: summary, SummaryTokens: xhhSummaryTokens(summary, nil),
+		URL: meta.URL, LinkID: meta.LinkID,
+		Cover: template.URL(meta.Cover),
+		Likes: formatCount(meta.Stats.Likes), Comments: formatCount(meta.Stats.Comments),
+		Favorites:  formatCount(meta.Stats.Favorites),
+		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
+		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+	}
+}
+
+func xhhSummaryTokens(summary string, emojiURIs map[string]string) []xhhSummaryToken {
+	lexical := xhhTokenizeEmojiText(summary)
+	tokens := make([]xhhSummaryToken, 0, len(lexical))
+	for _, token := range lexical {
+		if token.Emoji {
+			if uri := emojiURIs[token.Label]; uri != "" {
+				tokens = append(tokens, xhhSummaryToken{Emoji: &xhhEmojiToken{
+					URL: template.URL(uri), Alt: token.Label,
+				}})
+				continue
+			}
+			tokens = append(tokens, xhhSummaryToken{Text: token.Label})
+			continue
+		}
+		tokens = append(tokens, xhhSummaryToken{Text: token.Text})
+	}
+	return tokens
+}
+
+func xhhCardHeight(data xhhCardData, cover bool) int {
+	titleLines := xhhEstimatedLines(data.Title, 24, 3)
+	summaryLines := xhhEstimatedSummaryLines(data.SummaryTokens, xhhSummaryUnitsPerLine, 4)
+	height := xhhCardBase + titleLines*xhhTitleLineHeight + summaryLines*xhhSummaryLineHeight
+	if cover {
+		height += xhhCoverExtra
+	}
+	return height
+}
+
+func xhhEstimatedSummaryLines(tokens []xhhSummaryToken, unitsPerLine, maxLines int) int {
+	if len(tokens) == 0 || unitsPerLine <= 0 || maxLines <= 0 {
+		return 1
+	}
+	width := 0
+	lines := 1
+	for _, token := range tokens {
+		if token.Emoji != nil {
+			if width > 0 && width+100 > unitsPerLine*100 {
+				lines++
+				width = 0
+				if lines >= maxLines {
+					return maxLines
+				}
+			}
+			width += 100
+			continue
+		}
+		for _, character := range token.Text {
+			unit := 100
+			if character < 128 {
+				unit = 55
+			}
+			if character == ' ' || character == '\n' || character == '\t' {
+				unit = 25
+			}
+			if width > 0 && width+unit > unitsPerLine*100 {
+				lines++
+				width = 0
+				if lines >= maxLines {
+					return maxLines
+				}
+			}
+			width += unit
+		}
+	}
+	return lines
+}
+
+func xhhEstimatedLines(value string, unitsPerLine, maxLines int) int {
+	if value == "" || unitsPerLine <= 0 || maxLines <= 0 {
+		return 1
+	}
+	width := 0
+	lines := 1
+	for _, character := range value {
+		unit := 100
+		if character < 128 {
+			unit = 55
+		}
+		if character == ' ' || character == '\n' || character == '\t' {
+			unit = 25
+		}
+		if width > 0 && width+unit > unitsPerLine*100 {
+			lines++
+			width = 0
+			if lines >= maxLines {
+				return maxLines
+			}
+		}
+		width += unit
+	}
+	return lines
+}
+
+func formatCount(value int64) string {
+	if value < 0 {
+		value = 0
+	}
+	switch {
+	case value >= 100_000_000:
+		return strconv.FormatFloat(float64(value)/100_000_000, 'f', 1, 64) + "亿"
+	case value >= 10_000:
+		return strconv.FormatFloat(float64(value)/10_000, 'f', 1, 64) + "万"
+	default:
+		return strconv.FormatInt(value, 10)
+	}
+}
+
+func formatDuration(seconds int64) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	hours := seconds / 3600
+	minutes := (seconds % 3600) / 60
+	remaining := seconds % 60
+	if hours > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", hours, minutes, remaining)
+	}
+	return fmt.Sprintf("%02d:%02d", minutes, remaining)
+}
+
+func videoFallback(meta videoMeta) string {
+	return fmt.Sprintf("【B站视频】%s\nUP主：%s\n播放 %s · 点赞 %s · 投币 %s · 收藏 %s · 分享 %s · 评论 %s\n链接：%s",
+		meta.Title, meta.Owner, formatCount(meta.Stats.View), formatCount(meta.Stats.Like),
+		formatCount(meta.Stats.Coin), formatCount(meta.Stats.Favorite),
+		formatCount(meta.Stats.Share), formatCount(meta.Stats.Reply), meta.URL)
+}
+
+func xhhFallback(meta xhhMeta) string {
+	topic := ""
+	if strings.TrimSpace(meta.Topic) != "" {
+		topic = "\n专区：" + meta.Topic
+	}
+	return fmt.Sprintf("【小黑盒】%s\n作者：%s%s\n点赞 %s · 评论 %s · 收藏 %s\n%s\n链接：%s",
+		meta.Title, meta.Author, topic, formatCount(meta.Stats.Likes),
+		formatCount(meta.Stats.Comments), formatCount(meta.Stats.Favorites), meta.Summary, meta.URL)
+}
+
+const helpText = `R插件（B站 · 小黑盒 · 网易云）
+· 发送 B站视频链接、BV号或 av号，自动解析并回复简介卡片
+· 支持 b23.tv / bili2233.cn 短链
+· 发送小黑盒帖子链接，或直接转发手机小黑盒 App 生成的 QQ 分享卡片，自动解析 link_id 并回复简介卡
+· 小黑盒正文摘要支持内置表情、互动数据与作者/专区信息自动提取；多图帖子先发简介卡，再合并转发前 9 张
+· B站视频不超过配置上限时后台补发视频；无直链或超限时只补原链接
+· 网易云：发送 #点歌 <关键词> 查看候选卡，再发送 #听N 试听对应曲目
+· 网易云：发送 #播放 <关键词> 搜索并直接播放第一首可用曲目；VIP/无公开直链会给出提示
+· 指令：#R帮助 / #R菜单`

@@ -1,0 +1,105 @@
+package plugin
+
+import (
+	"regexp"
+	"strings"
+
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+)
+
+// commandArbiter is a late-bound read-only view of the manager's static message
+// rules. It intentionally looks the plugin up on every call: plugins are
+// registered before the application starts dispatching, and a dynamic
+// Load/Unload must reserve or release a literal without rebuilding any injected
+// callback.
+type commandArbiter struct {
+	manager  *Manager
+	pluginID string
+}
+
+var _ sdk.CommandArbiter = commandArbiter{}
+
+// CommandArbiterFor returns a read-only arbitration view scoped to one plugin.
+// The view is live and safe to keep across dynamic plugin changes. A nil
+// manager has no arbitration source, so it returns nil.
+func (m *Manager) CommandArbiterFor(pluginID string) sdk.CommandArbiter {
+	if m == nil {
+		return nil
+	}
+	return commandArbiter{manager: m, pluginID: pluginID}
+}
+
+// CommandClaimsFor reports whether text is claimed by any other plugin's
+// registered message rule. It is the convenience form for callers that do not
+// need to retain the arbiter; use ClaimsHigherPriority for dispatch-order-local
+// arbitration.
+func (m *Manager) CommandClaimsFor(pluginID, text string) bool {
+	arbiter := m.CommandArbiterFor(pluginID)
+	return arbiter != nil && arbiter.ClaimsText(text)
+}
+
+func (m *Manager) commandArbiterFor(plugin *registeredPlugin) sdk.CommandArbiter {
+	if m == nil || plugin == nil {
+		return nil
+	}
+	return commandArbiter{manager: m, pluginID: plugin.descriptor.ID}
+}
+
+func (a commandArbiter) ClaimsText(text string) bool {
+	return a.claims(text, false)
+}
+
+func (a commandArbiter) ClaimsLiteral(command string) bool {
+	return a.claims(command, false)
+}
+
+func (a commandArbiter) ClaimsHigherPriority(text string) bool {
+	return a.claims(text, true)
+}
+
+func (a commandArbiter) claims(text string, earlierOnly bool) bool {
+	if a.manager == nil || strings.TrimSpace(text) == "" {
+		return false
+	}
+	m := a.manager
+	m.mu.RLock()
+	var self *registeredPlugin
+	for _, p := range m.plugins {
+		if p.descriptor.ID == a.pluginID {
+			self = p
+			break
+		}
+	}
+	if earlierOnly && self == nil {
+		m.mu.RUnlock()
+		return false
+	}
+	patterns := make([]*regexp.Regexp, 0, len(m.plugins))
+	for _, p := range m.plugins {
+		if p == self || (earlierOnly && !runsBefore(p, self)) {
+			continue
+		}
+		for _, rule := range p.rules {
+			if rule.pattern == nil || !messageRuleEvent(rule.rule.Event) {
+				continue
+			}
+			patterns = append(patterns, rule.pattern)
+		}
+	}
+	m.mu.RUnlock()
+	for _, pattern := range patterns {
+		if pattern.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// runsBefore implements the dispatcher's stable priority order: lower Priority
+// first, then earlier registration order within the same priority.
+func runsBefore(candidate, self *registeredPlugin) bool {
+	if candidate.descriptor.Priority != self.descriptor.Priority {
+		return candidate.descriptor.Priority < self.descriptor.Priority
+	}
+	return candidate.order < self.order
+}

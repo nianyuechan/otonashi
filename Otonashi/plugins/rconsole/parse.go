@@ -1,0 +1,661 @@
+package rconsole
+
+import (
+	"encoding/json"
+	"html"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+)
+
+const (
+	maxCardPayloadBytes = 64 << 10
+	maxCardJSONDepth    = 16
+	maxCardJSONNodes    = 1024
+)
+
+var (
+	shortLinkPattern   = regexp.MustCompile(`(?i)\b(?:https?://)?(?:www\.)?(?:b23\.tv|bili2233\.cn)/[A-Za-z0-9]+`)
+	directVideoPattern = regexp.MustCompile(`(?i)\b(?:https?://)?(?:www\.|m\.)?bilibili\.com/video/(?:BV[0-9A-Za-z]{10}|av[0-9]+)`)
+	bvPattern          = regexp.MustCompile(`\bBV[0-9A-Za-z]{10}\b`)
+	avPattern          = regexp.MustCompile(`(?i)\bav[0-9]{1,12}\b`)
+	idInURLPattern     = regexp.MustCompile(`(?i)(BV[0-9A-Za-z]{10}|av[0-9]+)`)
+
+	xhhURLPattern  = regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z._/@-])((?:https?://)?(?:www\.|api\.)?(?:xiaoheihe\.cn|heybox\.cn)/[^\s<>"'，。！？；：、）】》]*)`)
+	xhhPathPattern = regexp.MustCompile(`(?i)/bbs/link/([A-Za-z0-9]{1,64})`)
+	xhhIDPattern   = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+)
+
+// xhhRef is one Heybox post target. ID is the value accepted by
+// /bbs/app/link/tree; URL is the canonical page shown to users.
+type xhhRef struct {
+	ID  string
+	URL string
+}
+
+func (r xhhRef) key() string { return "xhh:" + r.ID }
+
+func canonicalXhhURL(id string) string {
+	if id == "" {
+		return ""
+	}
+	return "https://www.xiaoheihe.cn/app/bbs/link/" + id
+}
+
+// parseXiaoheiheRefs finds Heybox post links in message text. Only official
+// page hosts are considered; forged lookalikes such as evilxiaoheihe.cn never
+// match because the regex requires a word boundary before the official host.
+func parseXiaoheiheRefs(text string) []xhhRef {
+	if text == "" {
+		return nil
+	}
+	matches := make([]matchSpanXhh, 0, 4)
+	for _, index := range xhhURLPattern.FindAllStringSubmatchIndex(text, -1) {
+		if len(index) < 4 || index[2] < 0 || index[3] <= index[2] {
+			continue
+		}
+		candidate := trimXhhURL(text[index[2]:index[3]])
+		ref, ok := parseXiaoheiheURL(candidate)
+		if !ok {
+			continue
+		}
+		matches = append(matches, matchSpanXhh{start: index[2], end: index[3], ref: ref})
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].start < matches[j].start })
+	result := make([]xhhRef, 0, len(matches))
+	seen := make(map[string]struct{}, len(matches))
+	lastEnd := -1
+	for _, match := range matches {
+		if match.start < lastEnd {
+			continue
+		}
+		if _, duplicate := seen[match.ref.key()]; duplicate {
+			continue
+		}
+		seen[match.ref.key()] = struct{}{}
+		result = append(result, match.ref)
+		lastEnd = match.end
+	}
+	return result
+}
+
+type matchSpanXhh struct {
+	start int
+	end   int
+	ref   xhhRef
+}
+
+func parseXiaoheiheRefsFromSegments(segments []sdk.Segment) []xhhRef {
+	var result []xhhRef
+	seen := make(map[string]struct{})
+	appendRefs := func(refs []xhhRef) {
+		for _, ref := range refs {
+			if _, duplicate := seen[ref.key()]; duplicate {
+				continue
+			}
+			seen[ref.key()] = struct{}{}
+			result = append(result, ref)
+		}
+	}
+	for _, segment := range segments {
+		switch strings.ToLower(strings.TrimSpace(segment.Type)) {
+		case "text":
+			text, _ := segment.Data["text"].(string)
+			appendRefs(parseXiaoheiheRefs(text))
+		case "json":
+			appendRefs(parseXiaoheiheCardRefs(segment.Data))
+		}
+	}
+	return result
+}
+
+// parseXiaoheiheCardRefs reads only URL-bearing fields from a QQ share card,
+// then applies the same official-host gate as text messages. Titles, bodies,
+// and arbitrary nested strings are never treated as links.
+func parseXiaoheiheCardRefs(data map[string]any) []xhhRef {
+	if data == nil {
+		return nil
+	}
+	candidates := make([]cardURLCandidate, 0, 4)
+	budget := maxCardJSONNodes
+	for _, payload := range cardJSONPayloads(data) {
+		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].priority == candidates[j].priority {
+			return candidates[i].path < candidates[j].path
+		}
+		return candidates[i].priority < candidates[j].priority
+	})
+	var result []xhhRef
+	seen := make(map[string]struct{})
+	for _, candidate := range candidates {
+		if !isAllowedXhhPageURL(candidate.raw) {
+			continue
+		}
+		ref, ok := parseXiaoheiheURL(candidate.raw)
+		if !ok {
+			continue
+		}
+		if _, duplicate := seen[ref.key()]; duplicate {
+			continue
+		}
+		seen[ref.key()] = struct{}{}
+		result = append(result, ref)
+	}
+	return result
+}
+
+func parseXiaoheiheURL(raw string) (xhhRef, bool) {
+	parsed, err := parsePossibleURL(trimXhhURL(raw))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return xhhRef{}, false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return xhhRef{}, false
+	}
+	if !isXhhPageHost(parsed.Hostname()) {
+		return xhhRef{}, false
+	}
+	id := ""
+	if match := xhhPathPattern.FindStringSubmatch(parsed.Path); len(match) == 2 {
+		id = match[1]
+	}
+	if id == "" {
+		for _, key := range []string{"link_id", "linkId", "linkid"} {
+			if value := parsed.Query().Get(key); value != "" {
+				id = value
+				break
+			}
+		}
+	}
+	if !xhhIDPattern.MatchString(id) {
+		return xhhRef{}, false
+	}
+	return xhhRef{ID: id, URL: canonicalXhhURL(id)}, true
+}
+
+func trimXhhURL(raw string) string {
+	raw = strings.ReplaceAll(raw, `\/`, "/")
+	raw = html.UnescapeString(raw)
+	raw = strings.TrimSpace(raw)
+	return strings.TrimRight(raw, `.,;:!?)]}"'，。！？；：、）】》`)
+}
+
+// isXhhPageHost is an exact allowlist. Suffix matching would accept
+// evilxiaoheihe.cn, so only the four official page hosts are listed.
+func isXhhPageHost(host string) bool {
+	switch strings.ToLower(strings.TrimSuffix(host, ".")) {
+	case "xiaoheihe.cn", "www.xiaoheihe.cn", "api.xiaoheihe.cn", "heybox.cn", "www.heybox.cn":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAllowedXhhPageURL(raw string) bool {
+	parsed, err := parsePossibleURL(trimXhhURL(raw))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	return isXhhPageHost(parsed.Hostname())
+}
+
+// isXhhImageHost covers the official Heybox media CDN observed in link/tree
+// payloads. It is exact-host matching for the same reason as the page gate.
+func isXhhImageHost(host string) bool {
+	switch strings.ToLower(strings.TrimSuffix(host, ".")) {
+	case "max-c.com", "imgheybox.max-c.com", "imgheybox1.max-c.com", "cdn.max-c.com":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAllowedXhhImageURL(raw string) bool {
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	if len(raw) > 16384 || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	return isXhhImageHost(parsed.Hostname())
+}
+
+// normalizeXhhImageURL turns protocol-relative links into https, drops the
+// fragment, and returns an empty string for any non-official host.
+func normalizeXhhImageURL(raw string) string {
+	raw = strings.ReplaceAll(raw, `\/`, "/")
+	raw = html.UnescapeString(strings.TrimSpace(raw))
+	if raw == "" {
+		return ""
+	}
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	if !isXhhImageHost(parsed.Hostname()) {
+		return ""
+	}
+	parsed.Scheme = "https"
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
+type videoRef struct {
+	// ID is a canonical BV or av identifier. It is empty until a short link
+	// has been resolved.
+	ID string
+	// URL is either the canonical video URL or the normalized short URL.
+	URL string
+	// Page is the requested part number from a direct URL. Zero means the
+	// caller did not ask for a specific part.
+	Page int
+}
+
+func (r videoRef) isShort() bool {
+	return r.ID == "" && r.URL != ""
+}
+
+func (r videoRef) key() string {
+	if r.ID != "" {
+		return r.ID
+	}
+	return "short:" + r.URL
+}
+
+type matchSpan struct {
+	start int
+	end   int
+	ref   videoRef
+}
+
+// parseVideoRefs finds Bilibili identifiers and links in message text. It
+// returns unique targets in textual order; a direct URL and the BV inside it
+// collapse to one target. A message with several distinct videos is bounded
+// by the handler to one card so one message cannot fan out into a video
+// download storm.
+func parseVideoRefs(text string) []videoRef {
+	if text == "" {
+		return nil
+	}
+	matches := make([]matchSpan, 0, 6)
+	add := func(start, end int, ref videoRef) {
+		if ref.ID == "" && ref.URL == "" {
+			return
+		}
+		matches = append(matches, matchSpan{start: start, end: end, ref: ref})
+	}
+	for _, index := range directVideoPattern.FindAllStringIndex(text, -1) {
+		if id := extractVideoID(text[index[0]:index[1]]); id != "" {
+			page := pageFromURLSuffix(text, index[1])
+			add(index[0], index[1], videoRef{ID: id, URL: videoURLForPage(id, page), Page: page})
+		}
+	}
+	for _, index := range shortLinkPattern.FindAllStringIndex(text, -1) {
+		if normalized := normalizeShortURL(text[index[0]:index[1]]); normalized != "" {
+			add(index[0], index[1], videoRef{URL: normalized})
+		}
+	}
+	for _, index := range bvPattern.FindAllStringIndex(text, -1) {
+		add(index[0], index[1], videoRef{ID: text[index[0]:index[1]], URL: canonicalVideoURL(text[index[0]:index[1]])})
+	}
+	for _, index := range avPattern.FindAllStringIndex(text, -1) {
+		id := "av" + strings.ToLower(text[index[0]+2:index[1]])
+		add(index[0], index[1], videoRef{ID: id, URL: canonicalVideoURL(id)})
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].start == matches[j].start {
+			return matches[i].end > matches[j].end
+		}
+		return matches[i].start < matches[j].start
+	})
+	result := make([]videoRef, 0, len(matches))
+	seen := make(map[string]struct{}, len(matches))
+	lastEnd := -1
+	for _, match := range matches {
+		if match.start < lastEnd {
+			continue
+		}
+		key := match.ref.key()
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, match.ref)
+		lastEnd = match.end
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+func parseVideoRefsFromSegments(segments []sdk.Segment) []videoRef {
+	var result []videoRef
+	seen := make(map[string]struct{})
+	appendRefs := func(refs []videoRef) {
+		for _, ref := range refs {
+			key := ref.key()
+			if _, duplicate := seen[key]; duplicate {
+				continue
+			}
+			seen[key] = struct{}{}
+			result = append(result, ref)
+		}
+	}
+	for _, segment := range segments {
+		switch strings.ToLower(strings.TrimSpace(segment.Type)) {
+		case "text":
+			text, _ := segment.Data["text"].(string)
+			appendRefs(parseVideoRefs(text))
+		case "json":
+			appendRefs(parseCardSegmentRefs(segment.Data))
+		}
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+type cardURLCandidate struct {
+	priority int
+	path     string
+	raw      string
+}
+
+// parseCardSegmentRefs extracts official Bilibili links from a OneBot json
+// segment. Only the url-bearing card fields are inspected: never the title,
+// description, or arbitrary nested strings. A candidate must itself point at
+// one of the four official hosts before it can reach the short-link resolver,
+// so a forged qqdocurl/jumpUrl cannot become an SSRF hop.
+func parseCardSegmentRefs(data map[string]any) []videoRef {
+	if data == nil {
+		return nil
+	}
+	candidates := make([]cardURLCandidate, 0, 4)
+	budget := maxCardJSONNodes
+	for _, payload := range cardJSONPayloads(data) {
+		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].priority == candidates[j].priority {
+			return candidates[i].path < candidates[j].path
+		}
+		return candidates[i].priority < candidates[j].priority
+	})
+	var result []videoRef
+	seen := make(map[string]struct{})
+	for _, candidate := range candidates {
+		if !isAllowedCardURL(candidate.raw) {
+			continue
+		}
+		for _, ref := range parseVideoRefs(candidate.raw) {
+			if !isAllowedCardURL(ref.URL) {
+				continue
+			}
+			key := ref.key()
+			if _, duplicate := seen[key]; duplicate {
+				continue
+			}
+			seen[key] = struct{}{}
+			result = append(result, ref)
+		}
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+func cardJSONPayloads(data map[string]any) []any {
+	values := []any{data}
+	for _, key := range []string{"data", "content", "json"} {
+		raw, ok := data[key]
+		if !ok {
+			continue
+		}
+		switch typed := raw.(type) {
+		case string:
+			if decoded, ok := decodeCardJSON(typed); ok {
+				values = append(values, decoded)
+			}
+		case map[string]any, []any:
+			values = append(values, typed)
+		}
+	}
+	return values
+}
+
+func decodeCardJSON(raw string) (any, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > maxCardPayloadBytes {
+		return nil, false
+	}
+	// Some protocol implementations HTML-escape quotes and commas inside the
+	// CQ payload; undo that before handing the bytes to the JSON parser. The
+	// replacement also covers the common "\/" JSON escaping.
+	payload := strings.ReplaceAll(html.UnescapeString(raw), `\/`, "/")
+	var value any
+	if err := json.Unmarshal([]byte(payload), &value); err == nil {
+		return value, true
+	}
+	// A few clients percent-encode the entire data parameter. Retry only after
+	// the direct parse failed, so a literal % in a title is left untouched.
+	unescaped, err := url.QueryUnescape(payload)
+	if err != nil || unescaped == payload {
+		return nil, false
+	}
+	if err := json.Unmarshal([]byte(unescaped), &value); err == nil {
+		return value, true
+	}
+	return nil, false
+}
+
+func collectCardURLCandidates(value any, path string, depth int, out *[]cardURLCandidate, budget *int) {
+	if depth > maxCardJSONDepth || *budget <= 0 {
+		return
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if *budget <= 0 {
+				return
+			}
+			*budget--
+			lowerKey := strings.ToLower(strings.TrimSpace(key))
+			childPath := path + "." + lowerKey
+			if priority, ok := cardURLPriority(lowerKey); ok {
+				if text, ok := child.(string); ok {
+					if decoded := decodeCardScalar(text); decoded != "" {
+						*out = append(*out, cardURLCandidate{priority: priority, path: childPath, raw: decoded})
+					}
+				}
+			}
+			collectCardURLCandidates(child, childPath, depth+1, out, budget)
+		}
+	case []any:
+		for index, child := range typed {
+			if *budget <= 0 {
+				return
+			}
+			*budget--
+			collectCardURLCandidates(child, path+"["+strconv.Itoa(index)+"]", depth+1, out, budget)
+		}
+	}
+}
+
+func cardURLPriority(key string) (int, bool) {
+	switch key {
+	case "qqdocurl":
+		return 0, true
+	case "jumpurl":
+		return 1, true
+	case "url":
+		return 2, true
+	default:
+		return 0, false
+	}
+}
+
+func decodeCardScalar(value string) string {
+	value = strings.ReplaceAll(value, `\/`, "/")
+	value = html.UnescapeString(value)
+	return strings.TrimSpace(value)
+}
+
+// isAllowedCardURL is deliberately stricter than the text-message host check:
+// QQ card fields are untrusted input and may only name the four official hosts
+// used by Bilibili's own share cards. Credentials, explicit ports, and every
+// other host are rejected before any network request is made.
+func isAllowedCardURL(raw string) bool {
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	switch strings.ToLower(parsed.Hostname()) {
+	case "bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv":
+		return parsed.Scheme == "http" || parsed.Scheme == "https"
+	default:
+		return false
+	}
+}
+
+func extractVideoID(raw string) string {
+	parsed, err := parsePossibleURL(raw)
+	if err != nil {
+		return ""
+	}
+	if queryID := idInURLPattern.FindString(parsed.Query().Get("bvid")); queryID != "" {
+		return normalizeVideoID(queryID)
+	}
+	if parsed.Query().Get("aid") != "" {
+		return "av" + parsed.Query().Get("aid")
+	}
+	if id := idInURLPattern.FindString(parsed.Path); id != "" {
+		return normalizeVideoID(id)
+	}
+	return ""
+}
+
+func normalizeVideoID(id string) string {
+	if strings.HasPrefix(strings.ToLower(id), "av") {
+		return "av" + id[2:]
+	}
+	return id
+}
+
+func canonicalVideoURL(id string) string {
+	return "https://www.bilibili.com/video/" + id
+}
+
+func videoURLForPage(id string, page int) string {
+	if page > 1 {
+		return canonicalVideoURL(id) + "?p=" + strconv.Itoa(page)
+	}
+	return canonicalVideoURL(id)
+}
+
+func pageFromURLSuffix(text string, end int) int {
+	if end >= len(text) {
+		return 0
+	}
+	tail := text[end:]
+	if !strings.HasPrefix(tail, "?") {
+		return 0
+	}
+	if cut := strings.IndexAny(tail, " \t\r\n，。！？；：、）】》,"); cut >= 0 {
+		tail = tail[:cut]
+	}
+	parsed, err := url.Parse(tail)
+	if err != nil {
+		return 0
+	}
+	value, err := strconv.Atoi(parsed.Query().Get("p"))
+	if err != nil || value < 1 || value > 10000 {
+		return 0
+	}
+	return value
+}
+
+func parsePossibleURL(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.Contains(trimmed, "://") {
+		trimmed = "https://" + strings.TrimPrefix(trimmed, "//")
+	}
+	return url.Parse(trimmed)
+}
+
+func normalizeShortURL(raw string) string {
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || !isShortHost(parsed.Host) {
+		return ""
+	}
+	parsed.Scheme = "https"
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
+func isShortHost(host string) bool {
+	host = strings.ToLower(host)
+	switch host {
+	case "b23.tv", "www.b23.tv", "bili2233.cn", "www.bili2233.cn":
+		return true
+	default:
+		return false
+	}
+}
+
+func isBilibiliHost(host string) bool {
+	host = strings.ToLower(host)
+	if isShortHost(host) {
+		return true
+	}
+	return host == "bilibili.com" || strings.HasSuffix(host, ".bilibili.com")
+}
+
+func isCoverHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "hdslb.com" || strings.HasSuffix(host, ".hdslb.com") ||
+		host == "bilibili.com" || strings.HasSuffix(host, ".bilibili.com")
+}
+
+// normalizeCoverURL turns protocol-relative Bilibili covers into https URLs,
+// drops the CDN's "@672w_378h_1c.webp" derivative suffix, and rejects any host
+// that is not Bilibili's image/storage domain.
+func normalizeCoverURL(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || !isCoverHost(parsed.Host) {
+		return ""
+	}
+	parsed.Scheme = "https"
+	if index := strings.Index(parsed.Path, "@"); index >= 0 {
+		parsed.Path = parsed.Path[:index]
+	}
+	if strings.HasSuffix(strings.ToLower(parsed.Path), ".webp") {
+		parsed.Path = parsed.Path[:len(parsed.Path)-len(".webp")] + ".jpg"
+	}
+	parsed.Fragment = ""
+	return parsed.String()
+}
