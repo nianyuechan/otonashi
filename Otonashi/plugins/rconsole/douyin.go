@@ -14,7 +14,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -49,14 +48,21 @@ const (
 	douyinGalleryMax          = 9
 	douyinGalleryWorkers      = 3
 	douyinCardWidth           = pluginkit.DefaultCardWidth
-	douyinCoverWidth          = 652
-	douyinCoverDefault        = 366
-	douyinCoverMinHeight      = 260
-	douyinCoverMaxHeight      = 480
-	douyinCoverPortraitHeight = 440
+	douyinCoverWidth          = mediaCardCoverWidth
+	douyinCoverDefault        = mediaCardCoverDefault
+	douyinCoverMinHeight      = mediaCardCoverMinHeight
+	douyinCoverMaxHeight      = mediaCardCoverMaxHeight
+	douyinCoverPortraitHeight = mediaCardCoverPortraitHeight
 	douyinCoverGap            = 16
 	douyinCardBase            = 324
 	douyinTitleLineHeight     = 33
+	douyinContentWidth        = 626.0
+	douyinMetaFontSize        = 12.0
+	douyinMetaPillHeight      = 29
+	douyinMetaPillPadding     = 24.0
+	douyinMetaPillMaxWidth    = mediaCardPillMaxWidth
+	douyinMetaGap             = 8.0
+	douyinMusicNoteExtra      = 15.0
 )
 
 const douyinReferer = "https://www.douyin.com/"
@@ -849,20 +855,27 @@ func buildDouyinCardData(meta douyinMeta) douyinCardData {
 }
 
 func coverLayout(imgW, imgH int) (height int, portrait bool) {
-	if imgW <= 0 || imgH <= 0 {
-		return douyinCoverDefault, false
+	return mediaCoverLayout(imgW, imgH)
+}
+
+func douyinMetaRowCount(data douyinCardData) int {
+	widths := make([]float64, 0, 4)
+	appendPill := func(text string, extra float64) {
+		width := biliTextWidth(text, douyinMetaFontSize) + douyinMetaPillPadding + extra
+		if width > douyinMetaPillMaxWidth {
+			width = douyinMetaPillMaxWidth
+		}
+		widths = append(widths, width)
 	}
-	if imgH > imgW {
-		return douyinCoverPortraitHeight, true
+	appendPill(data.Author, 0)
+	appendPill(data.Media, 0)
+	if strings.TrimSpace(data.Music) != "" {
+		appendPill(data.Music, douyinMusicNoteExtra)
 	}
-	height = int(math.Round(float64(douyinCoverWidth) * float64(imgH) / float64(imgW)))
-	if height < douyinCoverMinHeight {
-		return douyinCoverMinHeight, false
+	if strings.TrimSpace(data.Published) != "" {
+		appendPill(data.Published, 0)
 	}
-	if height > douyinCoverMaxHeight {
-		return douyinCoverMaxHeight, false
-	}
-	return height, false
+	return mediaMetaRowCount(widths, douyinContentWidth, douyinMetaGap)
 }
 
 func douyinCardHeight(data douyinCardData, cover bool) int {
@@ -873,7 +886,8 @@ func douyinCardHeight(data douyinCardData, cover bool) int {
 	if cover && lines > 2 {
 		lines = 2
 	}
-	height := douyinCardBase + (lines-1)*douyinTitleLineHeight
+	metaRows := douyinMetaRowCount(data)
+	height := douyinCardBase + (lines-1)*douyinTitleLineHeight + (metaRows-1)*(douyinMetaPillHeight+int(douyinMetaGap))
 	if cover {
 		coverHeight := data.CoverHeight
 		if coverHeight <= 0 {

@@ -36,11 +36,16 @@ body{
 .xhs-star path{fill:#82c9ff;opacity:.7}
 .xhs-stack{position:relative;z-index:3;min-width:0}
 .xhs-hero{
-  height:300px;margin:0 0 16px;border-radius:14px;overflow:hidden;
+  position:relative;height:366px;margin:0 0 16px;border-radius:14px;overflow:hidden;
   background:#eaf5ff;border:1px solid rgba(255,255,255,.84);
   box-shadow:0 8px 18px rgba(38,102,166,.10);
 }
-.xhs-hero img{display:block;width:100%;height:100%;object-fit:cover}
+.xhs-hero img{display:block;width:100%;height:100%;object-fit:cover;object-position:center center}
+.xhs-hero--portrait .cover-bg{
+  position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+  filter:blur(22px) brightness(0.92);transform:scale(1.12);
+}
+.xhs-hero--portrait .cover-fg{position:relative;z-index:1;object-fit:contain;object-position:center center}
 .xhs-title{
   margin:0 0 12px;color:#142536;font-size:25px;line-height:1.3;font-weight:800;
   letter-spacing:.01em;word-break:break-word;overflow:hidden;
@@ -52,13 +57,14 @@ body{
   margin:0 0 13px;
 }
 .xhs-pill{
-  display:inline-flex;align-items:center;height:28px;max-width:100%;
+  display:inline-flex;align-items:center;height:28px;max-width:280px;
   padding:0 12px;border-radius:999px;
   font-size:11.5px;line-height:1;font-weight:650;letter-spacing:.02em;
   color:#45647f;background:rgba(255,255,255,.62);
   border:1px solid rgba(148,191,223,.27);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
+.xhs-pill-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .xhs-pill--author{
   color:#1f587f;background:rgba(226,244,255,.82);
   border-color:rgba(114,185,233,.32);
@@ -116,12 +122,12 @@ body{
     <svg class="xhs-star xhs-star--right" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0l1.35 5.25L15 2.4l-3.3 5.1L18 9l-6.3 1.5L15 15.6l-4.65-3.45L9 18l-1.35-5.85L3 15.6l3.3-5.1L0 9l5.7-1.5L3 2.4l4.65 2.85z"/></svg>
     <article class="xhs-paper">
       <div class="xhs-stack" id="ready">
-        {{if .Cover}}<figure class="xhs-hero"><img src="{{.Cover}}" alt=""></figure>{{end}}
+        {{if .HasCover}}<figure class="xhs-hero{{if .IsPortrait}} xhs-hero--portrait{{end}}" style="height:{{.CoverHeight}}px">{{if .IsPortrait}}<img class="cover-bg" src="{{.Cover}}" alt=""><img class="cover-fg" src="{{.Cover}}" alt="">{{else}}<img class="cover-fg" src="{{.Cover}}" alt="">{{end}}</figure>{{end}}
         <h1 class="xhs-title" title="{{.Title}}">{{.Title}}</h1>
         <div class="xhs-meta">
-          <span class="xhs-pill xhs-pill--author">作者 · {{.Author}}</span>
-          <span class="xhs-pill">{{.TypeLabel}}</span>
-          {{if .Published}}<span class="xhs-pill">{{.Published}} 发布</span>{{end}}
+          <span class="xhs-pill xhs-pill--author"><span class="xhs-pill-text">作者 · {{.Author}}</span></span>
+          <span class="xhs-pill"><span class="xhs-pill-text">{{.TypeLabel}}</span></span>
+          {{if .Published}}<span class="xhs-pill"><span class="xhs-pill-text">{{.Published}} 发布</span></span>{{end}}
         </div>
         <section class="xhs-summary" aria-label="笔记摘要">{{.Summary}}</section>
         <section class="xhs-stats" aria-label="互动数据">

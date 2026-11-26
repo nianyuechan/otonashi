@@ -93,7 +93,67 @@ const (
 	biliStatCardHeight    = 54.28
 	biliStatsRowGap       = 8.0
 	biliFooterHeight      = 59.0
+
+	mediaCardCoverWidth          = 652
+	mediaCardCoverDefault        = 366
+	mediaCardCoverMinHeight      = 260
+	mediaCardCoverMaxHeight      = 480
+	mediaCardCoverPortraitHeight = 440
+	mediaCardPillMaxWidth        = 280.0
 )
+
+// mediaCoverLayout computes the hero container height and portrait mode for
+// media cards (Douyin and Xiaohongshu). Landscape and square covers scale
+// proportionally across the 652 px reference width clamped to [260, 480], while
+// portrait covers use a fixed 440 px blurred-background contain layout so the
+// subject is never cropped.
+func mediaCoverLayout(imgW, imgH int) (height int, portrait bool) {
+	if imgW <= 0 || imgH <= 0 {
+		return mediaCardCoverDefault, false
+	}
+	if imgH > imgW {
+		return mediaCardCoverPortraitHeight, true
+	}
+	height = int(math.Round(float64(mediaCardCoverWidth) * float64(imgH) / float64(imgW)))
+	if height < mediaCardCoverMinHeight {
+		return mediaCardCoverMinHeight, false
+	}
+	if height > mediaCardCoverMaxHeight {
+		return mediaCardCoverMaxHeight, false
+	}
+	return height, false
+}
+
+func mediaPillWidths(texts []string, fontSize, horizontalPadding, maxWidth float64) []float64 {
+	widths := make([]float64, 0, len(texts))
+	for _, text := range texts {
+		width := biliTextWidth(text, fontSize) + horizontalPadding
+		if maxWidth > 0 && width > maxWidth {
+			width = maxWidth
+		}
+		widths = append(widths, width)
+	}
+	return widths
+}
+
+func mediaMetaRowCount(widths []float64, contentWidth, gap float64) int {
+	if len(widths) == 0 {
+		return 1
+	}
+	rows, used := 1, 0.0
+	for _, width := range widths {
+		if used > 0 && used+gap+width > contentWidth {
+			rows++
+			used = width
+			continue
+		}
+		if used > 0 {
+			used += gap
+		}
+		used += width
+	}
+	return rows
+}
 
 // biliCardHeight measures the exact portrait viewport for one Bilibili card.
 // The 730 px capture used to clip the footer when a long UP name pushed the
@@ -308,11 +368,10 @@ type plugin struct {
 	cancel         context.CancelFunc
 	started        bool
 	workers        sync.WaitGroup
-	jobs           chan videoJob
-	galleryJobs    chan galleryJob
-	douyinJobs     chan douyinJob
-	xhsGalleryJobs chan xhsGalleryJob
-	xhsVideoJobs   chan xhsVideoJob
+	jobs        chan videoJob
+	galleryJobs chan galleryJob
+	douyinJobs  chan douyinJob
+	xhsJobs     chan xhsJob
 
 	cooldownMu sync.Mutex
 	cooldowns  map[string]time.Time
@@ -494,12 +553,11 @@ func New(options Options) sdk.Plugin {
 	instance := &plugin{
 		options: options, logger: options.Logger, http: options.HTTPClient,
 		now: options.Now, tempDir: tempDir,
-		jobs:           make(chan videoJob, options.QueueSize),
-		galleryJobs:    make(chan galleryJob, options.QueueSize),
-		douyinJobs:     make(chan douyinJob, options.QueueSize),
-		xhsGalleryJobs: make(chan xhsGalleryJob, options.QueueSize),
-		xhsVideoJobs:   make(chan xhsVideoJob, options.QueueSize),
-		cooldowns:      make(map[string]time.Time),
+		jobs:        make(chan videoJob, options.QueueSize),
+		galleryJobs: make(chan galleryJob, options.QueueSize),
+		douyinJobs:  make(chan douyinJob, options.QueueSize),
+		xhsJobs:     make(chan xhsJob, options.QueueSize),
+		cooldowns:   make(map[string]time.Time),
 	}
 	parsed, err := sdk.ParseHTMLTemplate("rconsole.card", string(cardHTML))
 	if err != nil {
@@ -554,7 +612,7 @@ func New(options Options) sdk.Plugin {
 		instance.setupErr = err
 	}
 	instance.douyin = douyinClient
-	xhsClient, err := newXhsClient(options.HTTPClient, options.XHSBase, options.Now)
+	xhsClient, err := newXhsClient(providedHTTPClient, options.XHSBase, options.Now)
 	if err != nil && instance.setupErr == nil {
 		instance.setupErr = err
 	}
@@ -710,8 +768,10 @@ func (p *plugin) drainJobs() {
 			if job.prefetch != nil {
 				job.prefetch.abort()
 			}
-		case <-p.xhsGalleryJobs:
-		case <-p.xhsVideoJobs:
+		case job := <-p.xhsJobs:
+			if job.prefetch != nil {
+				job.prefetch.abort()
+			}
 		default:
 			return
 		}
@@ -736,10 +796,8 @@ func (p *plugin) worker() {
 			p.deliverGallery(ctx, job)
 		case job := <-p.douyinJobs:
 			p.deliverDouyin(ctx, job)
-		case job := <-p.xhsGalleryJobs:
-			p.deliverXhsGallery(ctx, job)
-		case job := <-p.xhsVideoJobs:
-			p.deliverXhsVideo(ctx, job)
+		case job := <-p.xhsJobs:
+			p.deliverXhs(ctx, job)
 		}
 	}
 }

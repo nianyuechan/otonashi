@@ -1,6 +1,7 @@
 package rconsole
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,9 +9,15 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"regexp"
@@ -18,11 +25,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+	_ "golang.org/x/image/webp"
 )
 
 // Xiaohongshu (XHS) limits mirror the ticket's hard safety budget. Page HTML
@@ -34,6 +43,7 @@ const (
 	xhsImageLimit       = 5 << 10 << 10
 	xhsVideoLimit       = 50 << 10 << 10
 	xhsRequestTimeout   = 8 * time.Second
+	xhsCoverTimeout     = 2500 * time.Millisecond
 	xhsImageTimeout     = 8 * time.Second
 	xhsVideoTimeout     = 5 * time.Minute
 	xhsMetadataCacheTTL = 10 * time.Minute
@@ -487,6 +497,7 @@ type xhsClient struct {
 	http         *http.Client
 	pageBase     *url.URL
 	now          func() time.Time
+	testMode     bool
 	imageFetcher XHSImageFetcher
 	videoOpener  XHSVideoOpener
 
@@ -494,22 +505,60 @@ type xhsClient struct {
 	metadataCache *pluginkit.Loader
 }
 
-func newXhsClient(client *http.Client, base string, now func() time.Time) (*xhsClient, error) {
-	if client == nil {
-		client = pluginkit.HTTPClient()
+// xhsSharedHTTPClient is the package-level HTTP/2 pool shared by every
+// production Xiaohongshu client (short-link resolution, explore pages, covers,
+// gallery images and videos).
+var xhsSharedHTTPClient = newXhsHTTPClient()
+
+func newXhsHTTPClient() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+		Jar:           jar,
+		CheckRedirect: xhsCheckRedirect,
 	}
+}
+
+func newXhsClient(client *http.Client, base string, now func() time.Time) (*xhsClient, error) {
 	if now == nil {
 		now = time.Now
 	}
 	if strings.TrimSpace(base) == "" {
 		base = "https://www.xiaohongshu.com"
 	}
-	parsed, err := url.Parse(strings.TrimSpace(base))
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	parsed, err := url.Parse(strings.TrimRight(strings.TrimSpace(base), "/"))
+	if err != nil || parsed.Host == "" || parsed.User != nil {
 		return nil, errors.New("rconsole: invalid Xiaohongshu page base")
 	}
-	parsed.Path = strings.TrimRight(parsed.Path, "/")
-	return &xhsClient{http: xhsHTTPClient(client), pageBase: parsed, now: now}, nil
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, errors.New("rconsole: invalid Xiaohongshu page base")
+	}
+
+	testMode := client != nil
+	if testMode {
+		client = xhsHTTPClient(client)
+	} else {
+		client = xhsSharedHTTPClient
+		if parsed.Port() != "" {
+			return nil, errors.New("rconsole: Xiaohongshu page base must not use an explicit port")
+		}
+		if !isXhsPageHost(parsed.Hostname()) {
+			return nil, errors.New("rconsole: Xiaohongshu page base host is not allowlisted")
+		}
+	}
+	return &xhsClient{http: client, pageBase: parsed, now: now, testMode: testMode}, nil
 }
 
 // xhsHTTPClient installs the redirect gate on a shallow clone, preserving any
@@ -517,9 +566,12 @@ func newXhsClient(client *http.Client, base string, now func() time.Time) (*xhsC
 // mutating the shared client.
 func xhsHTTPClient(base *http.Client) *http.Client {
 	if base == nil {
-		base = pluginkit.HTTPClient()
+		return xhsSharedHTTPClient
 	}
 	clone := *base
+	if clone.Jar == nil {
+		clone.Jar, _ = cookiejar.New(nil)
+	}
 	previous := clone.CheckRedirect
 	clone.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if previous != nil {
@@ -543,10 +595,27 @@ func xhsCheckRedirect(request *http.Request, via []*http.Request) error {
 	if request == nil || request.URL == nil {
 		return errors.New("rconsole: Xiaohongshu redirect target is missing")
 	}
-	if !isAllowedXhsURL(request.URL.String()) {
+	if !xhsRedirectAllowed(request.URL) {
 		return errors.New("rconsole: Xiaohongshu redirect target is not allowed")
 	}
+	if request.Header != nil {
+		request.Header.Del("Authorization")
+		request.Header.Del("Proxy-Authorization")
+	}
 	return nil
+}
+
+func xhsRedirectAllowed(target *url.URL) bool {
+	if target == nil || target.Host == "" || target.User != nil {
+		return false
+	}
+	if target.Scheme != "http" && target.Scheme != "https" {
+		return false
+	}
+	if port := target.Port(); port != "" && port != "80" && port != "443" {
+		return false
+	}
+	return isAllowedXhsHost(target.Hostname())
 }
 
 func (x *xhsClient) bindStore(store sdk.KVStore) {
@@ -555,33 +624,38 @@ func (x *xhsClient) bindStore(store sdk.KVStore) {
 	})
 }
 
-func (x *xhsClient) metadata(ctx context.Context, accountID int64, ref xhsRef) (xhsMeta, error) {
+func (x *xhsClient) metadata(ctx context.Context, accountID int64, ref xhsRef) (xhsMeta, bool, error) {
 	if ref.ID == "" {
-		return xhsMeta{}, errors.New("rconsole: Xiaohongshu note id is required")
+		return xhsMeta{}, false, errors.New("rconsole: Xiaohongshu note id is required")
 	}
 	if x.metadataCache == nil {
-		return xhsMeta{}, errors.New("rconsole: Xiaohongshu cache is not bound to storage")
+		return xhsMeta{}, false, errors.New("rconsole: Xiaohongshu cache is not bound to storage")
 	}
-	key := fmt.Sprintf("rconsole:xhs:meta:v1:%d:%s", accountID, ref.ID)
+	key := fmt.Sprintf("rconsole:xhs:meta:v2:%d:%s", accountID, ref.ID)
+	fetched := atomic.Bool{}
 	raw, err := x.metadataCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
-		meta, err := x.fetchNote(loadCtx, ref)
-		if err != nil {
-			return nil, err
+		meta, fetchErr := x.fetchNote(loadCtx, ref)
+		if fetchErr != nil {
+			return nil, fetchErr
 		}
+		fetched.Store(true)
 		return json.Marshal(meta)
-	}, func([]byte) bool { return true })
+	}, func(payload []byte) bool {
+		var meta xhsMeta
+		return json.Unmarshal(payload, &meta) == nil && meta.NoteID == ref.ID && meta.Title != ""
+	})
 	if err != nil {
-		return xhsMeta{}, err
+		return xhsMeta{}, false, err
 	}
 	var meta xhsMeta
 	if err := json.Unmarshal(raw, &meta); err != nil {
-		return xhsMeta{}, errors.New("rconsole: cached Xiaohongshu metadata is malformed")
+		return xhsMeta{}, false, errors.New("rconsole: cached Xiaohongshu metadata is malformed")
 	}
 	if meta.NoteID != ref.ID || meta.URL == "" {
 		meta.NoteID = ref.ID
 		meta.URL = canonicalXhsURL(ref.ID, ref.XSecToken, ref.XSecSource)
 	}
-	return meta, nil
+	return meta, !fetched.Load(), nil
 }
 
 func (x *xhsClient) pageURL(ref xhsRef) string {
@@ -1218,18 +1292,44 @@ func (p *plugin) xhsImage(ctx context.Context, rawURL string) ([]byte, error) {
 	return p.xhs.downloadImage(ctx, rawURL)
 }
 
-func (p *plugin) xhsCoverDataURI(ctx context.Context, rawURL string) (string, error) {
+func (p *plugin) xhsCoverDataURI(ctx context.Context, rawURL string) (string, int, int, error) {
 	if strings.HasPrefix(rawURL, "data:image/") {
 		if len(rawURL) > xhsImageLimit {
-			return "", errors.New("rconsole: inline Xiaohongshu cover exceeds limit")
+			return "", 0, 0, errors.New("rconsole: inline Xiaohongshu cover exceeds limit")
 		}
-		return rawURL, nil
+		width, height := decodeDataURIImageSize(rawURL)
+		return rawURL, width, height, nil
 	}
 	data, err := p.xhsImage(ctx, rawURL)
 	if err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
-	return pluginkit.ImageDataURI(data, xhsCoverMaxWidth)
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", 0, 0, errors.New("rconsole: Xiaohongshu cover dimensions are unavailable")
+	}
+	uri, err := pluginkit.ImageDataURI(data, xhsCoverMaxWidth)
+	return uri, config.Width, config.Height, err
+}
+
+func decodeDataURIImageSize(rawURI string) (int, int) {
+	comma := strings.IndexByte(rawURI, ',')
+	if comma < 0 {
+		return 0, 0
+	}
+	header := strings.ToLower(rawURI[:comma])
+	if !strings.Contains(header, ";base64") {
+		return 0, 0
+	}
+	data, err := base64.StdEncoding.DecodeString(rawURI[comma+1:])
+	if err != nil || len(data) == 0 {
+		return 0, 0
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0
+	}
+	return config.Width, config.Height
 }
 
 func (p *plugin) xhsGalleryFrame(ctx context.Context, rawURL string) ([]byte, error) {
@@ -1332,6 +1432,164 @@ type xhsVideoJob struct {
 	maxBytes int64
 }
 
+type xhsTiming struct {
+	started    time.Time
+	redirectMS int64
+	metaMS     int64
+	renderMS   int64
+	sendMS     int64
+	mediaStart time.Time
+	cacheHit   string
+	cardBytes  int
+	cardFmt    string
+}
+
+type xhsJob struct {
+	sender   sdk.Sender
+	outgoing sdk.Outgoing
+	meta     xhsMeta
+	selfID   int64
+	maxBytes int64
+	prefetch *xhsPrefetch
+	timing   xhsTiming
+	cardSent <-chan struct{}
+}
+
+func (p *plugin) logXhsTiming(job xhsJob, media string, mediaErr error) {
+	if job.timing.started.IsZero() {
+		return
+	}
+	mediaMS := int64(0)
+	if !job.timing.mediaStart.IsZero() {
+		mediaMS = time.Since(job.timing.mediaStart).Milliseconds()
+	}
+	cacheHit := job.timing.cacheHit
+	if cacheHit == "" {
+		cacheHit = "none"
+	}
+	args := []any{
+		"account", job.outgoing.AccountID,
+		"note_id", job.meta.NoteID,
+		"note_type", job.meta.NoteType,
+		"cache_hit", cacheHit,
+		"redirect_ms", job.timing.redirectMS,
+		"meta_ms", job.timing.metaMS,
+		"render_ms", job.timing.renderMS,
+		"send_ms", job.timing.sendMS,
+		"media_ms", mediaMS,
+		"total_ms", time.Since(job.timing.started).Milliseconds(),
+		"card_bytes", job.timing.cardBytes,
+		"card_fmt", job.timing.cardFmt,
+		"media", media,
+	}
+	if mediaErr != nil {
+		p.logger.Warn("rconsole Xiaohongshu timing", append(args, "error", mediaErr)...)
+		return
+	}
+	p.logger.Info("rconsole Xiaohongshu timing", args...)
+}
+
+// xhsMediaResult is published by the prefetch goroutine and consumed only after
+// done is closed, so images and the temp path need no extra locking.
+type xhsMediaResult struct {
+	images    [][]byte
+	videoPath string
+	videoSize int64
+	err       error
+}
+
+type xhsPrefetch struct {
+	done        chan struct{}
+	cancel      context.CancelFunc
+	cleanupOnce sync.Once
+	result      xhsMediaResult
+}
+
+// startXhsPrefetch begins media download concurrently while the card is being
+// rendered and sent. It derives from the plugin context so returning from the
+// event handler never cancels the background transfer.
+func (p *plugin) startXhsPrefetch(parent context.Context, meta xhsMeta, maxBytes int64) *xhsPrefetch {
+	base := parent
+	p.startMu.Lock()
+	pluginCtx := p.ctx
+	p.startMu.Unlock()
+	if pluginCtx != nil {
+		base = pluginCtx
+	} else if parent != nil {
+		base = context.WithoutCancel(parent)
+	} else {
+		base = context.Background()
+	}
+	prefetchCtx, cancel := context.WithTimeout(base, xhsVideoTimeout)
+	prefetch := &xhsPrefetch{done: make(chan struct{}), cancel: cancel}
+	p.workers.Add(1)
+	go func() {
+		defer p.workers.Done()
+		defer cancel()
+		defer close(prefetch.done)
+		if p.xhs == nil {
+			prefetch.result.err = errors.New("rconsole: Xiaohongshu client is unavailable")
+			return
+		}
+		if meta.NoteType != "video" {
+			urls := meta.Images
+			if len(urls) > xhsGalleryMaxImages {
+				urls = urls[:xhsGalleryMaxImages]
+			}
+			prefetch.result.images = p.xhsGalleryImages(prefetchCtx, urls, 0, meta.NoteID)
+			return
+		}
+		if strings.TrimSpace(meta.VideoURL) == "" {
+			prefetch.result.err = errors.New("rconsole: Xiaohongshu video URL is missing")
+			return
+		}
+		limit := maxBytes
+		if limit <= 0 || limit > xhsVideoLimit {
+			limit = xhsVideoLimit
+		}
+		path, size, err := p.xhsDownloadVideo(prefetchCtx, meta.VideoURL, limit)
+		prefetch.result.videoPath = path
+		prefetch.result.videoSize = size
+		prefetch.result.err = err
+	}()
+	return prefetch
+}
+
+func (p *xhsPrefetch) wait(ctx context.Context) (xhsMediaResult, error) {
+	if p == nil {
+		return xhsMediaResult{}, errors.New("rconsole: Xiaohongshu prefetch is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case <-p.done:
+		return p.result, nil
+	case <-ctx.Done():
+		return xhsMediaResult{}, ctx.Err()
+	}
+}
+
+func (p *xhsPrefetch) abort() {
+	if p == nil {
+		return
+	}
+	p.cancel()
+	<-p.done
+	p.cleanup()
+}
+
+func (p *xhsPrefetch) cleanup() {
+	if p == nil {
+		return
+	}
+	p.cleanupOnce.Do(func() {
+		if p.result.videoPath != "" {
+			_ = os.Remove(p.result.videoPath)
+		}
+	})
+}
+
 // buildXhsGalleryNodes creates one intro card followed by one image card per
 // downloaded frame, mirroring the Heybox gallery shape on the same OneBot
 // forward pipeline.
@@ -1360,7 +1618,7 @@ func buildXhsGalleryNodes(title string, frames [][]byte, selfID int64, now time.
 	return nodes
 }
 
-func (p *plugin) enqueueXhsGallery(job xhsGalleryJob) bool {
+func (p *plugin) enqueueXhs(job xhsJob) bool {
 	p.startMu.Lock()
 	ctx := p.ctx
 	p.startMu.Unlock()
@@ -1368,7 +1626,7 @@ func (p *plugin) enqueueXhsGallery(job xhsGalleryJob) bool {
 		return false
 	}
 	select {
-	case p.xhsGalleryJobs <- job:
+	case p.xhsJobs <- job:
 		return true
 	case <-ctx.Done():
 		return false
@@ -1377,34 +1635,92 @@ func (p *plugin) enqueueXhsGallery(job xhsGalleryJob) bool {
 	}
 }
 
-func (p *plugin) enqueueXhsVideo(job xhsVideoJob) bool {
-	p.startMu.Lock()
-	ctx := p.ctx
-	p.startMu.Unlock()
-	if ctx == nil || ctx.Err() != nil {
-		return false
+func (p *plugin) waitXhsCard(ctx context.Context, job xhsJob, cleanupOnCancel bool) bool {
+	if job.cardSent == nil {
+		return true
 	}
 	select {
-	case p.xhsVideoJobs <- job:
+	case <-job.cardSent:
 		return true
 	case <-ctx.Done():
-		return false
-	default:
+		if cleanupOnCancel && job.prefetch != nil {
+			job.prefetch.abort()
+		}
 		return false
 	}
 }
 
-// deliverXhsGallery downloads at most nine images with three workers. A
-// partial failure only drops that frame; an unsupported adapter or a failed
-// forward send is logged and never touches the already-sent main card.
-func (p *plugin) deliverXhsGallery(parent context.Context, job xhsGalleryJob) {
-	if len(job.urls) == 0 {
+func (p *plugin) deliverXhs(parent context.Context, job xhsJob) {
+	if parent == nil || parent.Err() != nil {
+		if job.prefetch != nil {
+			job.prefetch.abort()
+		}
 		return
 	}
-	frames := make([][]byte, len(job.urls))
+	if job.meta.NoteType != "video" && len(job.meta.Images) > 1 {
+		if job.prefetch != nil {
+			result, err := job.prefetch.wait(parent)
+			if err != nil {
+				job.prefetch.abort()
+				p.logXhsTiming(job, "gallery", err)
+				return
+			}
+			if !p.waitXhsCard(parent, job, true) {
+				p.logXhsTiming(job, "gallery", parent.Err())
+				return
+			}
+			sendErr := p.deliverXhsGalleryImages(parent, job.sender, job.outgoing, job.meta.Title, result.images, job.selfID, job.meta.NoteID)
+			p.logXhsTiming(job, "gallery", sendErr)
+			return
+		}
+		urls := job.meta.Images
+		if len(urls) > xhsGalleryMaxImages {
+			urls = urls[:xhsGalleryMaxImages]
+		}
+		p.deliverXhsGallery(parent, xhsGalleryJob{
+			sender: job.sender, outgoing: job.outgoing,
+			title: job.meta.Title, urls: urls, selfID: job.selfID, noteID: job.meta.NoteID,
+		})
+		return
+	}
+	if job.meta.NoteType == "video" && job.meta.VideoURL != "" {
+		if job.prefetch != nil {
+			result, err := job.prefetch.wait(parent)
+			if err != nil {
+				job.prefetch.abort()
+				p.logXhsTiming(job, "video", err)
+				return
+			}
+			if !p.waitXhsCard(parent, job, true) {
+				p.logXhsTiming(job, "video", parent.Err())
+				return
+			}
+			if result.err != nil {
+				if parent.Err() == nil {
+					p.logger.Warn("rconsole Xiaohongshu video download failed", "account", job.outgoing.AccountID, "note", job.meta.NoteID, "error", result.err)
+				}
+				p.sendXhsVideoLink(parent, xhsVideoJob{sender: job.sender, outgoing: job.outgoing, meta: job.meta}, "视频下载失败或超过 50 MB 安全上限，已保留原链接")
+				p.logXhsTiming(job, "video", result.err)
+				return
+			}
+			sendErr := p.deliverXhsVideoFile(parent, job.sender, job.outgoing, job.meta, result.videoPath, result.videoSize)
+			p.logXhsTiming(job, "video", sendErr)
+			return
+		}
+		p.deliverXhsVideo(parent, xhsVideoJob{
+			sender: job.sender, outgoing: job.outgoing, meta: job.meta, maxBytes: job.maxBytes,
+		})
+	}
+}
+
+func (p *plugin) xhsGalleryImages(parent context.Context, urls []string, accountID int64, noteID string) [][]byte {
+	if len(urls) == 0 {
+		return nil
+	}
+	frames := make([][]byte, len(urls))
 	semaphore := make(chan struct{}, xhsGalleryWorkers)
 	var wait sync.WaitGroup
-	for index, rawURL := range job.urls {
+	for index, rawURL := range urls {
 		wait.Add(1)
 		go func(index int, rawURL string) {
 			defer wait.Done()
@@ -1418,7 +1734,7 @@ func (p *plugin) deliverXhsGallery(parent context.Context, job xhsGalleryJob) {
 			frame, err := p.xhsGalleryFrame(imageCtx, rawURL)
 			cancel()
 			if err != nil {
-				p.logger.Warn("rconsole Xiaohongshu gallery image failed", "account", job.outgoing.AccountID, "note", job.noteID, "error", err)
+				p.logger.Warn("rconsole Xiaohongshu gallery image failed", "account", accountID, "note", noteID, "error", err)
 				return
 			}
 			frames[index] = frame
@@ -1431,24 +1747,41 @@ func (p *plugin) deliverXhsGallery(parent context.Context, job xhsGalleryJob) {
 			validFrames = append(validFrames, frame)
 		}
 	}
+	return validFrames
+}
+
+func (p *plugin) deliverXhsGalleryImages(parent context.Context, sender sdk.Sender, outgoing sdk.Outgoing, title string, validFrames [][]byte, selfID int64, noteID string) error {
 	if len(validFrames) == 0 {
-		p.logger.Warn("rconsole Xiaohongshu gallery has no valid images", "account", job.outgoing.AccountID, "note", job.noteID)
+		p.logger.Warn("rconsole Xiaohongshu gallery has no valid images", "account", outgoing.AccountID, "note", noteID)
+		return errors.New("rconsole: Xiaohongshu gallery has no valid images")
+	}
+	forwarder, ok := sender.(sdk.ForwardSender)
+	if !ok {
+		p.logger.Warn("rconsole Xiaohongshu gallery forward unsupported", "account", outgoing.AccountID, "note", noteID)
+		return errors.New("rconsole: Xiaohongshu gallery forward unsupported")
+	}
+	msg := outgoing
+	msg.Message = []sdk.Segment{sdk.Forward(buildXhsGalleryNodes(title, validFrames, selfID, p.now())...)}
+	if _, err := forwarder.SendForwardMessage(parent, msg); err != nil {
+		p.logger.Warn("rconsole Xiaohongshu gallery forward failed", "account", outgoing.AccountID, "note", noteID, "error", err)
+		return err
+	}
+	return nil
+}
+
+// deliverXhsGallery downloads at most nine images with three workers. A
+// partial failure only drops that frame; an unsupported adapter or a failed
+// forward send is logged and never touches the already-sent main card.
+func (p *plugin) deliverXhsGallery(parent context.Context, job xhsGalleryJob) {
+	if len(job.urls) == 0 {
 		return
 	}
-	if len(validFrames) < len(job.urls) {
+	validFrames := p.xhsGalleryImages(parent, job.urls, job.outgoing.AccountID, job.noteID)
+	if len(validFrames) > 0 && len(validFrames) < len(job.urls) {
 		p.logger.Warn("rconsole Xiaohongshu gallery partially downloaded", "account", job.outgoing.AccountID, "note", job.noteID,
 			"valid", len(validFrames), "requested", len(job.urls))
 	}
-	sender, ok := job.sender.(sdk.ForwardSender)
-	if !ok {
-		p.logger.Warn("rconsole Xiaohongshu gallery forward unsupported", "account", job.outgoing.AccountID, "note", job.noteID)
-		return
-	}
-	outgoing := job.outgoing
-	outgoing.Message = []sdk.Segment{sdk.Forward(buildXhsGalleryNodes(job.title, validFrames, job.selfID, p.now())...)}
-	if _, err := sender.SendForwardMessage(parent, outgoing); err != nil {
-		p.logger.Warn("rconsole Xiaohongshu gallery forward failed", "account", job.outgoing.AccountID, "note", job.noteID, "error", err)
-	}
+	_ = p.deliverXhsGalleryImages(parent, job.sender, job.outgoing, job.title, validFrames, job.selfID, job.noteID)
 }
 
 // deliverXhsVideo streams one video to a unique temp file and sends it as an
@@ -1472,25 +1805,36 @@ func (p *plugin) deliverXhsVideo(parent context.Context, job xhsVideoJob) {
 		p.sendXhsVideoLink(parent, job, "视频下载失败或超过 50 MB 安全上限，已保留原链接")
 		return
 	}
+	_ = p.deliverXhsVideoFile(ctx, job.sender, job.outgoing, job.meta, path, size)
+}
+
+func (p *plugin) deliverXhsVideoFile(ctx context.Context, sender sdk.Sender, outgoing sdk.Outgoing, meta xhsMeta, path string, size int64) error {
 	defer os.Remove(path)
+	if sender == nil {
+		return errors.New("rconsole: Xiaohongshu video sender is missing")
+	}
 	segment, err := sdk.VideoFile(path)
 	if err != nil {
-		p.sendXhsVideoLink(parent, job, "视频文件不可用，已保留原链接")
-		return
+		p.sendXhsVideoLink(ctx, xhsVideoJob{sender: sender, outgoing: outgoing, meta: meta}, "视频文件不可用，已保留原链接")
+		return err
 	}
-	outgoing := job.outgoing
-	outgoing.Message = []sdk.Segment{segment}
-	if _, err := job.sender.SendMessage(ctx, outgoing); err != nil {
+	msg := outgoing
+	msg.Message = []sdk.Segment{segment}
+	if _, err := sender.SendMessage(ctx, msg); err != nil {
 		if ctx.Err() == nil {
-			p.logger.Warn("rconsole Xiaohongshu video send failed", "account", job.outgoing.AccountID, "note", job.meta.NoteID, "error", err)
+			p.logger.Warn("rconsole Xiaohongshu video send failed", "account", outgoing.AccountID, "note", meta.NoteID, "error", err)
 		}
-		p.sendXhsVideoLink(parent, job, "视频发送失败，已保留原链接")
-		return
+		p.sendXhsVideoLink(ctx, xhsVideoJob{sender: sender, outgoing: outgoing, meta: meta}, "视频发送失败，已保留原链接")
+		return err
 	}
-	p.logger.Info("rconsole Xiaohongshu video sent", "account", job.outgoing.AccountID, "note", job.meta.NoteID, "bytes", size)
+	p.logger.Info("rconsole Xiaohongshu video sent", "account", outgoing.AccountID, "note", meta.NoteID, "bytes", size)
+	return nil
 }
 
 func (p *plugin) sendXhsVideoLink(ctx context.Context, job xhsVideoJob, note string) {
+	if job.sender == nil || ctx == nil || ctx.Err() != nil {
+		return
+	}
 	outgoing := job.outgoing
 	outgoing.Message = []sdk.Segment{sdk.Text(note + "\n" + job.meta.URL)}
 	if _, err := job.sender.SendMessage(ctx, outgoing); err != nil && ctx.Err() == nil {
@@ -1528,12 +1872,22 @@ func (p *plugin) handleXiaohongshuMessage(ctx context.Context, c *sdk.Context) (
 	}
 	ref := refs[0]
 	account := accountID(c)
+	started := time.Now()
+	timing := xhsTiming{started: started}
+	job := xhsJob{
+		sender: c.Sender, outgoing: outgoingFor(event, account, nil),
+		meta: xhsMeta{NoteID: ref.ID}, selfID: event.SelfID, timing: timing,
+	}
 	p.xhs.bindStore(c.Store)
 	if ref.isShort() {
+		redirectStarted := time.Now()
 		resolveCtx, resolveCancel := context.WithTimeout(ctx, xhsRequestTimeout)
 		resolved, err := p.xhs.resolveShort(resolveCtx, ref)
 		resolveCancel()
+		timing.redirectMS = time.Since(redirectStarted).Milliseconds()
+		job.timing = timing
 		if err != nil {
+			p.logXhsTiming(job, "none", err)
 			p.logger.Warn("rconsole Xiaohongshu short link failed", "account", account, "error", err)
 			if _, sendErr := c.Reply(ctx, sdk.Text("小红书短链解析失败，请直接发送笔记完整链接或分享卡片。")); sendErr != nil {
 				return sdk.Stop, sendErr
@@ -1541,19 +1895,53 @@ func (p *plugin) handleXiaohongshuMessage(ctx context.Context, c *sdk.Context) (
 			return sdk.Stop, nil
 		}
 		ref = resolved
+		job.meta.NoteID = ref.ID
 	}
+	metaStarted := time.Now()
 	metadataCtx, cancel := context.WithTimeout(ctx, xhsRequestTimeout)
-	meta, err := p.xhs.metadata(metadataCtx, account, ref)
+	meta, metaCacheHit, err := p.xhs.metadata(metadataCtx, account, ref)
 	cancel()
+	timing.metaMS = time.Since(metaStarted).Milliseconds()
+	job.timing = timing
 	if err != nil {
+		p.logXhsTiming(job, "none", err)
 		p.logger.Warn("rconsole Xiaohongshu metadata failed", "account", account, "note", ref.ID, "error", err)
 		if _, sendErr := c.Reply(ctx, sdk.Text(xhsFailureText(ref, err))); sendErr != nil {
 			return sdk.Stop, sendErr
 		}
 		return sdk.Stop, nil
 	}
+	if metaCacheHit {
+		timing.cacheHit = "meta"
+	}
+	job.meta = meta
 	fallback := xhsFallback(meta)
-	result := p.renderXhsCard(ctx, c.Store, c.Render, account, meta, fallback)
+
+	isGallery := meta.NoteType != "video" && len(meta.Images) > 1
+	isVideo := meta.NoteType == "video" && meta.VideoURL != "" && config.SendVideo
+	needsMedia := isGallery || isVideo
+	maxBytes := int64(xhsVideoLimit)
+	if isVideo {
+		if configured := config.MaxVideoMB << 20; configured > 0 && configured < maxBytes {
+			maxBytes = configured
+		}
+	}
+	var prefetch *xhsPrefetch
+	cardSent := make(chan struct{})
+	if needsMedia {
+		timing.mediaStart = time.Now()
+		prefetch = p.startXhsPrefetch(ctx, meta, maxBytes)
+	}
+
+	renderStarted := time.Now()
+	result, cardMeta, cardCacheHit := p.renderXhsCardWithMeta(ctx, c.Store, c.Render, account, meta, fallback)
+	timing.renderMS = time.Since(renderStarted).Milliseconds()
+	timing.cardBytes = cardMeta.bytes
+	timing.cardFmt = cardMeta.format
+	if cardCacheHit {
+		timing.cacheHit = "card"
+	}
+
 	var segments []sdk.Segment
 	if result.Image {
 		segments = append(segments, result.Segment)
@@ -1564,35 +1952,36 @@ func (p *plugin) handleXiaohongshuMessage(ctx context.Context, c *sdk.Context) (
 		}
 		segments = append(segments, sdk.Text(text))
 	}
+	sendStarted := time.Now()
+	var replyErr error
 	if _, err := c.Reply(ctx, segments...); err != nil {
-		return sdk.Stop, fmt.Errorf("rconsole: send Xiaohongshu card: %w", err)
+		replyErr = fmt.Errorf("rconsole: send Xiaohongshu card: %w", err)
 	}
-	if meta.NoteType != "video" && len(meta.Images) > 1 {
-		urls := meta.Images
-		if len(urls) > xhsGalleryMaxImages {
-			urls = urls[:xhsGalleryMaxImages]
+	timing.sendMS = time.Since(sendStarted).Milliseconds()
+	job.timing = timing
+	job.maxBytes = maxBytes
+	job.prefetch = prefetch
+	job.cardSent = cardSent
+	if replyErr != nil {
+		if prefetch != nil {
+			prefetch.abort()
 		}
-		job := xhsGalleryJob{
-			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
-			title: meta.Title, urls: urls, selfID: event.SelfID, noteID: meta.NoteID,
-		}
-		if !p.enqueueXhsGallery(job) {
-			p.logger.Warn("rconsole Xiaohongshu gallery queue full or stopped", "account", account, "note", meta.NoteID)
-		}
+		p.logXhsTiming(job, "none", replyErr)
+		return sdk.Stop, replyErr
 	}
-	if meta.NoteType == "video" && meta.VideoURL != "" && config.SendVideo {
-		maxBytes := int64(xhsVideoLimit)
-		if configured := config.MaxVideoMB << 20; configured > 0 && configured < maxBytes {
-			maxBytes = configured
+	close(cardSent)
+	if needsMedia {
+		if !p.enqueueXhs(job) {
+			if prefetch != nil {
+				prefetch.abort()
+			}
+			queueErr := errors.New("rconsole: Xiaohongshu media queue full or stopped")
+			p.logXhsTiming(job, "queue_full", queueErr)
+			p.logger.Warn("rconsole Xiaohongshu media queue full or stopped", "account", account, "note", meta.NoteID)
 		}
-		job := xhsVideoJob{
-			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
-			meta: meta, maxBytes: maxBytes,
-		}
-		if !p.enqueueXhsVideo(job) {
-			p.logger.Warn("rconsole Xiaohongshu video queue full or stopped", "account", account, "note", meta.NoteID)
-		}
+		return sdk.Stop, nil
 	}
+	p.logXhsTiming(job, "none", nil)
 	return sdk.Stop, nil
 }
 
@@ -1641,8 +2030,9 @@ const (
 	xhsPaperPaddingX      = 22.0
 	xhsPaperPaddingTop    = 20.0
 	xhsPaperPaddingBottom = 20.0
-	xhsContentWidth       = 628.0
-	xhsHeroHeight         = 300.0
+	xhsPaperBorder        = 2.0
+	xhsContentWidth       = 626.0
+	xhsHeroHeight         = float64(mediaCardCoverDefault)
 	xhsHeroMarginBottom   = 16.0
 	xhsTitleFontSize      = 25.0
 	xhsTitleLineHeight    = 33.0
@@ -1651,6 +2041,7 @@ const (
 	xhsMetaFontSize       = 11.5
 	xhsMetaPillHeight     = 28.0
 	xhsMetaPillPadding    = 24.0
+	xhsMetaPillMaxWidth   = mediaCardPillMaxWidth
 	xhsMetaGap            = 8.0
 	xhsMetaMarginBottom   = 13.0
 	xhsSummaryFontSize    = 13.5
@@ -1668,20 +2059,23 @@ const (
 )
 
 type xhsCardData struct {
-	Title      string
-	Author     string
-	TypeLabel  string
-	Published  string
-	Summary    string
-	URL        string
-	NoteID     string
-	Cover      template.URL
-	Likes      string
-	Favorites  string
-	Comments   string
-	Shares     string
-	ThemeClass string
-	DesignCSS  template.CSS
+	Title       string
+	Author      string
+	TypeLabel   string
+	Published   string
+	Summary     string
+	URL         string
+	NoteID      string
+	Cover       template.URL
+	CoverHeight int
+	IsPortrait  bool
+	HasCover    bool
+	Likes       string
+	Favorites   string
+	Comments    string
+	Shares      string
+	ThemeClass  string
+	DesignCSS   template.CSS
 }
 
 func buildXhsCardData(meta xhsMeta) xhsCardData {
@@ -1696,7 +2090,7 @@ func buildXhsCardData(meta xhsMeta) xhsCardData {
 	return xhsCardData{
 		Title: title, Author: cleanXhsText(meta.Author), TypeLabel: xhsTypeLabel(meta),
 		Published: meta.PublishTime, Summary: summary, URL: meta.URL, NoteID: meta.NoteID,
-		Cover: template.URL(meta.Cover),
+		Cover: template.URL(meta.Cover), CoverHeight: mediaCardCoverDefault, HasCover: meta.Cover != "",
 		Likes: formatCount(meta.Stats.Likes), Favorites: formatCount(meta.Stats.Favorites),
 		Comments: formatCount(meta.Stats.Comments), Shares: formatCount(meta.Stats.Shares),
 		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
@@ -1704,24 +2098,28 @@ func buildXhsCardData(meta xhsMeta) xhsCardData {
 	}
 }
 
-// xhsCardHeight measures the exact viewport. Cover height, two title lines,
-// every wrapped meta row (a long author pushes the date pill to a second row),
-// four summary lines, the 2x2 stat grid and a 24 px footer all contribute. The
-// paper keeps 20 px below the footer so nothing is clipped.
+// xhsCardHeight measures the exact viewport. Adaptive cover height, two title
+// lines, wrapped meta rows (with each pill capped at 280 px), four summary
+// lines, the 2x2 stat grid and a 24 px footer all contribute. The paper keeps
+// 20 px below the footer so nothing is clipped.
 func xhsCardHeight(data xhsCardData, hasCover bool) int {
-	titleLines := xhsWrappedLines(data.Title, xhsTitleFontSize, xhsContentWidth, xhsTitleMaxLines)
+	titleLines := biliWrappedLines(data.Title, xhsTitleFontSize, xhsContentWidth, xhsTitleMaxLines)
 	if titleLines <= 0 {
 		titleLines = 1
 	}
-	summaryLines := xhsWrappedLines(data.Summary, xhsSummaryFontSize,
+	summaryLines := biliWrappedLines(data.Summary, xhsSummaryFontSize,
 		xhsContentWidth-2*xhsSummaryPaddingX-xhsSummaryBorder, xhsSummaryMaxLines)
 	if summaryLines <= 0 {
 		summaryLines = 1
 	}
 	metaRows := xhsMetaRowCount(data)
-	height := 2*xhsCardPadding + xhsPaperPaddingTop + xhsPaperPaddingBottom
+	height := 2*xhsCardPadding + xhsPaperPaddingTop + xhsPaperPaddingBottom + xhsPaperBorder
 	if hasCover {
-		height += xhsHeroHeight + xhsHeroMarginBottom
+		coverHeight := float64(data.CoverHeight)
+		if coverHeight <= 0 {
+			coverHeight = xhsHeroHeight
+		}
+		height += coverHeight + xhsHeroMarginBottom
 	}
 	height += float64(titleLines)*xhsTitleLineHeight + xhsTitleMarginBottom
 	height += float64(metaRows)*xhsMetaPillHeight + float64(metaRows-1)*xhsMetaGap + xhsMetaMarginBottom
@@ -1736,91 +2134,8 @@ func xhsMetaRowCount(data xhsCardData) int {
 	if strings.TrimSpace(data.Published) != "" {
 		pills = append(pills, data.Published+" 发布")
 	}
-	rows, used := 1, 0.0
-	for _, text := range pills {
-		width := math.Min(xhsContentWidth, xhsTextWidth(text, xhsMetaFontSize)+xhsMetaPillPadding)
-		if used == 0 {
-			used = width
-			continue
-		}
-		if used+xhsMetaGap+width <= xhsContentWidth {
-			used += xhsMetaGap + width
-			continue
-		}
-		rows++
-		used = width
-	}
-	return rows
-}
-
-// xhsTextWidth approximates one rendered text run: CJK glyphs are one em,
-// ASCII letters/digits about 0.55 em, and spaces about 0.24 em. It is used only
-// to decide where the flex meta pills wrap, never to truncate text.
-func xhsTextWidth(value string, fontSize float64) float64 {
-	width := 0.0
-	for _, character := range value {
-		switch {
-		case character == ' ' || character == '\t' || character == '\n':
-			width += fontSize * 0.24
-		case character < 128:
-			width += fontSize * 0.55
-		default:
-			width += fontSize
-		}
-	}
-	return width
-}
-
-// xhsWrappedLines counts greedy line wraps for a title/summary block. ASCII
-// words stay together, CJK can break between characters, and the count is
-// clamped to the CSS line clamp.
-func xhsWrappedLines(value string, fontSize, maxWidth float64, maxLines int) int {
-	if value == "" || fontSize <= 0 || maxWidth <= 0 || maxLines <= 0 {
-		return 1
-	}
-	lines, used := 1, 0.0
-	for index := 0; index < len(value); {
-		character, size := utf8.DecodeRuneInString(value[index:])
-		if character == '\n' {
-			lines++
-			used = 0
-			index += size
-			if lines >= maxLines {
-				return maxLines
-			}
-			continue
-		}
-		if character == ' ' || character == '\t' {
-			if used > 0 {
-				used += fontSize * 0.24
-			}
-			index += size
-			continue
-		}
-		tokenWidth := 0.0
-		if character < 128 {
-			for index < len(value) {
-				next, nextSize := utf8.DecodeRuneInString(value[index:])
-				if next >= 128 || next == ' ' || next == '\t' || next == '\n' {
-					break
-				}
-				tokenWidth += fontSize * 0.55
-				index += nextSize
-			}
-		} else {
-			tokenWidth = fontSize
-			index += size
-		}
-		if used > 0 && used+tokenWidth > maxWidth {
-			lines++
-			used = 0
-			if lines >= maxLines {
-				return maxLines
-			}
-		}
-		used += tokenWidth
-	}
-	return lines
+	widths := mediaPillWidths(pills, xhsMetaFontSize, xhsMetaPillPadding, xhsMetaPillMaxWidth)
+	return mediaMetaRowCount(widths, xhsContentWidth, xhsMetaGap)
 }
 
 func (p *plugin) xhsCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
@@ -1831,7 +2146,7 @@ func (p *plugin) xhsCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.
 		return nil, errors.New("rconsole: Xiaohongshu card template is unavailable")
 	}
 	if height <= 0 {
-		height = int(math.Ceil(2*xhsCardPadding + xhsPaperPaddingTop + xhsPaperPaddingBottom +
+		height = int(math.Ceil(2*xhsCardPadding + xhsPaperPaddingTop + xhsPaperPaddingBottom + xhsPaperBorder +
 			float64(xhsTitleMaxLines)*xhsTitleLineHeight + xhsTitleMarginBottom +
 			2*xhsMetaPillHeight + xhsMetaGap + xhsMetaMarginBottom +
 			float64(xhsSummaryMaxLines)*xhsSummaryLineHeight + xhsSummaryPaddingY + xhsSummaryBorder +
@@ -1839,31 +2154,40 @@ func (p *plugin) xhsCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.xhsTemplate, pluginkit.CardOptions{
 		Width: pluginkit.DefaultCardWidth, Height: height,
-		Timeout: 12 * time.Second, WaitUntil: "dom_content_loaded",
+		Timeout: 12 * time.Second, WaitUntil: "load", WaitSelector: "#ready",
 	})
 }
 
 func (p *plugin) renderXhsCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta xhsMeta, fallback string) pluginkit.CardResult {
+	result, _, _ := p.renderXhsCardWithMeta(ctx, store, renderer, account, meta, fallback)
+	return result
+}
+
+func (p *plugin) renderXhsCardWithMeta(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta xhsMeta, fallback string) (pluginkit.CardResult, cardPayloadMeta, bool) {
 	if renderer == nil {
-		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}
+		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}, cardPayloadMeta{}, false
 	}
 	data := buildXhsCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhs:card:v1:%d:%s", account, meta.NoteID)
+	cacheKey := fmt.Sprintf("rconsole:xhs:card:v2:%d:%s", account, meta.NoteID)
 	coverFailed := false
+	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
-		hasCover := data.Cover != ""
+		renderedFlag.Store(true)
+		hasCover := data.HasCover
 		if hasCover {
-			coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
-			uri, coverErr := p.xhsCoverDataURI(coverCtx, string(data.Cover))
+			coverCtx, coverCancel := context.WithTimeout(loadCtx, xhsCoverTimeout)
+			uri, imgW, imgH, coverErr := p.xhsCoverDataURI(coverCtx, string(data.Cover))
 			coverCancel()
 			if coverErr != nil {
 				coverFailed = true
 				hasCover = false
+				data.HasCover = false
 				data.Cover = ""
 				p.logger.Warn("rconsole Xiaohongshu cover failed", "account", account, "note", meta.NoteID, "error", coverErr)
 			} else {
 				data.Cover = template.URL(uri)
+				data.CoverHeight, data.IsPortrait = mediaCoverLayout(imgW, imgH)
 			}
 		}
 		data.Likes = formatCount(meta.Stats.Likes)
@@ -1883,9 +2207,10 @@ func (p *plugin) renderXhsCard(ctx context.Context, store sdk.KVStore, renderer 
 		return !coverFailed
 	})
 	if err != nil {
-		return pluginkit.CardResult{Text: fallback, Err: err}
+		return pluginkit.CardResult{Text: fallback, Err: err}, cardPayloadMeta{}, false
 	}
-	return decodeCardPayload(payload, fallback)
+	result, metaInfo := decodeCardPayloadWithMeta(payload, fallback)
+	return result, metaInfo, !renderedFlag.Load()
 }
 
 func (p *plugin) renderXhsCardPayload(ctx context.Context, card *pluginkit.CardRenderer, data xhsCardData, fallback string) ([]byte, error) {

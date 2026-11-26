@@ -1341,4 +1341,19 @@ func TestDouyinMetaNoCoverCardDimensions(t *testing.T) {
 	if data.HasCover {
 		t.Fatal("empty metadata unexpectedly requested a cover")
 	}
+
+	wrapped := douyinMeta{
+		MediaType: "video", Title: "长作者加长原声换行保护测试",
+		Author: "这是一个超级超级长的抖音创作者账号名称用于触发胶囊换行",
+		MusicTitle: "这是一首超级超级长的原声音乐名称用于占满第二胶囊上限",
+		DurationSec: 85, PublishTime: "2026.11.26",
+	}
+	wrappedData := buildDouyinCardData(wrapped)
+	if rows := douyinMetaRowCount(wrappedData); rows != 2 {
+		t.Fatalf("wrapped meta rows = %d, want 2", rows)
+	}
+	wantHeight := douyinCardBase + douyinMetaPillHeight + int(douyinMetaGap)
+	if got := douyinCardHeight(wrappedData, false); got != wantHeight {
+		t.Fatalf("wrapped meta height = %d, want %d", got, wantHeight)
+	}
 }
