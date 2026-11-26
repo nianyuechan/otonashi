@@ -53,7 +53,7 @@ const (
 	neteaseTrackHeight   = 60
 	neteaseMaxCardHeight = neteaseCardBase + neteaseMaxCandidates*neteaseTrackHeight
 
-	xhhCardBase            = 273
+	xhhCardBase            = 288
 	xhhCoverExtra          = 276
 	xhhTitleLineHeight     = 33
 	xhhSummaryLineHeight   = 23
@@ -90,8 +90,7 @@ const (
 	biliDescMinHeight     = 38.0
 	biliDescMaxLines      = 2
 	biliStatsMarginTop    = 14.0
-	biliStatCardHeight    = 54.28
-	biliStatsRowGap       = 8.0
+	biliStatsPanelHeight  = 138.0
 	biliFooterHeight      = 59.0
 
 	mediaCardCoverWidth          = 652
@@ -170,7 +169,7 @@ func biliCardHeight(data cardData) int {
 		biliMetaMarginTop + float64(metaRows)*biliMetaPillHeight +
 		float64(metaRows-1)*biliMetaRowGap +
 		biliDescMarginTop + descHeight +
-		biliStatsMarginTop + 2*biliStatCardHeight + biliStatsRowGap +
+		biliStatsMarginTop + biliStatsPanelHeight +
 		biliFooterHeight
 	return int(math.Ceil(height))
 }
@@ -1402,7 +1401,7 @@ func biliCardCacheKey(account int64, meta videoMeta) string {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
 	titleHash := sha256.Sum256([]byte(meta.Title))
-	return fmt.Sprintf("rconsole:card:v11:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
+	return fmt.Sprintf("rconsole:card:v12:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
 }
 
 func (p *plugin) bindBiliCardCache(store sdk.KVStore) {
@@ -1436,7 +1435,7 @@ func (p *plugin) renderXhhCard(ctx context.Context, store sdk.KVStore, renderer 
 	}
 	data := buildXhhCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhh:card:v3:%d:%s", account, meta.LinkID)
+	cacheKey := fmt.Sprintf("rconsole:xhh:card:v4:%d:%s", account, meta.LinkID)
 	coverFailed := false
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		hasCover := data.Cover != ""

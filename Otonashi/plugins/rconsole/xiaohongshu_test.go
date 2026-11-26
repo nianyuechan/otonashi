@@ -629,11 +629,11 @@ func TestXhsHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaohongshuMessage = %v, %v", result, err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v2:10001:"+xhsTestNoteID); err != nil {
-		t.Fatalf("XHS card v2 cache key missing: %v", err)
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v3:10001:"+xhsTestNoteID); err != nil {
+		t.Fatalf("XHS card v3 cache key missing: %v", err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v1:10001:"+xhsTestNoteID); err == nil {
-		t.Fatal("XHS card cache still wrote old v1 key")
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v2:10001:"+xhsTestNoteID); err == nil {
+		t.Fatal("XHS card cache still wrote old v2 key")
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {
@@ -667,7 +667,7 @@ func TestXhsHTTPClientPoolSettings(t *testing.T) {
 	}
 }
 
-func TestXhsCardCacheKeyV2(t *testing.T) {
+func TestXhsCardCacheKeyV3(t *testing.T) {
 	store := newTestStore()
 	instance := newXhsTestPlugin(t, nil, nil)
 	renderer := &douyinDelayedRenderer{
@@ -687,12 +687,12 @@ func TestXhsCardCacheKeyV2(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:xhs:card:v2:10001:" + xhsTestNoteID
+	want := "rconsole:xhs:card:v3:10001:" + xhsTestNoteID
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("XHS card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
-	if _, ok := store.data["rconsole:xhs:card:v1:10001:"+xhsTestNoteID]; ok {
-		t.Fatal("XHS card cache still wrote old v1 key")
+	if _, ok := store.data["rconsole:xhs:card:v2:10001:"+xhsTestNoteID]; ok {
+		t.Fatal("XHS card cache still wrote old v2 key")
 	}
 }
 

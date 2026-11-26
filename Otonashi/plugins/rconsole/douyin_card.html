@@ -67,26 +67,6 @@ body{
 }
 .dy-pill--music{max-width:280px}
 .dy-pill--music .dy-note{color:#77a7c9;margin-right:5px;flex:0 0 auto}
-.dy-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.dy-stat{
-  min-height:58px;display:flex;align-items:center;justify-content:space-between;
-  gap:12px;padding:10px 12px;border-radius:13px;
-  background:rgba(247,252,255,.72);
-  border:1px solid rgba(159,202,232,.24);
-}
-.dy-stat-copy{display:flex;min-width:0;flex-direction:column;gap:3px}
-.dy-stat-copy strong{color:#18324a;font-size:20px;line-height:1.05;font-weight:800}
-.dy-stat-copy span{color:#7893a9;font-size:11px;line-height:1;font-weight:650;letter-spacing:.08em}
-.dy-stat-icon{
-  flex:0 0 31px;width:31px;height:31px;border-radius:10px;
-  display:flex;align-items:center;justify-content:center;
-  background:rgba(226,244,255,.74);
-}
-.dy-stat-icon svg{width:17px;height:17px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.dy-stat-icon--like{color:#e98595;background:rgba(255,238,241,.8)}
-.dy-stat-icon--comment{color:#68b3df;background:rgba(231,247,255,.8)}
-.dy-stat-icon--collect{color:#d8ad57;background:rgba(255,249,231,.82)}
-.dy-stat-icon--share{color:#7fb194;background:rgba(236,250,242,.8)}
 .dy-footer{
   display:flex;align-items:center;justify-content:space-between;
   gap:16px;margin-top:18px;padding:0;
@@ -117,23 +97,23 @@ body{
           {{if .Music}}<span class="dy-pill dy-pill--music"><span class="dy-note">♪</span><span class="dy-pill-text">{{.Music}}</span></span>{{end}}
           {{if .Published}}<span class="dy-pill"><span class="dy-pill-text">{{.Published}}</span></span>{{end}}
         </div>
-        <section class="dy-stats" aria-label="互动数据">
-          <article class="dy-stat">
-            <div class="dy-stat-copy"><strong>{{.Likes}}</strong><span>点赞</span></div>
-            <div class="dy-stat-icon dy-stat-icon--like"><svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>
-          </article>
-          <article class="dy-stat">
-            <div class="dy-stat-copy"><strong>{{.Comments}}</strong><span>评论</span></div>
-            <div class="dy-stat-icon dy-stat-icon--comment"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></div>
-          </article>
-          <article class="dy-stat">
-            <div class="dy-stat-copy"><strong>{{.Favorites}}</strong><span>收藏</span></div>
-            <div class="dy-stat-icon dy-stat-icon--collect"><svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></div>
-          </article>
-          <article class="dy-stat">
-            <div class="dy-stat-copy"><strong>{{.Shares}}</strong><span>分享</span></div>
-            <div class="dy-stat-icon dy-stat-icon--share"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.7l6.8-3.4M8.6 13.3l6.8 3.4"/></svg></div>
-          </article>
+        <section class="stat-panel stat-panel--2x2 dy-stats" aria-label="互动数据">
+          <div class="stat-cell">
+            <span class="stat-badge stat-badge--like" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21.2l-1.4-1.3C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.4L12 21.2z" fill="#ff709a" stroke="#ea3e73" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.7 7.5c.5-1.1 1.5-1.8 2.7-1.9" fill="none" stroke="#ffffff" stroke-opacity=".72" stroke-width="1.3" stroke-linecap="round"/></svg></span>
+            <span class="stat-body"><span class="stat-num">{{.Likes}}</span><span class="stat-caption">点赞</span></span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-badge stat-badge--comment" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.6c5.1 0 8.8 3 8.8 7.1 0 4.1-3.7 7.1-8.8 7.1-1 0-2-.1-2.9-.4L5 20.2l.7-3.5C4.1 15.2 3.2 13.1 3.2 10.7 3.2 6.6 6.9 3.6 12 3.6z" fill="#9cd2ff" stroke="#3592e8" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.6" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="12" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="15.4" cy="10.6" r="1.15" fill="#2576c9"/></svg></span>
+            <span class="stat-body"><span class="stat-num">{{.Comments}}</span><span class="stat-caption">评论</span></span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-badge stat-badge--collect" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.4 3.6h11.2a1.5 1.5 0 0 1 1.5 1.5v15.4l-7.1-4.5-7.1 4.5V5.1A1.5 1.5 0 0 1 6.4 3.6z" fill="#ffd463" stroke="#f0a324" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.8 6v8.6" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"/></svg></span>
+            <span class="stat-body"><span class="stat-num">{{.Favorites}}</span><span class="stat-caption">收藏</span></span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-badge stat-badge--share" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#24b470" stroke-width="4" stroke-linecap="round"/><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#6ce6a8" stroke-width="1.9" stroke-linecap="round"/><path d="M13.4 3.8L22.2 9.4 13.4 15Z" fill="#6ce6a8" stroke="#24b470" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+            <span class="stat-body"><span class="stat-num">{{.Shares}}</span><span class="stat-caption">分享</span></span>
+          </div>
         </section>
         <footer class="dy-footer">
           <span class="dy-mark">OTONASHI</span>

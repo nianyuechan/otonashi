@@ -30,7 +30,7 @@ func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
 	for _, want := range []string{
 		`class="card theme-media-light"`,
 		`class="hero-banner"`,
-		`class="stat-grid stats"`,
+		`class="stat-panel stat-panel--3x2 stats"`,
 		`class="pill owner-label"`,
 		`class="pill meta-pill"`,
 		`BV1xx411c7mD · P1`,
@@ -41,13 +41,13 @@ func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
 		`width:700px`,
 		`cover-star--tl`,
 		`cover-star--tr`,
-		`class="stat-copy"`,
-		`class="stat-icon stat-icon--views"`,
-		`class="stat-icon stat-icon--likes"`,
-		`class="stat-icon stat-icon--coins"`,
-		`class="stat-icon stat-icon--favorites"`,
-		`class="stat-icon stat-icon--shares"`,
-		`class="stat-icon stat-icon--replies"`,
+		`class="stat-body"`,
+		`class="stat-badge stat-badge--play"`,
+		`class="stat-badge stat-badge--like"`,
+		`class="stat-badge stat-badge--coin"`,
+		`class="stat-badge stat-badge--collect"`,
+		`class="stat-badge stat-badge--share"`,
+		`class="stat-badge stat-badge--comment"`,
 		`class="pill online-pill"`,
 		`当前 73 人在看`,
 		`网页端 29 人`,
@@ -56,8 +56,8 @@ func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
 			t.Fatalf("card HTML missing %q", want)
 		}
 	}
-	if count := strings.Count(html, `class="stat-icon stat-icon--`); count != 6 {
-		t.Fatalf("stat icon count = %d, want 6", count)
+	if count := strings.Count(html, `class="stat-badge stat-badge--`); count != 6 {
+		t.Fatalf("stat badge count = %d, want 6", count)
 	}
 	if strings.Contains(html, `class="hero-caption"`) {
 		t.Fatal("card still renders the cover caption")

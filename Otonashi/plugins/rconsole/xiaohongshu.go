@@ -2051,9 +2051,7 @@ const (
 	xhsSummaryPaddingY    = 30.0
 	xhsSummaryBorder      = 2.0
 	xhsStatsMarginTop     = 14.0
-	xhsStatHeight         = 56.0
-	xhsStatsGap           = 10.0
-	xhsStatsHeight        = 2*xhsStatHeight + xhsStatsGap
+	xhsStatsPanelHeight   = 146.0
 	xhsFooterMarginTop    = 16.0
 	xhsFooterHeight       = 24.0
 )
@@ -2124,7 +2122,7 @@ func xhsCardHeight(data xhsCardData, hasCover bool) int {
 	height += float64(titleLines)*xhsTitleLineHeight + xhsTitleMarginBottom
 	height += float64(metaRows)*xhsMetaPillHeight + float64(metaRows-1)*xhsMetaGap + xhsMetaMarginBottom
 	height += float64(summaryLines)*xhsSummaryLineHeight + xhsSummaryPaddingY + xhsSummaryBorder
-	height += xhsStatsMarginTop + xhsStatsHeight
+	height += xhsStatsMarginTop + xhsStatsPanelHeight
 	height += xhsFooterMarginTop + xhsFooterHeight
 	return int(math.Ceil(height))
 }
@@ -2150,7 +2148,7 @@ func (p *plugin) xhsCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.
 			float64(xhsTitleMaxLines)*xhsTitleLineHeight + xhsTitleMarginBottom +
 			2*xhsMetaPillHeight + xhsMetaGap + xhsMetaMarginBottom +
 			float64(xhsSummaryMaxLines)*xhsSummaryLineHeight + xhsSummaryPaddingY + xhsSummaryBorder +
-			xhsStatsMarginTop + xhsStatsHeight + xhsFooterMarginTop + xhsFooterHeight))
+			xhsStatsMarginTop + xhsStatsPanelHeight + xhsFooterMarginTop + xhsFooterHeight))
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.xhsTemplate, pluginkit.CardOptions{
 		Width: pluginkit.DefaultCardWidth, Height: height,
@@ -2169,7 +2167,7 @@ func (p *plugin) renderXhsCardWithMeta(ctx context.Context, store sdk.KVStore, r
 	}
 	data := buildXhsCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhs:card:v2:%d:%s", account, meta.NoteID)
+	cacheKey := fmt.Sprintf("rconsole:xhs:card:v3:%d:%s", account, meta.NoteID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {

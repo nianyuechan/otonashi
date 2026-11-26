@@ -463,8 +463,8 @@ func TestXHHHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaoheiheMessage = %v, %v", result, err)
 	}
-	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v3:10001:197821301"); err != nil {
-		t.Fatalf("v2 card cache key missing: %v", err)
+	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v4:10001:197821301"); err != nil {
+		t.Fatalf("v4 card cache key missing: %v", err)
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {

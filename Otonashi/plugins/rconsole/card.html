@@ -17,19 +17,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
 .online-pill .online-web{color:var(--muted);font-size:inherit}
 .desc{margin-top:10px;min-height:38px;font-size:12.5px;line-height:1.55;color:var(--muted);
 display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.stats{margin-top:14px;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.stats .stat-card{display:flex;justify-content:space-between;align-items:center;padding:8px 10px}
-.stats .stat-copy{display:block;min-width:0}
-.stats .stat-value{font-size:19px}
-.stats .stat-label{margin-top:3px}
-.stat-icon{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:10px;flex:0 0 auto}
-.stat-icon svg{display:block;width:15px;height:15px}
-.stat-icon--views{background:rgba(119,185,235,.13);color:#6f9fbe}
-.stat-icon--likes{background:rgba(242,168,189,.15);color:#c58fa2}
-.stat-icon--coins{background:rgba(223,165,101,.14);color:#b58e63}
-.stat-icon--favorites{background:rgba(181,155,216,.13);color:#9b86b8}
-.stat-icon--shares{background:rgba(91,199,177,.13);color:#6fa596}
-.stat-icon--replies{background:rgba(118,185,230,.12);color:#6e9fbe}
+.stats{margin-top:14px}
 .cover-star{position:absolute;width:16px;height:16px;color:var(--corner);opacity:.72;pointer-events:none;z-index:0}
 .cover-star--tl{left:5px;top:3px}
 .cover-star--tr{right:5px;top:3px;transform:scaleX(-1)}
@@ -58,32 +46,32 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hi
       {{if .Online}}<span class="pill online-pill"><span class="online-dot"></span>当前 {{.OnlineTotal}} 人在看{{if .OnlineCount}}<span class="online-web">（网页端 {{.OnlineCount}} 人）</span>{{end}}</span>{{end}}
     </div>
     <div class="desc">{{.Desc}}</div>
-    <div class="stat-grid stats">
-      <div class="stat-card">
-        <span class="stat-copy"><span class="stat-value">{{.Views}}</span><span class="stat-label">播放</span></span>
-        <span class="stat-icon stat-icon--views" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.25l10 6.75-10 6.75z"/></svg></span>
+    <section class="stat-panel stat-panel--3x2 stats" aria-label="视频数据">
+      <div class="stat-cell">
+        <span class="stat-badge stat-badge--play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8.5 4.4c-1.3-.8-3 .2-3 1.7v11.8c0 1.5 1.7 2.4 3 1.7l10.8-5.9c1.3-.7 1.3-2.5 0-3.3z" fill="#8ca8ff" stroke="#4b6eeb" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.4 7.2v5.2" fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="1.2" stroke-linecap="round"/></svg></span>
+        <span class="stat-body"><span class="stat-num">{{.Views}}</span><span class="stat-caption">播放</span></span>
       </div>
-      <div class="stat-card">
-        <span class="stat-copy"><span class="stat-value">{{.Likes}}</span><span class="stat-label">点赞</span></span>
-        <span class="stat-icon stat-icon--likes" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v9H4a1 1 0 0 1-1-1V11a1 1 0 0 1 1-1h3Z"/><path d="M7 10l3.5-6a2 2 0 0 1 3.6 1.5L13 9h5.5a2 2 0 0 1 1.95 2.45l-1.2 5.6A2 2 0 0 1 17.3 19H7"/></svg></span>
+      <div class="stat-cell">
+        <span class="stat-badge stat-badge--like" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21.2l-1.4-1.3C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.4L12 21.2z" fill="#ff709a" stroke="#ea3e73" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.7 7.5c.5-1.1 1.5-1.8 2.7-1.9" fill="none" stroke="#ffffff" stroke-opacity=".72" stroke-width="1.3" stroke-linecap="round"/></svg></span>
+        <span class="stat-body"><span class="stat-num">{{.Likes}}</span><span class="stat-caption">点赞</span></span>
       </div>
-      <div class="stat-card">
-        <span class="stat-copy"><span class="stat-value">{{.Coins}}</span><span class="stat-label">投币</span></span>
-        <span class="stat-icon stat-icon--coins" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><path d="M12 8l1.15 2.85 3.05 1.15-3.05 1.15L12 16l-1.15-2.85L7.8 12l3.05-1.15z"/></svg></span>
+      <div class="stat-cell">
+        <span class="stat-badge stat-badge--coin" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.4" fill="#c6a6ff" stroke="#8a5ce6" stroke-width="1.2"/><circle cx="12" cy="12" r="6.8" fill="#dcc9ff" stroke="#8a5ce6" stroke-width="1"/><path d="M8.6 8l3.4 3.8 3.4-3.8M12 11.8v4.6M9.2 14.2h5.6" fill="none" stroke="#6d43c9" stroke-width="1.9" stroke-linecap="round"/></svg></span>
+        <span class="stat-body"><span class="stat-num">{{.Coins}}</span><span class="stat-caption">投币</span></span>
       </div>
-      <div class="stat-card">
-        <span class="stat-copy"><span class="stat-value">{{.Favorites}}</span><span class="stat-label">收藏</span></span>
-        <span class="stat-icon stat-icon--favorites" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h10v16l-5-4-5 4z"/></svg></span>
+      <div class="stat-cell">
+        <span class="stat-badge stat-badge--collect" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.4 3.6h11.2a1.5 1.5 0 0 1 1.5 1.5v15.4l-7.1-4.5-7.1 4.5V5.1A1.5 1.5 0 0 1 6.4 3.6z" fill="#ffd463" stroke="#f0a324" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.8 6v8.6" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"/></svg></span>
+        <span class="stat-body"><span class="stat-num">{{.Favorites}}</span><span class="stat-caption">收藏</span></span>
       </div>
-      <div class="stat-card">
-        <span class="stat-copy"><span class="stat-value">{{.Shares}}</span><span class="stat-label">分享</span></span>
-        <span class="stat-icon stat-icon--shares" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 11l8-4M8 13l8 4"/></svg></span>
+      <div class="stat-cell">
+        <span class="stat-badge stat-badge--share" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#24b470" stroke-width="4" stroke-linecap="round"/><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#6ce6a8" stroke-width="1.9" stroke-linecap="round"/><path d="M13.4 3.8L22.2 9.4 13.4 15Z" fill="#6ce6a8" stroke="#24b470" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+        <span class="stat-body"><span class="stat-num">{{.Shares}}</span><span class="stat-caption">分享</span></span>
       </div>
-      <div class="stat-card">
-        <span class="stat-copy"><span class="stat-value">{{.Replies}}</span><span class="stat-label">评论</span></span>
-        <span class="stat-icon stat-icon--replies" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v10H9l-4 4V5Z"/><path d="M8 9h8M8 12h5"/></svg></span>
+      <div class="stat-cell">
+        <span class="stat-badge stat-badge--comment" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.6c5.1 0 8.8 3 8.8 7.1 0 4.1-3.7 7.1-8.8 7.1-1 0-2-.1-2.9-.4L5 20.2l.7-3.5C4.1 15.2 3.2 13.1 3.2 10.7 3.2 6.6 6.9 3.6 12 3.6z" fill="#9cd2ff" stroke="#3592e8" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.6" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="12" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="15.4" cy="10.6" r="1.15" fill="#2576c9"/></svg></span>
+        <span class="stat-body"><span class="stat-num">{{.Replies}}</span><span class="stat-caption">评论</span></span>
       </div>
-    </div>
+    </section>
     <footer class="card-footer">
       <span class="watermark">OTONASHI</span>
       <span class="source-badge"><span class="dot"></span>BILIBILI · RCONSOLE</span>

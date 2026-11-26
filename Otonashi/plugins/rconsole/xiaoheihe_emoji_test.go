@@ -308,26 +308,26 @@ func TestXHHPostEmojiMapUsesResponseAndHTMLWithoutGalleryLeak(t *testing.T) {
 	}
 }
 
-func TestXHHCardTemplateHasWholeLineSummaryAndStandardCommentIcon(t *testing.T) {
+func TestXHHCardTemplateHasWholeLineSummaryAndStatPanelBadges(t *testing.T) {
 	template := string(xhhCardHTML)
 	for _, required := range []string{
 		"-webkit-line-clamp:4",
 		"line-height:1.65",
 		"padding:14px 16px 16px",
 		".xhh-emoji{display:inline-block;width:1.25em;height:1.25em;vertical-align:-0.22em;margin:0 1px",
-		"width=\"18\" height=\"18\"",
-		"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+		`class="stat-panel stat-panel--3x1 xhh-stats"`,
+		`class="stat-badge stat-badge--comment"`,
+		"M12 3.6c5.1 0 8.8 3",
 	} {
 		if !strings.Contains(template, required) {
 			t.Fatalf("card template lost %q", required)
 		}
 	}
-	if strings.Contains(template, "M21 11.5a8.38 8.38") {
-		t.Fatal("old comment bubble path is still present")
+	if count := strings.Count(template, `class="stat-badge stat-badge--`); count != 3 {
+		t.Fatalf("stat badge count = %d, want 3", count)
 	}
-	const lucideCommentIcon = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`
-	if !strings.Contains(template, lucideCommentIcon) {
-		t.Fatal("Lucide comment icon is not present exactly")
+	if strings.Contains(template, "M21 15a2 2 0 0 1-2 2H7l-4 4V5") {
+		t.Fatal("legacy comment icon is still present")
 	}
 	if strings.Contains(template, ".xhh-card--cover .xhh-summary") {
 		t.Fatal("cover layout still overrides the four-line summary clamp")

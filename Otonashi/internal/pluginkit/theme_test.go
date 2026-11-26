@@ -36,16 +36,48 @@ func TestCardDesignCSSContainsSharedComponents(t *testing.T) {
 	for _, component := range []string{
 		".card-header", ".source-badge", ".time-label", ".pill",
 		".hero-banner", ".stat-grid", ".stat-card", ".note-box", ".card-footer",
+		".stat-panel", ".stat-panel--2x2", ".stat-panel--3x2", ".stat-panel--3x1",
+		".stat-cell", ".stat-body", ".stat-num", ".stat-caption", ".stat-badge",
+		".stat-badge--like", ".stat-badge--comment", ".stat-badge--collect", ".stat-badge--share",
+		".stat-badge--play", ".stat-badge--coin",
 		".journal-corner--tl", ".journal-corner--tr", ".journal-corner--bl", ".journal-corner--br",
 	} {
 		if !strings.Contains(css, component) {
 			t.Fatalf("shared component %s missing", component)
 		}
 	}
-	for _, value := range []string{"border-radius:18px", "border-radius:14px", "border-radius:999px"} {
+	for _, value := range []string{"border-radius:18px", "border-radius:14px", "border-radius:16px", "border-radius:999px"} {
 		if !strings.Contains(css, value) {
 			t.Fatalf("shared radius %s missing", value)
 		}
+	}
+}
+
+func TestCardDesignCSSProvidesFrostedStatPanel(t *testing.T) {
+	css := CardDesignCSS(ThemeMediaLight)
+	for _, want := range []string{
+		".stat-panel{position:relative;display:grid;border-radius:16px;overflow:hidden",
+		"background:linear-gradient(180deg,rgba(255,255,255,.92) 0%,rgba(247,250,255,.84) 100%)",
+		"border:1px solid rgba(196,211,236,.58)",
+		"box-shadow:0 6px 20px rgba(86,115,168,.08),inset 0 1px 0 rgba(255,255,255,.96)",
+		".stat-panel--2x2::before",
+		".stat-panel--2x2::after,.stat-panel--3x2::after",
+		".stat-panel--3x1::before",
+		"background-position:33.333% 0,66.667% 0",
+		".stat-cell{position:relative;z-index:2;display:flex;align-items:center;min-width:0;min-height:72px;gap:14px;padding:14px 20px 14px 26px}",
+		".stat-panel--3x1 .stat-cell{min-height:70px}",
+		".stat-num{font-size:22px;line-height:1.15;font-weight:800;color:#28324b;font-variant-numeric:tabular-nums",
+		".stat-caption{margin-top:2px;font-size:12px;line-height:1.25;font-weight:600;color:#8c96ad",
+		".stat-badge{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:44px;height:44px",
+		".stat-badge--like{background:linear-gradient(145deg,#ffeaf1 0%,#ffdbe7 100%)}",
+		".stat-badge--coin{background:linear-gradient(145deg,#f4edff 0%,#eadcff 100%)}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("frosted stat panel declaration %q missing", want)
+		}
+	}
+	if strings.Contains(css, "http://") || strings.Contains(css, "https://") {
+		t.Fatal("stat panel CSS reaches the public network")
 	}
 }
 

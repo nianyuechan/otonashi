@@ -367,7 +367,7 @@ func TestDouyinCardTemplateHeaderAndStats(t *testing.T) {
 		`class="dy-card theme-media-light dy-with-cover"`, `class="dy-hero"`,
 		`style="height:367px"`, `object-position:center center`,
 		`class="cover-fg"`, `class="dy-title"`, `class="dy-meta"`, `class="dy-pill-text"`,
-		`class="dy-stat"`, `viewBox="0 0 24 24"`,
+		`class="stat-panel stat-panel--2x2 dy-stats"`, `viewBox="0 0 24 24"`,
 		`OTONASHI`, `DOUYIN · RCONSOLE`,
 	} {
 		if !strings.Contains(html, want) {
@@ -456,7 +456,7 @@ func TestDouyinCoverDataURIReportsDimensions(t *testing.T) {
 	}
 }
 
-func TestDouyinCardCacheKeyV3(t *testing.T) {
+func TestDouyinCardCacheKeyV4(t *testing.T) {
 	store := newTestStore()
 	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
 	renderer := &douyinDelayedRenderer{
@@ -476,11 +476,12 @@ func TestDouyinCardCacheKeyV3(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:douyin:card:v3:10001:7388149561765760266"
+	want := "rconsole:douyin:card:v4:10001:7388149561765760266"
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("Douyin card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
 	for _, old := range []string{
+		"rconsole:douyin:card:v3:10001:7388149561765760266",
 		"rconsole:douyin:card:v2:10001:7388149561765760266",
 		"rconsole:douyin:card:v1:10001:7388149561765760266",
 	} {
@@ -1344,8 +1345,8 @@ func TestDouyinMetaNoCoverCardDimensions(t *testing.T) {
 
 	wrapped := douyinMeta{
 		MediaType: "video", Title: "长作者加长原声换行保护测试",
-		Author: "这是一个超级超级长的抖音创作者账号名称用于触发胶囊换行",
-		MusicTitle: "这是一首超级超级长的原声音乐名称用于占满第二胶囊上限",
+		Author:      "这是一个超级超级长的抖音创作者账号名称用于触发胶囊换行",
+		MusicTitle:  "这是一首超级超级长的原声音乐名称用于占满第二胶囊上限",
 		DurationSec: 85, PublishTime: "2026.11.26",
 	}
 	wrappedData := buildDouyinCardData(wrapped)

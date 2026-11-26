@@ -77,29 +77,7 @@ body{
   word-break:break-word;overflow:hidden;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;
 }
-.xhs-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
-.xhs-stat{
-  min-height:56px;display:flex;align-items:center;justify-content:space-between;
-  gap:10px;padding:9px 12px;border-radius:14px;
-  background:rgba(247,252,255,.72);
-  border:1px solid rgba(159,202,232,.24);
-  min-width:0;
-}
-.xhs-stat-copy{display:flex;min-width:0;flex-direction:column;gap:3px}
-.xhs-stat-copy strong{color:#18324a;font-size:20px;line-height:1.1;font-weight:800;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.xhs-stat-copy span{color:#7893a9;font-size:10px;line-height:1;font-weight:650;letter-spacing:.12em}
-.xhs-stat-icon{
-  flex:0 0 26px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;
-}
-.xhs-stat-icon svg{
-  width:22px;height:22px;display:block;fill:none;stroke:currentColor;
-  stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
-}
-.xhs-stat-icon--like{color:#e98595}
-.xhs-stat-icon--collect{color:#d8ad57}
-.xhs-stat-icon--comment{color:#68b3df}
-.xhs-stat-icon--share{color:#7fb194}
+.xhs-stats{margin-top:14px}
 /* Dynamic footer: no divider, no top padding; the measured viewport keeps the
    20 px paper bottom margin below this 24 px row. */
 .xhs-footer{
@@ -130,23 +108,23 @@ body{
           {{if .Published}}<span class="xhs-pill"><span class="xhs-pill-text">{{.Published}} 发布</span></span>{{end}}
         </div>
         <section class="xhs-summary" aria-label="笔记摘要">{{.Summary}}</section>
-        <section class="xhs-stats" aria-label="互动数据">
-          <article class="xhs-stat">
-            <div class="xhs-stat-copy"><strong>{{.Likes}}</strong><span>点赞</span></div>
-            <div class="xhs-stat-icon xhs-stat-icon--like"><svg viewBox="0 0 24 24"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg></div>
-          </article>
-          <article class="xhs-stat">
-            <div class="xhs-stat-copy"><strong>{{.Favorites}}</strong><span>收藏</span></div>
-            <div class="xhs-stat-icon xhs-stat-icon--collect"><svg viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l1.896 4.115a.53.53 0 0 0 .456.33l4.5.4a.53.53 0 0 1 .29.94l-3.4 2.92a.53.53 0 0 0-.17.52l1.04 4.39a.53.53 0 0 1-.79.58l-3.86-2.3a.53.53 0 0 0-.56 0l-3.86 2.3a.53.53 0 0 1-.79-.58l1.04-4.39a.53.53 0 0 0-.17-.52l-3.4-2.92a.53.53 0 0 1 .29-.94l4.5-.4a.53.53 0 0 0 .456-.33z"/></svg></div>
-          </article>
-          <article class="xhs-stat">
-            <div class="xhs-stat-copy"><strong>{{.Comments}}</strong><span>评论</span></div>
-            <div class="xhs-stat-icon xhs-stat-icon--comment"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-          </article>
-          <article class="xhs-stat">
-            <div class="xhs-stat-copy"><strong>{{.Shares}}</strong><span>分享</span></div>
-            <div class="xhs-stat-icon xhs-stat-icon--share"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"/></svg></div>
-          </article>
+        <section class="stat-panel stat-panel--2x2 xhs-stats" aria-label="互动数据">
+          <div class="stat-cell">
+            <span class="stat-badge stat-badge--like" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21.2l-1.4-1.3C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.4L12 21.2z" fill="#ff709a" stroke="#ea3e73" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.7 7.5c.5-1.1 1.5-1.8 2.7-1.9" fill="none" stroke="#ffffff" stroke-opacity=".72" stroke-width="1.3" stroke-linecap="round"/></svg></span>
+            <span class="stat-body"><span class="stat-num">{{.Likes}}</span><span class="stat-caption">点赞</span></span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-badge stat-badge--collect" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.4 3.6h11.2a1.5 1.5 0 0 1 1.5 1.5v15.4l-7.1-4.5-7.1 4.5V5.1A1.5 1.5 0 0 1 6.4 3.6z" fill="#ffd463" stroke="#f0a324" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.8 6v8.6" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"/></svg></span>
+            <span class="stat-body"><span class="stat-num">{{.Favorites}}</span><span class="stat-caption">收藏</span></span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-badge stat-badge--comment" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.6c5.1 0 8.8 3 8.8 7.1 0 4.1-3.7 7.1-8.8 7.1-1 0-2-.1-2.9-.4L5 20.2l.7-3.5C4.1 15.2 3.2 13.1 3.2 10.7 3.2 6.6 6.9 3.6 12 3.6z" fill="#9cd2ff" stroke="#3592e8" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.6" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="12" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="15.4" cy="10.6" r="1.15" fill="#2576c9"/></svg></span>
+            <span class="stat-body"><span class="stat-num">{{.Comments}}</span><span class="stat-caption">评论</span></span>
+          </div>
+          <div class="stat-cell">
+            <span class="stat-badge stat-badge--share" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#24b470" stroke-width="4" stroke-linecap="round"/><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#6ce6a8" stroke-width="1.9" stroke-linecap="round"/><path d="M13.4 3.8L22.2 9.4 13.4 15Z" fill="#6ce6a8" stroke="#24b470" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+            <span class="stat-body"><span class="stat-num">{{.Shares}}</span><span class="stat-caption">分享</span></span>
+          </div>
         </section>
         <footer class="xhs-footer">
           <span class="xhs-mark">OTONASHI</span>
