@@ -177,19 +177,15 @@ func (c *neteaseClient) search(ctx context.Context, keyword string) ([]neteaseTr
 		}
 		artists := make([]string, 0, len(song.Artists))
 		for _, artist := range song.Artists {
-			if name := cleanNeteaseText(artist.Name); name != "" {
+			if name := cleanNeteaseField(artist.Name); name != "" {
 				artists = append(artists, name)
 			}
-		}
-		artistLabel := strings.Join(artists, " / ")
-		if artistLabel == "" {
-			artistLabel = "未知歌手"
 		}
 		tracks = append(tracks, neteaseTrack{
 			SongID:      song.ID,
 			Name:        fallbackNeteaseText(song.Name, "未命名歌曲"),
-			Artists:     artistLabel,
-			Album:       fallbackNeteaseText(song.Album.Name, "未知专辑"),
+			Artists:     strings.Join(artists, " / "),
+			Album:       cleanNeteaseField(song.Album.Name),
 			DurationMS:  song.Duration,
 			Duration:    neteaseDurationLabel(song.Duration),
 			CoverURL:    normalizeNeteaseMediaURL(song.Album.PicURL),
@@ -408,6 +404,24 @@ func cleanNeteaseText(raw string) string {
 	return strings.Join(strings.Fields(mapped), " ")
 }
 
+// cleanNeteaseField removes invisible padding commonly embedded in NetEase
+// artist and album fields. Normal inter-word spaces are preserved as one
+// space; zero-width format characters and wide fillers are dropped so an
+// artist consisting only of fillers becomes empty rather than a fake label.
+func cleanNeteaseField(raw string) string {
+	mapped := strings.Map(func(r rune) rune {
+		if r == '\u3164' || r == '\uffa0' || r == '\u2800' || r == '\u3000' ||
+			unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, raw)
+	return strings.Join(strings.Fields(mapped), " ")
+}
+
 func fallbackNeteaseText(raw, fallback string) string {
 	clean := cleanNeteaseText(raw)
 	if clean == "" {
@@ -424,10 +438,10 @@ func fallbackNeteaseText(raw, fallback string) string {
 // artist never produces a leading separator in a card or audio receipt.
 func neteaseSubtitle(artists, album string) string {
 	parts := make([]string, 0, 2)
-	if value := cleanNeteaseText(artists); value != "" {
+	if value := cleanNeteaseField(artists); value != "" {
 		parts = append(parts, value)
 	}
-	if value := cleanNeteaseText(album); value != "" {
+	if value := cleanNeteaseField(album); value != "" {
 		parts = append(parts, value)
 	}
 	return strings.Join(parts, " · ")

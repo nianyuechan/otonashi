@@ -346,7 +346,7 @@ func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, rende
 	if p.cardCache == nil {
 		p.bindCardCache(nil)
 	}
-	cacheKey := fmt.Sprintf("rconsole:netease:card:v1:%d:%s", account, neteaseQueryHash(query))
+	cacheKey := neteaseCardCacheKey(account, query)
 	coverFailed := false
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		if data.Cover != "" {
@@ -504,7 +504,11 @@ func neteaseAudioErrorText(err error) string {
 }
 
 func neteaseSearchCacheKey(account int64, query string) string {
-	return fmt.Sprintf("rconsole:netease:search:v1:%d:%s", account, neteaseQueryHash(query))
+	return fmt.Sprintf("rconsole:netease:search:v2:%d:%s", account, neteaseQueryHash(query))
+}
+
+func neteaseCardCacheKey(account int64, query string) string {
+	return fmt.Sprintf("rconsole:netease:card:v2:%d:%s", account, neteaseQueryHash(query))
 }
 
 func neteaseSelectionKey(account int64, scope string) string {

@@ -192,6 +192,9 @@ func TestNeteaseSubtitleFiltersEmptyFields(t *testing.T) {
 		{name: "empty artist", artists: "   ", album: "叶惠美", want: "叶惠美"},
 		{name: "empty album", artists: "周杰伦", album: "", want: "周杰伦"},
 		{name: "both empty", artists: "", album: " ", want: ""},
+		{name: "hangul filler artist", artists: "\u3164", album: "枯萎的花", want: "枯萎的花"},
+		{name: "braille blank artist", artists: "\u2800", album: "枯萎的花", want: "枯萎的花"},
+		{name: "zero width artist", artists: "\u200b\ufeff", album: "枯萎的花", want: "枯萎的花"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -200,14 +203,14 @@ func TestNeteaseSubtitleFiltersEmptyFields(t *testing.T) {
 			}
 		})
 	}
-	data := buildNeteaseCardData("晴天", []neteaseTrack{{
-		Name: "晴天", Artists: "", Album: "叶惠美", Duration: "04:30",
+	data := buildNeteaseCardData("枯萎的花", []neteaseTrack{{
+		Name: "枯萎的花", Artists: "\u3164", Album: "枯萎的花", Duration: "04:30",
 	}})
-	if len(data.Tracks) != 1 || data.Tracks[0].Subtitle != "叶惠美" {
+	if len(data.Tracks) != 1 || data.Tracks[0].Subtitle != "枯萎的花" {
 		t.Fatalf("card subtitle = %#v", data.Tracks)
 	}
-	if strings.HasPrefix(data.Tracks[0].Subtitle, "·") {
-		t.Fatalf("card subtitle has a leading separator: %q", data.Tracks[0].Subtitle)
+	if strings.HasPrefix(data.Tracks[0].Subtitle, "·") || strings.Contains(data.Tracks[0].Subtitle, " · ") {
+		t.Fatalf("card subtitle has a stray separator: %q", data.Tracks[0].Subtitle)
 	}
 }
 
@@ -255,6 +258,25 @@ func TestNeteaseSearchParsesCloudSearchAndCapsCandidates(t *testing.T) {
 	}
 	if first.CoverURL != "https://p1.music.126.net/album-cover.jpg" {
 		t.Fatalf("cover URL = %q", first.CoverURL)
+	}
+}
+
+func TestNeteaseSearchDropsInvisibleArtistFillers(t *testing.T) {
+	payload := neteaseSongDocument(neteaseSong(101, "枯萎的花", []string{"\u3164"}, "枯萎的花", "", 60000, 8))
+	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return neteaseHTTPResponse(request, http.StatusOK, "application/json", payload), nil
+	})}
+	instance := newNeteaseTestPlugin(t, client, t.TempDir())
+	tracks, err := instance.netease.search(context.Background(), "枯萎的花")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tracks) != 1 || tracks[0].Artists != "" || tracks[0].Album != "枯萎的花" {
+		t.Fatalf("cleaned track = %+v", tracks)
+	}
+	data := buildNeteaseCardData("枯萎的花", tracks)
+	if len(data.Tracks) != 1 || data.Tracks[0].Subtitle != "枯萎的花" {
+		t.Fatalf("card subtitle = %#v", data.Tracks)
 	}
 }
 
@@ -361,6 +383,17 @@ func TestNeteasePickCachesSearchPerAccountAndStoresSelectionForFiveMinutes(t *te
 	}
 }
 
+func TestNeteaseCacheKeysUseV2(t *testing.T) {
+	for name, got := range map[string]string{
+		"search": neteaseSearchCacheKey(10001, "晴天"),
+		"card":   neteaseCardCacheKey(10001, "晴天"),
+	} {
+		if !strings.HasPrefix(got, "rconsole:netease:"+name+":v2:") {
+			t.Fatalf("%s cache key = %q, want v2 prefix", name, got)
+		}
+	}
+}
+
 func TestNeteasePickDoesNotCacheSearchFailure(t *testing.T) {
 	var attempts atomic.Int32
 	payload := neteaseSongDocument(neteaseSong(101, "晴天", []string{"周杰伦"}, "叶惠美", "", 270738, 8))
@@ -383,7 +416,7 @@ func TestNeteasePickDoesNotCacheSearchFailure(t *testing.T) {
 	}
 	store.mu.Lock()
 	for key := range store.data {
-		if strings.HasPrefix(key, "rconsole:netease:search:v1:") {
+		if strings.HasPrefix(key, "rconsole:netease:search:v2:") {
 			store.mu.Unlock()
 			t.Fatalf("failed search was cached at %s", key)
 		}
