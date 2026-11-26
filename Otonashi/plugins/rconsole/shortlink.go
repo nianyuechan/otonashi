@@ -2,17 +2,34 @@ package rconsole
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
+
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
-const shortLinkMaxHops = 4
+const (
+	shortLinkMaxHops  = 4
+	shortLinkCacheTTL = 24 * time.Hour
+)
 
 type shortResolver struct {
-	client  *http.Client
-	maxHops int
+	client    *http.Client
+	maxHops   int
+	storeOnce sync.Once
+	cache     *pluginkit.Loader
+}
+
+type shortLinkCacheEntry struct {
+	ID  string `json:"id"`
+	URL string `json:"url"`
 }
 
 func newShortResolver(client *http.Client) *shortResolver {
@@ -32,6 +49,19 @@ func newShortResolver(client *http.Client) *shortResolver {
 	}
 }
 
+// bindStore installs the short-link cache. Only the first call wins because the
+// store handle is stable for a plugin generation.
+func (r *shortResolver) bindStore(store sdk.KVStore) {
+	r.storeOnce.Do(func() {
+		r.cache = pluginkit.NewLoader(store, shortLinkCacheTTL)
+	})
+}
+
+func shortLinkCacheKey(normalizedURL string) string {
+	sum := sha256.Sum256([]byte(normalizedURL))
+	return fmt.Sprintf("rconsole:short:v1:%x", sum)
+}
+
 // resolve follows b23.tv / bili2233.cn redirects manually. Only Bilibili hosts
 // are accepted as redirect targets, so a crafted short link cannot turn the
 // bot into an open redirect follower. No response body is read.
@@ -42,6 +72,42 @@ func (r *shortResolver) resolve(ctx context.Context, ref videoRef) (videoRef, er
 	if !ref.isShort() {
 		return videoRef{}, errors.New("rconsole: not a short link")
 	}
+	parsed, err := url.Parse(ref.URL)
+	if err != nil || parsed.Host == "" {
+		return videoRef{}, errors.New("rconsole: malformed short link")
+	}
+	// Only the two official short-link hosts share a stable URL space across
+	// requests. Test servers and other hosts keep the uncached path.
+	if r.cache == nil || !isShortHost(parsed.Host) {
+		return r.resolveUncached(ctx, ref)
+	}
+	normalized := normalizeShortURL(ref.URL)
+	if normalized == "" {
+		return videoRef{}, errors.New("rconsole: malformed short link")
+	}
+	ref.URL = normalized
+	key := shortLinkCacheKey(normalized)
+	payload, err := r.cache.Load(ctx, key, func(loadCtx context.Context) ([]byte, error) {
+		resolved, err := r.resolveUncached(loadCtx, ref)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(shortLinkCacheEntry{ID: resolved.ID, URL: resolved.URL})
+	})
+	if err != nil {
+		return videoRef{}, err
+	}
+	var entry shortLinkCacheEntry
+	if err := json.Unmarshal(payload, &entry); err != nil || entry.ID == "" {
+		return r.resolveUncached(ctx, ref)
+	}
+	if entry.URL == "" {
+		entry.URL = canonicalVideoURL(entry.ID)
+	}
+	return videoRef{ID: entry.ID, URL: entry.URL}, nil
+}
+
+func (r *shortResolver) resolveUncached(ctx context.Context, ref videoRef) (videoRef, error) {
 	current := ref.URL
 	for hop := 0; hop < r.maxHops; hop++ {
 		if id := extractVideoID(current); id != "" {

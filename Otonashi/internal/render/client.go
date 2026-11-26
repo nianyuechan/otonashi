@@ -170,7 +170,7 @@ func NewClient(opts Options) (*Client, error) {
 	}, nil
 }
 
-// Render 调用独立渲染服务，并返回已解码校验的 PNG。
+// Render 调用独立渲染服务，并返回已校验 PNG 头部信息的图像。
 func (c *Client) Render(ctx context.Context, request Request) (Image, error) {
 	c.requestsTotal.Add(1)
 	image, err := c.render(ctx, request)
@@ -313,11 +313,11 @@ func (c *Client) doAttempt(ctx context.Context, payload []byte, attempt int) (Im
 	if int64(len(data)) > c.maxResponseBytes {
 		return Image{}, &Error{Kind: ErrorInvalidImage, Code: "image_too_large", Message: "渲染图片超过响应大小上限", StatusCode: response.StatusCode, Attempts: attempt}
 	}
-	decoded, err := png.Decode(bytes.NewReader(data))
+	config, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return Image{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_png", Message: "渲染服务返回了无法解码的 PNG", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
+		return Image{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_png", Message: "渲染服务返回了无法读取头部信息的 PNG", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
 	}
-	return Image{Data: data, Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy()}, nil
+	return Image{Data: data, Width: config.Width, Height: config.Height}, nil
 }
 
 type wireError struct {

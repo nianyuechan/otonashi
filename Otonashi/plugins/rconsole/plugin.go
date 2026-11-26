@@ -2,6 +2,7 @@ package rconsole
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,10 @@ const (
 	metadataTimeout  = 10 * time.Second
 	coverTimeout     = 2500 * time.Millisecond
 	cardCacheTTL     = 10 * time.Minute
+	// biliCardCacheTTL keeps Bilibili cards short-lived: the card embeds the
+	// online pill and cover, and a 2 minute window is enough to collapse repost
+	// bursts without serving visibly stale counters.
+	biliCardCacheTTL = 120 * time.Second
 
 	neteaseSelectionTTL  = 5 * time.Minute
 	neteaseCardBase      = 300
@@ -295,6 +300,9 @@ type plugin struct {
 	cacheOnce sync.Once
 	cardCache *pluginkit.Loader
 
+	biliCacheOnce sync.Once
+	biliCardCache *pluginkit.Loader
+
 	startMu        sync.Mutex
 	ctx            context.Context
 	cancel         context.CancelFunc
@@ -424,6 +432,11 @@ func (p *plugin) logDouyinTiming(job douyinJob, media string, mediaErr error) {
 type cachedCard struct {
 	Format string `json:"format"`
 	Data   []byte `json:"data"`
+}
+
+type cardPayloadMeta struct {
+	bytes  int
+	format string
 }
 
 // New constructs the R plugin. Embedded-template and API-base failures are
@@ -732,11 +745,15 @@ func (p *plugin) handleHelp(ctx context.Context, c *sdk.Context) (sdk.Result, er
 // URL, cookie or credential; only the public video id and phase clocks are
 // logged.
 type biliTiming struct {
-	redirectMS int64
-	viewMS     int64
-	onlineMS   int64
-	coverMS    int64
-	renderMS   int64
+	redirectMS   int64
+	viewMS       int64
+	onlineMS     int64
+	coverMS      int64
+	renderMS     int64
+	sendMS       int64
+	cardBytes    int
+	cardFmt      string
+	cardCacheHit bool
 }
 
 func (t biliTiming) log(logger *slog.Logger, account int64, video string, started time.Time) {
@@ -748,6 +765,10 @@ func (t biliTiming) log(logger *slog.Logger, account int64, video string, starte
 		"online_ms", t.onlineMS,
 		"cover_ms", t.coverMS,
 		"render_ms", t.renderMS,
+		"send_ms", t.sendMS,
+		"card_bytes", t.cardBytes,
+		"card_fmt", t.cardFmt,
+		"card_cache_hit", t.cardCacheHit,
 		"total_ms", time.Since(started).Milliseconds(),
 	)
 }
@@ -801,6 +822,7 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		timing.log(p.logger, account, videoKey, started)
 	}()
 	if ref.isShort() {
+		p.resolver.bindStore(c.Store)
 		redirectStarted := time.Now()
 		resolved, err := p.resolver.resolve(ctx, ref)
 		timing.redirectMS = time.Since(redirectStarted).Milliseconds()
@@ -815,6 +837,7 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		videoKey = ref.ID
 	}
 	p.bili.bindStore(c.Store)
+	p.bindBiliCardCache(c.Store)
 	metadataStarted := time.Now()
 	metadataCtx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	meta, err := p.bili.metadata(metadataCtx, account, ref)
@@ -827,6 +850,17 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 			return sdk.Stop, sendErr
 		}
 		return sdk.Stop, nil
+	}
+
+	fallback := videoFallback(meta)
+	// Cache hit short circuit: the v11 key no longer includes the volatile
+	// online counters, so a repost can return the finished card before starting
+	// either the online or the cover request.
+	if result, cardBytes, cardFmt, ok := p.cachedBiliCard(ctx, c.Store, account, meta); ok {
+		timing.cardBytes = cardBytes
+		timing.cardFmt = cardFmt
+		timing.cardCacheHit = true
+		return p.replyBiliCard(ctx, c, account, meta, result, fallback, config, &timing)
 	}
 
 	// The view response is already available: start the optional online
@@ -885,10 +919,15 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		}
 	}
 
-	fallback := videoFallback(meta)
 	renderStarted := time.Now()
-	result := p.renderCard(ctx, c.Store, c.Render, account, meta, fallback)
+	result, cardMeta := p.renderCardWithMeta(ctx, c.Store, c.Render, account, meta, fallback)
 	timing.renderMS = time.Since(renderStarted).Milliseconds()
+	timing.cardBytes = cardMeta.bytes
+	timing.cardFmt = cardMeta.format
+	return p.replyBiliCard(ctx, c, account, meta, result, fallback, config, &timing)
+}
+
+func (p *plugin) replyBiliCard(ctx context.Context, c *sdk.Context, account int64, meta videoMeta, result pluginkit.CardResult, fallback string, config settings, timing *biliTiming) (sdk.Result, error) {
 	var segments []sdk.Segment
 	if result.Image {
 		segments = append(segments, result.Segment)
@@ -899,12 +938,18 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		}
 		segments = append(segments, sdk.Text(text))
 	}
+	sendStarted := time.Now()
+	defer func() {
+		if timing != nil {
+			timing.sendMS = time.Since(sendStarted).Milliseconds()
+		}
+	}()
 	if _, err := c.Reply(ctx, segments...); err != nil {
 		return sdk.Stop, fmt.Errorf("rconsole: send card: %w", err)
 	}
 	if config.SendVideo {
 		job := videoJob{
-			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
+			sender: c.Sender, outgoing: outgoingFor(c.Event, account, nil),
 			meta: meta, maxBytes: config.MaxVideoMB << 20,
 		}
 		if !p.enqueue(job) {
@@ -1189,37 +1234,44 @@ func (p *plugin) bindCardCache(store sdk.KVStore) {
 // write closes the tiny window where a late caller could start a second render
 // between the flight teardown and the loader's cache write.
 func cacheRenderedCard(ctx context.Context, store sdk.KVStore, key string, payload []byte, cacheable bool) {
+	cacheRenderedCardWithTTL(ctx, store, key, payload, cacheable, cardCacheTTL)
+}
+
+func cacheRenderedCardWithTTL(ctx context.Context, store sdk.KVStore, key string, payload []byte, cacheable bool, ttl time.Duration) {
 	if !cacheable || store == nil || len(payload) == 0 {
 		return
 	}
-	_ = store.Set(ctx, key, payload, cardCacheTTL)
+	_ = store.Set(ctx, key, payload, ttl)
 }
 
 // renderCard coalesces successful card pipelines, not just Bilibili metadata:
 // concurrent groups posting the same video share one cover download, one HTML
 // render and one JPEG compression. A cover download failure deliberately
-// bypasses the KV cache so a placeholder card cannot be cached for ten minutes.
+// bypasses the KV cache so a placeholder card cannot be cached for the whole
+// Bilibili two-minute window.
 func (p *plugin) renderCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta videoMeta, fallback string) pluginkit.CardResult {
+	result, _ := p.renderCardWithMeta(ctx, store, renderer, account, meta, fallback)
+	return result
+}
+
+func (p *plugin) renderCardWithMeta(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta videoMeta, fallback string) (pluginkit.CardResult, cardPayloadMeta) {
 	if renderer == nil {
-		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}
+		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}, cardPayloadMeta{}
 	}
 	data := buildCardData(meta)
-	p.bindCardCache(store)
+	p.bindBiliCardCache(store)
 	videoKey := meta.BVID
 	if videoKey == "" {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
-	cacheKey := fmt.Sprintf("rconsole:card:v10:%d:%s:%d", account, videoKey, meta.Page)
-	if meta.Online != nil {
-		cacheKey += fmt.Sprintf(":online:%d:%d", meta.Online.Total, meta.Online.Count)
-	}
+	cacheKey := biliCardCacheKey(account, meta)
 
 	// The handler prefetches the resized cover concurrently with the optional
 	// online request. A failed prefetch is known before this loader runs, so the
 	// card still renders with its placeholder but is not cached. Direct callers
 	// (tests and internal pipelines) keep the original download-on-demand path.
 	coverFailed := meta.coverAttempted && meta.coverURI == ""
-	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
+	payload, err := p.biliCardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		if data.Cover != "" {
 			switch {
 			case meta.coverURI != "":
@@ -1245,16 +1297,47 @@ func (p *plugin) renderCard(ctx context.Context, store sdk.KVStore, renderer sdk
 		}
 		payload, renderErr := p.renderCardPayload(loadCtx, card, data, fallback)
 		if renderErr == nil {
-			cacheRenderedCard(loadCtx, store, cacheKey, payload, !coverFailed)
+			cacheRenderedCardWithTTL(loadCtx, store, cacheKey, payload, !coverFailed, biliCardCacheTTL)
 		}
 		return payload, renderErr
 	}, func([]byte) bool {
 		return !coverFailed
 	})
 	if err != nil {
-		return pluginkit.CardResult{Text: fallback, Err: err}
+		return pluginkit.CardResult{Text: fallback, Err: err}, cardPayloadMeta{}
 	}
-	return decodeCardPayload(payload, fallback)
+	result, metaInfo := decodeCardPayloadWithMeta(payload, fallback)
+	return result, metaInfo
+}
+
+func biliCardCacheKey(account int64, meta videoMeta) string {
+	videoKey := meta.BVID
+	if videoKey == "" {
+		videoKey = strconv.FormatInt(meta.AID, 10)
+	}
+	titleHash := sha256.Sum256([]byte(meta.Title))
+	return fmt.Sprintf("rconsole:card:v11:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
+}
+
+func (p *plugin) bindBiliCardCache(store sdk.KVStore) {
+	p.biliCacheOnce.Do(func() {
+		p.biliCardCache = pluginkit.NewLoader(store, biliCardCacheTTL)
+	})
+}
+
+func (p *plugin) cachedBiliCard(ctx context.Context, store sdk.KVStore, account int64, meta videoMeta) (pluginkit.CardResult, int, string, bool) {
+	if store == nil {
+		return pluginkit.CardResult{}, 0, "", false
+	}
+	payload, err := store.Get(ctx, biliCardCacheKey(account, meta))
+	if err != nil || len(payload) == 0 {
+		return pluginkit.CardResult{}, 0, "", false
+	}
+	result, metaInfo := decodeCardPayloadWithMeta(payload, videoFallback(meta))
+	if result.Err != nil || !result.Image {
+		return pluginkit.CardResult{}, 0, "", false
+	}
+	return result, metaInfo.bytes, metaInfo.format, true
 }
 
 // renderXhhCard mirrors the Bilibili pipeline, but picks a different viewport
@@ -1341,18 +1424,23 @@ func (p *plugin) renderCardPayload(ctx context.Context, card *pluginkit.CardRend
 }
 
 func decodeCardPayload(payload []byte, fallback string) pluginkit.CardResult {
+	result, _ := decodeCardPayloadWithMeta(payload, fallback)
+	return result
+}
+
+func decodeCardPayloadWithMeta(payload []byte, fallback string) (pluginkit.CardResult, cardPayloadMeta) {
 	var cached cachedCard
 	if err := json.Unmarshal(payload, &cached); err != nil {
-		return pluginkit.CardResult{Text: fallback, Err: err}
+		return pluginkit.CardResult{Text: fallback, Err: err}, cardPayloadMeta{}
 	}
 	if len(cached.Data) == 0 || len(cached.Data) > pluginkit.MaxCardBytes {
-		return pluginkit.CardResult{Text: fallback, Err: errors.New("rconsole: cached card has an invalid size")}
+		return pluginkit.CardResult{Text: fallback, Err: errors.New("rconsole: cached card has an invalid size")}, cardPayloadMeta{}
 	}
 	segment := sdk.ImagePNG(cached.Data)
 	if cached.Format == "jpeg" {
 		segment = sdk.ImageJPEG(cached.Data)
 	}
-	return pluginkit.CardResult{Segment: segment, Image: true}
+	return pluginkit.CardResult{Segment: segment, Image: true}, cardPayloadMeta{bytes: len(cached.Data), format: cached.Format}
 }
 
 func (p *plugin) allowCooldown(key string) bool {

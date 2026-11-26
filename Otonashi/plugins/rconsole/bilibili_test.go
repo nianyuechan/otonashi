@@ -3,7 +3,10 @@ package rconsole
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -75,8 +78,8 @@ func TestBilibiliMetadataAndPlayURL(t *testing.T) {
 			})
 		case "/x/web-interface/view":
 			viewCalls.Add(1)
-			if request.URL.Query().Get("w_rid") == "" {
-				t.Errorf("view request was not WBI-signed")
+			if request.URL.Query().Get("w_rid") != "" {
+				t.Errorf("anonymous view request was unexpectedly WBI-signed")
 			}
 			_ = json.NewEncoder(writer).Encode(map[string]any{
 				"code": 0, "data": map[string]any{
@@ -124,8 +127,8 @@ func TestBilibiliMetadataAndPlayURL(t *testing.T) {
 	if _, err := client.metadata(context.Background(), 10001, videoRef{ID: "BV1xx411c7mD"}); err != nil {
 		t.Fatal(err)
 	}
-	if viewCalls.Load() != 1 || navCalls.Load() != 1 {
-		t.Fatalf("cache miss: view=%d nav=%d", viewCalls.Load(), navCalls.Load())
+	if viewCalls.Load() != 1 || navCalls.Load() != 0 {
+		t.Fatalf("cache miss: view=%d nav=%d, want no WBI nav before playURL", viewCalls.Load(), navCalls.Load())
 	}
 	stream, size, err := client.playURL(context.Background(), meta)
 	if err != nil {
@@ -133,6 +136,9 @@ func TestBilibiliMetadataAndPlayURL(t *testing.T) {
 	}
 	if stream != "https://cdn.example/video.mp4" || size != 123 || playCalls.Load() != 1 {
 		t.Fatalf("playURL = %q %d calls=%d", stream, size, playCalls.Load())
+	}
+	if navCalls.Load() != 1 {
+		t.Fatalf("playURL nav calls = %d, want the lazy WBI fetch to happen exactly once", navCalls.Load())
 	}
 }
 
@@ -175,6 +181,102 @@ func TestBilibiliMetadataSelectsRequestedPage(t *testing.T) {
 	}
 	if viewCalls.Load() != 1 {
 		t.Fatalf("view calls = %d", viewCalls.Load())
+	}
+}
+
+func TestBilibiliMetadataDoesNotWaitForWBI(t *testing.T) {
+	var navCalls, viewCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/x/web-interface/nav":
+			navCalls.Add(1)
+			<-request.Context().Done()
+		case "/x/web-interface/view":
+			viewCalls.Add(1)
+			if request.URL.Query().Get("w_rid") != "" {
+				t.Errorf("anonymous view request was unexpectedly WBI-signed")
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": 0, "data": map[string]any{
+					"bvid": "BV1xx411c7mD", "aid": 170001, "title": "匿名可读",
+					"pic": "", "desc": "简介", "duration": 65,
+					"owner": map[string]any{"name": "UP"},
+					"stat":  map[string]any{"view": 1, "like": 2, "coin": 3, "favorite": 4},
+					"pages": []any{map[string]any{"cid": 987654, "page": 1, "part": "P1"}},
+				},
+			})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	client, err := newBiliClient(server.Client(), server.URL, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	meta, err := client.metadata(ctx, 10001, videoRef{ID: "BV1xx411c7mD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Title != "匿名可读" {
+		t.Fatalf("metadata = %+v", meta)
+	}
+	if navCalls.Load() != 0 || viewCalls.Load() != 1 {
+		t.Fatalf("nav=%d view=%d, want unsigned view without a WBI nav request", navCalls.Load(), viewCalls.Load())
+	}
+}
+
+func TestBilibiliViewRetriesWithWBIOnRiskCode(t *testing.T) {
+	var navCalls, viewCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/x/web-interface/nav":
+			navCalls.Add(1)
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": -101, "data": map[string]any{"wbi_img": map[string]any{
+					"img_url": "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
+					"sub_url": "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png",
+				}},
+			})
+		case "/x/web-interface/view":
+			viewCalls.Add(1)
+			if request.URL.Query().Get("w_rid") == "" {
+				_ = json.NewEncoder(writer).Encode(map[string]any{"code": -412, "message": "risk control"})
+				return
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": 0, "data": map[string]any{
+					"bvid": "BV1xx411c7mD", "aid": 170001, "title": "签名重试",
+					"pic": "", "desc": "简介", "duration": 65,
+					"owner": map[string]any{"name": "UP"},
+					"stat":  map[string]any{"view": 1, "like": 2, "coin": 3, "favorite": 4},
+					"pages": []any{map[string]any{"cid": 987654, "page": 1, "part": "P1"}},
+				},
+			})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	client, err := newBiliClient(server.Client(), server.URL, func() time.Time { return time.Unix(1702204169, 0) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := client.fetchView(context.Background(), videoRef{ID: "BV1xx411c7mD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Title != "签名重试" {
+		t.Fatalf("metadata = %+v", meta)
+	}
+	if viewCalls.Load() != 2 || navCalls.Load() != 1 {
+		t.Fatalf("view=%d nav=%d, want one unsigned attempt, one signed retry and one WBI fetch", viewCalls.Load(), navCalls.Load())
 	}
 }
 
@@ -275,6 +377,95 @@ func TestBilibiliCoverResizeURL(t *testing.T) {
 	}
 }
 
+func TestBilibiliCoverDirectJPEGPassesThrough(t *testing.T) {
+	source := testCoverJPEG(t)
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		paths = append(paths, request.URL.Path)
+		mu.Unlock()
+		writer.Header().Set("Content-Type", "image/jpeg")
+		_, _ = writer.Write(source)
+	}))
+	defer server.Close()
+	client := newBiliCoverTestClient(t, server)
+	bili, err := newBiliClient(client, "https://api.bilibili.com", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, err := bili.coverDataURI(context.Background(), "https://i0.hdslb.com/bfs/archive/cover.jpg", 640)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "data:image/jpeg;base64,"
+	if !strings.HasPrefix(uri, prefix) {
+		t.Fatalf("cover URI = %q", uri[:min(len(uri), 32)])
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(uri, prefix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded, source) {
+		t.Fatalf("direct cover was re-encoded: got %d bytes, want %d", len(decoded), len(source))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 1 || !strings.Contains(paths[0], biliCoverDirectSuffix) {
+		t.Fatalf("cover requests = %v, want one direct 640x360 request", paths)
+	}
+}
+
+func TestBilibiliCoverDirectOversizedFallsBack(t *testing.T) {
+	oversized := testCoverJPEGSize(t, 1000, 1000)
+	resized := testCoverJPEG(t)
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		paths = append(paths, request.URL.Path)
+		mu.Unlock()
+		writer.Header().Set("Content-Type", "image/jpeg")
+		if strings.Contains(request.URL.Path, biliCoverDirectSuffix) {
+			_, _ = writer.Write(oversized)
+			return
+		}
+		_, _ = writer.Write(resized)
+	}))
+	defer server.Close()
+	client := newBiliCoverTestClient(t, server)
+	bili, err := newBiliClient(client, "https://api.bilibili.com", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, err := bili.coverDataURI(context.Background(), "https://i0.hdslb.com/bfs/archive/cover.jpg", 640)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(uri, "data:image/jpeg;base64,") {
+		t.Fatalf("cover URI = %q", uri[:min(len(uri), 32)])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 2 || !strings.Contains(paths[0], biliCoverDirectSuffix) || !strings.Contains(paths[1], biliCoverResizeSuffix) {
+		t.Fatalf("cover requests = %v, want direct oversized then resized fallback", paths)
+	}
+}
+
+func testCoverJPEG(t *testing.T) []byte {
+	t.Helper()
+	return testCoverJPEGSize(t, 640, 360)
+}
+
+func testCoverJPEGSize(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	if err := jpeg.Encode(&buffer, image.NewRGBA(image.Rect(0, 0, width, height)), &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
 func TestNewBiliHTTPClientUsesDedicatedPool(t *testing.T) {
 	client := newBiliHTTPClient()
 	transport, ok := client.Transport.(*http.Transport)
@@ -341,11 +532,14 @@ func TestBilibiliCoverDataURIUsesResizedURL(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(paths) != 1 {
-		t.Fatalf("cover requests = %v, want exactly one resized request", paths)
+	if len(paths) != 2 {
+		t.Fatalf("cover requests = %v, want direct then resized requests", paths)
 	}
-	if !strings.Contains(paths[0], biliCoverResizeSuffix) {
-		t.Fatalf("cover path = %q, want resize suffix", paths[0])
+	if !strings.Contains(paths[0], biliCoverDirectSuffix) {
+		t.Fatalf("first cover path = %q, want direct suffix", paths[0])
+	}
+	if !strings.Contains(paths[1], biliCoverResizeSuffix) {
+		t.Fatalf("second cover path = %q, want resize suffix", paths[1])
 	}
 }
 
@@ -378,14 +572,17 @@ func TestBilibiliCoverDataURIFallsBackToOriginalURL(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(paths) != 2 {
-		t.Fatalf("cover requests = %v, want resized then original", paths)
+	if len(paths) != 3 {
+		t.Fatalf("cover requests = %v, want direct then resized then original", paths)
 	}
-	if !strings.Contains(paths[0], biliCoverResizeSuffix) {
-		t.Fatalf("first cover path = %q, want resize suffix", paths[0])
+	if !strings.Contains(paths[0], biliCoverDirectSuffix) {
+		t.Fatalf("direct cover path = %q, want direct suffix", paths[0])
 	}
-	if strings.Contains(paths[1], biliCoverResizeSuffix) {
-		t.Fatalf("fallback cover path = %q, want the original URL", paths[1])
+	if !strings.Contains(paths[1], biliCoverResizeSuffix) {
+		t.Fatalf("first fallback cover path = %q, want resize suffix", paths[1])
+	}
+	if strings.Contains(paths[2], "@") {
+		t.Fatalf("last fallback cover path = %q, want the original URL", paths[2])
 	}
 }
 
@@ -453,7 +650,9 @@ func TestBilibiliOnlineTimeoutDoesNotBlockCard(t *testing.T) {
 		t.Fatal("online pill was rendered even though online/total timed out")
 	}
 	if logText := logs.String(); !strings.Contains(logText, "online_ms=") || !strings.Contains(logText, "total_ms=") ||
-		!strings.Contains(logText, "cover_ms=") || !strings.Contains(logText, "render_ms=") {
+		!strings.Contains(logText, "cover_ms=") || !strings.Contains(logText, "render_ms=") ||
+		!strings.Contains(logText, "send_ms=") || !strings.Contains(logText, "card_bytes=") ||
+		!strings.Contains(logText, "card_fmt=") || !strings.Contains(logText, "card_cache_hit=") {
 		t.Fatalf("timing log fields missing: %s", logText)
 	}
 }

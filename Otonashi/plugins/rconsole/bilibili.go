@@ -1,10 +1,14 @@
 package rconsole
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,12 +28,18 @@ const (
 	// onlineTimeout is a soft budget: the online pill is optional, so a slow
 	// player/online/total response must never delay the card screenshot.
 	onlineTimeout = 800 * time.Millisecond
-	// biliCoverResizeSuffix asks the Bilibili CDN for a 672x378 cover instead of
-	// the multi-megabyte original. It is appended only when the URL has no @
-	// processing suffix of its own.
-	biliCoverResizeSuffix = "@672w_378h_1c.jpg"
-	apiResponseLimit      = 8 << 20
-	biliUserAgent         = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	// biliCoverDirectSuffix asks the CDN for the exact 640x360 JPEG the card
+	// consumes. A matching response is passed through without a local decode,
+	// resize or JPEG re-encode.
+	biliCoverDirectSuffix = "@640w_360h_1c.jpg"
+	// biliCoverResizeSuffix is the legacy fallback size used when the direct
+	// variant is missing, oversized, or not a JPEG.
+	biliCoverResizeSuffix  = "@672w_378h_1c.jpg"
+	biliCoverDirectMaxSize = 128 << 10
+	biliCoverDirectWidth   = 640
+	biliCoverDirectHeight  = 360
+	apiResponseLimit       = 8 << 20
+	biliUserAgent          = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 type biliClient struct {
@@ -210,12 +220,24 @@ func (b *biliClient) fetchView(ctx context.Context, ref videoRef) (videoMeta, er
 	} else {
 		params.Set("bvid", ref.ID)
 	}
-	if keys, err := b.wbiKeys(ctx); err == nil {
-		params = signWBI(params, keys.Img, keys.Sub, b.now())
-	}
 	var response apiEnvelope[viewData]
 	if err := b.getJSON(ctx, "/x/web-interface/view", params, &response); err != nil {
 		return videoMeta{}, err
+	}
+	// Anonymous view is the normal path. WBI is only needed when Bilibili
+	// rejects the unsigned request with a risk-control code; fetching the nav
+	// keys up front made a cold metadata call pay an extra round trip even
+	// though the unsigned view would have succeeded.
+	if isBiliWBIRequiredCode(response.Code) {
+		keys, err := b.wbiKeys(ctx)
+		if err != nil {
+			return videoMeta{}, fmt.Errorf("rconsole: view api code %d (WBI keys unavailable: %w)", response.Code, err)
+		}
+		params = signWBI(params, keys.Img, keys.Sub, b.now())
+		response = apiEnvelope[viewData]{}
+		if err := b.getJSON(ctx, "/x/web-interface/view", params, &response); err != nil {
+			return videoMeta{}, err
+		}
 	}
 	if response.Code != 0 {
 		return videoMeta{}, fmt.Errorf("rconsole: view api code %d", response.Code)
@@ -242,6 +264,10 @@ func (b *biliClient) fetchView(ctx context.Context, ref videoRef) (videoMeta, er
 	return meta, nil
 }
 
+func isBiliWBIRequiredCode(code int) bool {
+	return code == -412 || code == -352
+}
+
 func selectViewPage(pages []viewPage, requested int) (viewPage, bool) {
 	if len(pages) == 0 {
 		return viewPage{}, false
@@ -252,10 +278,10 @@ func selectViewPage(pages []viewPage, requested int) (viewPage, bool) {
 	return pages[0], true
 }
 
-// biliCoverResizeURL appends the CDN processing suffix only to plain
-// hdslb.com image URLs. URLs that already carry an @ suffix are left alone so a
+// biliCoverVariantURL appends a CDN processing suffix only to plain hdslb.com
+// image URLs. URLs that already carry an @ suffix are left alone so a
 // caller-provided crop is not overwritten.
-func biliCoverResizeURL(raw string) (string, bool) {
+func biliCoverVariantURL(raw, suffix string) (string, bool) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" {
 		return raw, false
@@ -272,17 +298,33 @@ func biliCoverResizeURL(raw string) (string, bool) {
 	default:
 		return raw, false
 	}
-	parsed.Path += biliCoverResizeSuffix
+	parsed.Path += suffix
 	return parsed.String(), true
 }
 
-// coverDataURI downloads one Bilibili cover through the resized CDN URL. If the
-// processed URL fails (for example a 404 from an older archive path), it retries
-// the original URL exactly once so a card never loses its cover because of the
-// optimization.
+func biliCoverResizeURL(raw string) (string, bool) {
+	return biliCoverVariantURL(raw, biliCoverResizeSuffix)
+}
+
+func biliCoverDirectURL(raw string) (string, bool) {
+	return biliCoverVariantURL(raw, biliCoverDirectSuffix)
+}
+
+// coverDataURI prefers the CDN's 640x360 JPEG verbatim: if the response is
+// already a reasonably sized JPEG it is base64-encoded without touching the
+// pixels. Oversized, non-JPEG, or non-200 direct variants fall back to the
+// legacy 672x378 + local resize path, then to the original URL once.
 func (b *biliClient) coverDataURI(ctx context.Context, rawURL string, maxWidth int) (string, error) {
 	if b == nil || b.http == nil {
 		return "", errors.New("rconsole: Bilibili client is not initialized")
+	}
+	if directURL, ok := biliCoverDirectURL(rawURL); ok {
+		directCtx, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+		uri, passthrough, err := b.directCoverDataURI(directCtx, directURL)
+		cancel()
+		if err == nil && passthrough {
+			return uri, nil
+		}
 	}
 	requestURL, resized := biliCoverResizeURL(rawURL)
 	uri, err := pluginkit.CoverDataURI(ctx, b.http, requestURL, maxWidth)
@@ -290,6 +332,41 @@ func (b *biliClient) coverDataURI(ctx context.Context, rawURL string, maxWidth i
 		return uri, err
 	}
 	return pluginkit.CoverDataURI(ctx, b.http, rawURL, maxWidth)
+}
+
+func (b *biliClient) directCoverDataURI(ctx context.Context, rawURL string) (string, bool, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", false, errors.New("rconsole: build cover request")
+	}
+	request.Header.Set("User-Agent", biliUserAgent)
+	request.Header.Set("Referer", "https://www.bilibili.com/")
+	response, err := b.http.Do(request)
+	if err != nil {
+		return "", false, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", false, nil
+	}
+	if response.ContentLength > biliCoverDirectMaxSize {
+		return "", false, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, biliCoverDirectMaxSize+1))
+	if err != nil {
+		return "", false, err
+	}
+	if len(data) > biliCoverDirectMaxSize {
+		return "", false, nil
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || format != "jpeg" {
+		return "", false, nil
+	}
+	if config.Width != biliCoverDirectWidth || config.Height != biliCoverDirectHeight {
+		return "", false, nil
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data), true, nil
 }
 
 func (b *biliClient) onlineTotal(ctx context.Context, bvid string, cid int64) (onlineViewers, error) {

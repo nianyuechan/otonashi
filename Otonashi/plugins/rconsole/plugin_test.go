@@ -308,6 +308,109 @@ func TestRConsoleOnlineFailureStillRendersCard(t *testing.T) {
 	}
 }
 
+func TestRConsoleCachedCardSkipsOnlineAndCover(t *testing.T) {
+	coverBytes := testCoverJPEG(t)
+	var onlineCalls, coverCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.URL.Path == "/x/web-interface/view":
+			writer.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": 0, "data": map[string]any{
+					"bvid": "BV1xx411c7mD", "aid": 170001, "title": "测试视频",
+					"pic": "https://i0.hdslb.com/bfs/archive/cover.jpg", "desc": "测试简介", "duration": 65,
+					"owner": map[string]any{"name": "测试UP"},
+					"stat":  map[string]any{"view": 1000, "like": 100, "danmaku": 20, "coin": 10, "favorite": 30},
+					"pages": []any{map[string]any{"cid": 987654, "page": 1, "part": "P1"}},
+				},
+			})
+		case request.URL.Path == "/x/player/online/total":
+			onlineCalls.Add(1)
+			writer.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": 0, "data": map[string]any{"total": "7", "count": "3"},
+			})
+		case strings.HasSuffix(request.URL.Path, biliCoverDirectSuffix):
+			coverCalls.Add(1)
+			writer.Header().Set("Content-Type", "image/jpeg")
+			_, _ = writer.Write(coverBytes)
+		case strings.HasSuffix(request.URL.Path, biliCoverResizeSuffix):
+			coverCalls.Add(1)
+			writer.Header().Set("Content-Type", "image/jpeg")
+			_, _ = writer.Write(coverBytes)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &biliHostRewriteTransport{base: server.Client().Transport, target: target}}
+	var logs bytes.Buffer
+	instance, ok := New(Options{
+		HTTPClient: client, APIBase: server.URL, TempDir: t.TempDir(),
+		Logger: slog.New(slog.NewTextHandler(&logs, nil)), Workers: 1, QueueSize: 8,
+	}).(*plugin)
+	if !ok {
+		t.Fatal("New returned a non-rconsole plugin")
+	}
+	sender := newCaptureSender()
+	renderer := &captureRenderer{image: sdk.RenderImage{Data: testCardPNG(t), Width: 4, Height: 4}}
+	store := newTestStore()
+	for _, groupID := range []int64{20001, 20002} {
+		eventContext := testContext(sender, renderer, map[string]any{"send_video": false})
+		eventContext.Store = store
+		eventContext.Event.GroupID = groupID
+		eventContext.Runtime.GroupID = groupID
+		if result, err := instance.handleMessage(context.Background(), eventContext); err != nil || result != sdk.Stop {
+			t.Fatalf("group %d handleMessage = %v, %v", groupID, result, err)
+		}
+		outgoing := sender.next(t)
+		if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+			t.Fatalf("group %d outbound = %#v", groupID, outgoing.Message)
+		}
+	}
+	if calls := renderer.calls.Load(); calls != 1 {
+		t.Fatalf("render calls = %d, want the second group to reuse the cached card", calls)
+	}
+	if onlineCalls.Load() != 1 {
+		t.Fatalf("online calls = %d, want cache hit to skip the online request", onlineCalls.Load())
+	}
+	if coverCalls.Load() != 1 {
+		t.Fatalf("cover calls = %d, want cache hit to skip the cover request", coverCalls.Load())
+	}
+	meta := videoMeta{BVID: "BV1xx411c7mD", Title: "测试视频", Page: 1}
+	key := biliCardCacheKey(10001, meta)
+	if ttl := store.ttls[key]; ttl != biliCardCacheTTL {
+		t.Fatalf("Bilibili card cache TTL = %s, want %s", ttl, biliCardCacheTTL)
+	}
+	logText := logs.String()
+	if !strings.Contains(logText, "card_cache_hit=true") {
+		t.Fatalf("timing log did not record the cache hit: %s", logText)
+	}
+	if !strings.Contains(logText, "send_ms=") || !strings.Contains(logText, "card_bytes=") || !strings.Contains(logText, "card_fmt=") {
+		t.Fatalf("timing log fields missing: %s", logText)
+	}
+}
+
+func TestBiliCardCacheKeyIgnoresOnlineAndHashesTitle(t *testing.T) {
+	meta := videoMeta{BVID: "BV1xx411c7mD", Title: "测试视频", Page: 1}
+	base := biliCardCacheKey(10001, meta)
+	meta.Online = &onlineViewers{Total: 7, Count: 3}
+	if key := biliCardCacheKey(10001, meta); key != base {
+		t.Fatalf("online counters changed the card key: %q vs %q", key, base)
+	}
+	if !strings.HasPrefix(base, "rconsole:card:v11:10001:BV1xx411c7mD:1:") {
+		t.Fatalf("card key = %q, want the v11 title-hash format", base)
+	}
+	meta.Title = "另一个标题"
+	if key := biliCardCacheKey(10001, meta); key == base {
+		t.Fatalf("title change did not rotate the card key: %q", key)
+	}
+}
+
 type b23Transport struct {
 	target *url.URL
 	base   http.RoundTripper
@@ -612,7 +715,7 @@ func TestRConsoleCardEmbedsRealCoverInsteadOfPlaceholder(t *testing.T) {
 	if strings.Contains(html, `<div class="placeholder">BILIBILI</div>`) {
 		t.Fatal("card still rendered the BILIBILI placeholder")
 	}
-	cacheKey := fmt.Sprintf("rconsole:card:v10:%d:%s:%d", 10001, meta.BVID, meta.Page)
+	cacheKey := biliCardCacheKey(10001, meta)
 	if _, err := store.Get(context.Background(), cacheKey); err != nil {
 		t.Fatalf("successful cover card was not cached: %v", err)
 	}
@@ -641,7 +744,7 @@ func TestRConsoleCoverFailureIsNotCached(t *testing.T) {
 			t.Fatalf("attempt %d did not render the placeholder fallback", attempt)
 		}
 	}
-	cacheKey := fmt.Sprintf("rconsole:card:v10:%d:%s:%d", 10001, meta.BVID, meta.Page)
+	cacheKey := biliCardCacheKey(10001, meta)
 	if _, err := store.Get(context.Background(), cacheKey); !errors.Is(err, sdk.ErrKeyNotFound) {
 		t.Fatalf("cover failure was cached: %v", err)
 	}
