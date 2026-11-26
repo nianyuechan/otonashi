@@ -49,11 +49,11 @@ const (
 	biliCardCacheTTL = 120 * time.Second
 
 	neteaseSelectionTTL  = 5 * time.Minute
-	neteaseCardBase      = 300
+	neteaseCardBase      = 308
 	neteaseTrackHeight   = 60
 	neteaseMaxCardHeight = neteaseCardBase + neteaseMaxCandidates*neteaseTrackHeight
 
-	xhhCardBase            = 288
+	xhhCardBase            = 298
 	xhhCoverExtra          = 276
 	xhhTitleLineHeight     = 33
 	xhhSummaryLineHeight   = 23
@@ -91,7 +91,7 @@ const (
 	biliDescMaxLines      = 2
 	biliStatsMarginTop    = 14.0
 	biliStatsPanelHeight  = 138.0
-	biliFooterHeight      = 59.0
+	biliFooterHeight      = 61.0
 
 	mediaCardCoverWidth          = 652
 	mediaCardCoverDefault        = 366
@@ -362,11 +362,11 @@ type plugin struct {
 	biliCacheOnce sync.Once
 	biliCardCache *pluginkit.Loader
 
-	startMu        sync.Mutex
-	ctx            context.Context
-	cancel         context.CancelFunc
-	started        bool
-	workers        sync.WaitGroup
+	startMu     sync.Mutex
+	ctx         context.Context
+	cancel      context.CancelFunc
+	started     bool
+	workers     sync.WaitGroup
 	jobs        chan videoJob
 	galleryJobs chan galleryJob
 	douyinJobs  chan douyinJob
@@ -399,9 +399,10 @@ type cardData struct {
 	OnlineTotal string
 	OnlineCount string
 
-	ThemeClass string
-	DesignCSS  template.CSS
-	Corners    template.HTML
+	ThemeClass  string
+	DesignCSS   template.CSS
+	Corners     template.HTML
+	BrandFooter template.HTML
 }
 
 type xhhCardData struct {
@@ -418,8 +419,9 @@ type xhhCardData struct {
 	Comments      string
 	Favorites     string
 
-	ThemeClass string
-	DesignCSS  template.CSS
+	ThemeClass  string
+	DesignCSS   template.CSS
+	BrandFooter template.HTML
 }
 
 type xhhSummaryToken struct {
@@ -1401,7 +1403,7 @@ func biliCardCacheKey(account int64, meta videoMeta) string {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
 	titleHash := sha256.Sum256([]byte(meta.Title))
-	return fmt.Sprintf("rconsole:card:v12:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
+	return fmt.Sprintf("rconsole:card:v13:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
 }
 
 func (p *plugin) bindBiliCardCache(store sdk.KVStore) {
@@ -1435,7 +1437,7 @@ func (p *plugin) renderXhhCard(ctx context.Context, store sdk.KVStore, renderer 
 	}
 	data := buildXhhCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhh:card:v4:%d:%s", account, meta.LinkID)
+	cacheKey := fmt.Sprintf("rconsole:xhh:card:v5:%d:%s", account, meta.LinkID)
 	coverFailed := false
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		hasCover := data.Cover != ""
@@ -1666,9 +1668,10 @@ func buildCardData(meta videoMeta) cardData {
 		Replies:  formatCount(meta.Stats.Reply),
 		Duration: formatDuration(meta.Duration),
 		Online:   meta.Online != nil, OnlineTotal: onlineTotal, OnlineCount: onlineCount,
-		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
-		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
-		Corners:    template.HTML(pluginkit.JournalCornersHTML()),
+		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
+		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		Corners:     template.HTML(pluginkit.JournalCornersHTML()),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 
@@ -1691,9 +1694,10 @@ func buildXhhCardData(meta xhhMeta) xhhCardData {
 		URL: meta.URL, LinkID: meta.LinkID,
 		Cover: template.URL(meta.Cover),
 		Likes: formatCount(meta.Stats.Likes), Comments: formatCount(meta.Stats.Comments),
-		Favorites:  formatCount(meta.Stats.Favorites),
-		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
-		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		Favorites:   formatCount(meta.Stats.Favorites),
+		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
+		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 

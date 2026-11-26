@@ -255,6 +255,7 @@ func (p *signPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, er
 		ThemeClass:         pluginkit.CardThemeClass(pluginkit.ThemeWarmLight),
 		DesignCSS:          template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeWarmLight)),
 		Corners:            template.HTML(pluginkit.JournalCornersHTML()),
+		BrandFooter:        template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 	return p.replyCard(ctx, c, data)
 }
@@ -554,7 +555,7 @@ func signDisplayName(evt *sdk.Event) string {
 // paper with 22 px padding, a 30 px header, a bounded hero picture, a profile
 // block, a three-cell stat grid, a note box and a 44 px watermark footer.
 const (
-	signCardBaseHeight     = 820
+	signCardBaseHeight     = 834
 	signCardLongNameHeight = 848
 	// signCardGrowMargin absorbs font-metric rounding once the card has to grow.
 	signCardGrowMargin = 8
@@ -580,8 +581,8 @@ const (
 	signStatsHeight    = 64
 	signNoteTopGap     = 14
 	signNotePadding    = 32
-	signFooterTopGap   = 14
-	signFooterHeight   = 44
+	signFooterTopGap   = 16
+	signFooterHeight   = 61
 
 	signQuoteShortLineHeight = 24.75
 	signQuoteLongLineHeight  = 20.15
@@ -604,7 +605,7 @@ type signCardLayout struct {
 
 // signCardHeight returns the smallest card height that fits the bounded hero,
 // the complete quote and the footer. Names up to 20 runes keep the compact
-// 820 px sheet; longer names use 848 px. Both grow further when the measured
+// 834 px sheet; longer names use 848 px. Both grow further when the measured
 // quote needs more room.
 func signCardHeight(layout signCardLayout) int {
 	base := signCardBaseHeight
@@ -734,9 +735,10 @@ type signCardData struct {
 	Illustration       template.URL
 	IllustrationHeight int
 
-	ThemeClass string
-	DesignCSS  template.CSS
-	Corners    template.HTML
+	ThemeClass  string
+	DesignCSS   template.CSS
+	Corners     template.HTML
+	BrandFooter template.HTML
 }
 
 func (p *signPlugin) replyCard(ctx context.Context, c *sdk.Context, data signCardData) (sdk.Result, error) {

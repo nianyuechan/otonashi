@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"math/rand"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -299,11 +301,13 @@ func cpNameRuneAllowed(r rune) bool {
 }
 
 type cpCardData struct {
-	Requester string
-	Partner   string
-	PartnerID string
-	Date      string
-	Status    string
+	Requester   string
+	Partner     string
+	PartnerID   string
+	Date        string
+	Status      string
+	BrandCSS    template.CSS
+	BrandFooter template.HTML
 }
 
 func cpCardDataOf(evt *sdk.Event, today string, record cpRecord, reused bool) cpCardData {
@@ -312,11 +316,13 @@ func cpCardDataOf(evt *sdk.Event, today string, record cpRecord, reused bool) cp
 		status = cpReuseStatus
 	}
 	return cpCardData{
-		Requester: cpRequesterName(evt),
-		Partner:   cpStoredName(record.PartnerName),
-		PartnerID: strconv.FormatInt(record.PartnerID, 10),
-		Date:      today,
-		Status:    status,
+		Requester:   cpRequesterName(evt),
+		Partner:     cpStoredName(record.PartnerName),
+		PartnerID:   strconv.FormatInt(record.PartnerID, 10),
+		Date:        today,
+		Status:      status,
+		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 

@@ -36,7 +36,8 @@ func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
 		`BV1xx411c7mD · P1`,
 		`1:01:01`,
 		`2026.11.20 发布`,
-		`BILIBILI · RCONSOLE`,
+		`class="brand-mark"`,
+		`by Rukawa`,
 		`--page-bg:#f6f4ee`,
 		`width:700px`,
 		`cover-star--tl`,
@@ -90,10 +91,13 @@ func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
 		t.Fatal("card footer not found")
 	}
 	footer := html[footerStart:footerEnd]
-	if !strings.Contains(footer, `<span class="watermark">OTONASHI</span>`) ||
-		!strings.Contains(footer, `class="source-badge"`) ||
-		!strings.Contains(footer, "BILIBILI · RCONSOLE") {
+	if !strings.Contains(footer, `<span class="brand-mark">`) ||
+		!strings.Contains(footer, `OTONASHI`) ||
+		!strings.Contains(footer, `by Rukawa`) {
 		t.Fatalf("card footer placement changed: %s", footer)
+	}
+	if strings.Contains(footer, `class="source-badge"`) || strings.Contains(footer, "BILIBILI · RCONSOLE") {
+		t.Fatal("card footer still contains the right-hand source badge")
 	}
 	if strings.Contains(footer, "BILIBILI CARD") {
 		t.Fatal("card footer still contains the old brand suffix")

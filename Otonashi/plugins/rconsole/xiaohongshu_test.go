@@ -571,7 +571,7 @@ func TestXhsCardTemplateOmitsHeroWithoutCover(t *testing.T) {
 	if strings.Contains(page, `<figure class="xhs-hero`) {
 		t.Fatal("no-cover card still contains a hero placeholder")
 	}
-	for _, marker := range []string{"OTONASHI", "XIAOHONGSHU · RCONSOLE", "作者 · 海风", "2024.07.03 发布", "max-width:280px", "xhs-pill-text"} {
+	for _, marker := range []string{"OTONASHI", "by Rukawa", "作者 · 海风", "2024.07.03 发布", "max-width:280px", "xhs-pill-text"} {
 		if !strings.Contains(page, marker) {
 			t.Fatalf("card missing %q", marker)
 		}
@@ -629,11 +629,11 @@ func TestXhsHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaohongshuMessage = %v, %v", result, err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v3:10001:"+xhsTestNoteID); err != nil {
-		t.Fatalf("XHS card v3 cache key missing: %v", err)
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v4:10001:"+xhsTestNoteID); err != nil {
+		t.Fatalf("XHS card v4 cache key missing: %v", err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v2:10001:"+xhsTestNoteID); err == nil {
-		t.Fatal("XHS card cache still wrote old v2 key")
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v3:10001:"+xhsTestNoteID); err == nil {
+		t.Fatal("XHS card cache still wrote old v3 key")
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {
@@ -667,7 +667,7 @@ func TestXhsHTTPClientPoolSettings(t *testing.T) {
 	}
 }
 
-func TestXhsCardCacheKeyV3(t *testing.T) {
+func TestXhsCardCacheKeyV4(t *testing.T) {
 	store := newTestStore()
 	instance := newXhsTestPlugin(t, nil, nil)
 	renderer := &douyinDelayedRenderer{
@@ -687,12 +687,12 @@ func TestXhsCardCacheKeyV3(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:xhs:card:v3:10001:" + xhsTestNoteID
+	want := "rconsole:xhs:card:v4:10001:" + xhsTestNoteID
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("XHS card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
-	if _, ok := store.data["rconsole:xhs:card:v2:10001:"+xhsTestNoteID]; ok {
-		t.Fatal("XHS card cache still wrote old v2 key")
+	if _, ok := store.data["rconsole:xhs:card:v3:10001:"+xhsTestNoteID]; ok {
+		t.Fatal("XHS card cache still wrote old v3 key")
 	}
 }
 

@@ -16,12 +16,14 @@ const deerCalendarTemplate = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <style>
+{{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
 body{width:700px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
 background:#efe9db;color:#2f2a22}
 .card{width:700px;padding:22px 24px;display:flex;flex-direction:column;
 height:{{.Height}}px;background:linear-gradient(165deg,#fffdf7 0%,#f8f2e5 100%);
-border:1px solid #d7c9ad;box-shadow:0 10px 26px rgba(88,70,40,.14)}
+border:1px solid #d7c9ad;box-shadow:0 10px 26px rgba(88,70,40,.14);
+--brand-title:#7b82ae;--brand-sub:#949bc0;--brand-star-filter:none}
 .header{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;
 letter-spacing:.2em;color:#9a8766}
 .title{margin-top:6px;font-size:26px;font-weight:700;color:#3e3323;letter-spacing:.02em}
@@ -42,7 +44,7 @@ display:flex;flex-direction:column;justify-content:space-between;min-width:0;ove
 .count.one{color:#4d7a43;font-size:16px}
 .summary{display:flex;justify-content:space-between;align-items:baseline;margin-top:9px;
 font-size:12px;color:#756446}
-.footer{margin-top:5px;text-align:right;font-size:10px;letter-spacing:.14em;color:#a9987c}
+.footer{margin-top:5px;text-align:left;font-size:10px;letter-spacing:.14em;color:#a9987c}
 </style>
 </head>
 <body>
@@ -56,7 +58,7 @@ font-size:12px;color:#756446}
 {{range .Weeks}}<div class="week">{{range .Cells}}{{if .Empty}}<div class="cell empty"></div>{{else}}<div class="cell{{if .Today}} today{{end}}"><div class="day">{{.Label}}</div>{{if .Counted}}<div class="count{{if eq .Display "✓"}} one{{end}}">{{.Display}}</div>{{end}}</div>{{end}}{{end}}</div>{{end}}
 </div>
 <div class="summary"><span>{{.Summary}}</span><span>{{.Month}}</span></div>
-<div class="footer">日拱一卒 · 功不唐捐</div>
+<div class="footer">{{.BrandFooter}}</div>
 </div>
 </body>
 </html>`

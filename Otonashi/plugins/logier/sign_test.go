@@ -74,8 +74,9 @@ func signPrivateEvent(userID int64, text string) *event.Event {
 }
 
 var (
-	signSpanPattern      = regexp.MustCompile(`<span class="([^"]+)">([^<]*)</span>`)
-	signHighlightPattern = regexp.MustCompile(`<span class="highlight">([^<]*)</span>`)
+	signSpanPattern  = regexp.MustCompile(`<span class="([^"]+)">([^<]*)</span>`)
+	signFavorPattern = regexp.MustCompile(`<span class="pill pill--accent">好感度 ([^<]+)</span>`)
+	signRankPattern  = regexp.MustCompile(`<span class="pill">群排名 · 第 ([0-9]+) 位</span>`)
 )
 
 func signSpanText(html, class string) string {
@@ -91,13 +92,16 @@ func signDivText(html, class string) string {
 	return htmlpkg.UnescapeString(fortuneDivText(html, class))
 }
 
-// signHighlights returns the footer highlights in order: favor, then the rank
-// when the check-in happened in a group. A private card has only the favor.
+// signHighlights returns the profile-meta values in order: favor, then the
+// rank label when the check-in happened in a group. A private card has only
+// the favor. The rank label is normalized to the old "第N位" test form.
 func signHighlights(html string) []string {
-	matches := signHighlightPattern.FindAllStringSubmatch(html, -1)
-	values := make([]string, 0, len(matches))
-	for _, match := range matches {
+	values := make([]string, 0, 2)
+	if match := signFavorPattern.FindStringSubmatch(html); len(match) == 2 {
 		values = append(values, htmlpkg.UnescapeString(match[1]))
+	}
+	if match := signRankPattern.FindStringSubmatch(html); len(match) == 2 {
+		values = append(values, "第"+match[1]+"位")
 	}
 	return values
 }

@@ -368,7 +368,7 @@ func TestDouyinCardTemplateHeaderAndStats(t *testing.T) {
 		`style="height:367px"`, `object-position:center center`,
 		`class="cover-fg"`, `class="dy-title"`, `class="dy-meta"`, `class="dy-pill-text"`,
 		`class="stat-panel stat-panel--2x2 dy-stats"`, `viewBox="0 0 24 24"`,
-		`OTONASHI`, `DOUYIN · RCONSOLE`,
+		`class="brand-mark"`, `OTONASHI`, `by Rukawa`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("Douyin template missing %q", want)
@@ -456,7 +456,7 @@ func TestDouyinCoverDataURIReportsDimensions(t *testing.T) {
 	}
 }
 
-func TestDouyinCardCacheKeyV4(t *testing.T) {
+func TestDouyinCardCacheKeyV5(t *testing.T) {
 	store := newTestStore()
 	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
 	renderer := &douyinDelayedRenderer{
@@ -476,11 +476,12 @@ func TestDouyinCardCacheKeyV4(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:douyin:card:v4:10001:7388149561765760266"
+	want := "rconsole:douyin:card:v5:10001:7388149561765760266"
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("Douyin card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
 	for _, old := range []string{
+		"rconsole:douyin:card:v4:10001:7388149561765760266",
 		"rconsole:douyin:card:v3:10001:7388149561765760266",
 		"rconsole:douyin:card:v2:10001:7388149561765760266",
 		"rconsole:douyin:card:v1:10001:7388149561765760266",

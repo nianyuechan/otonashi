@@ -61,8 +61,8 @@ func TestJournalCardsLiveRender(t *testing.T) {
 		request sdk.RenderRequest
 		height  int
 	}{
-		{name: "sign", request: signRequest, height: 820},
-		{name: "fortune", request: fortuneRequest, height: 860},
+		{name: "sign", request: signRequest, height: signRequest.Options.Height},
+		{name: "fortune", request: fortuneRequest, height: fortuneRequest.Options.Height},
 	} {
 		start := time.Now()
 		rendered, err := client.Render(context.Background(), renderclient.Request{

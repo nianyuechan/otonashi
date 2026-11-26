@@ -267,17 +267,18 @@ func (p *fortunePlugin) apply(ctx context.Context, c *sdk.Context, key string, r
 
 	sign := p.signAt(record.Index)
 	return fortuneCardData{
-		Name:       fortuneName(c.Event),
-		Date:       today,
-		Status:     status,
-		Level:      sign.Level,
-		Stars:      starBar(sign.Stars),
-		Good:       sign.Good,
-		Bad:        sign.Bad,
-		Verse:      sign.Verse,
-		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMysticDark),
-		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMysticDark)),
-		Corners:    template.HTML(pluginkit.JournalCornersHTML()),
+		Name:        fortuneName(c.Event),
+		Date:        today,
+		Status:      status,
+		Level:       sign.Level,
+		Stars:       starBar(sign.Stars),
+		Good:        sign.Good,
+		Bad:         sign.Bad,
+		Verse:       sign.Verse,
+		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMysticDark),
+		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMysticDark)),
+		Corners:     template.HTML(pluginkit.JournalCornersHTML()),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}, nil
 }
 
@@ -349,9 +350,10 @@ type fortuneCardData struct {
 	// Illustration is a width-bounded JPEG data URI used as the starry hero.
 	Illustration template.URL
 
-	ThemeClass string
-	DesignCSS  template.CSS
-	Corners    template.HTML
+	ThemeClass  string
+	DesignCSS   template.CSS
+	Corners     template.HTML
+	BrandFooter template.HTML
 }
 
 func (p *fortunePlugin) replyCard(ctx context.Context, c *sdk.Context, data fortuneCardData) (sdk.Result, error) {

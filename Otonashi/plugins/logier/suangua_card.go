@@ -11,12 +11,14 @@ const suanGuaCardTemplate = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <style>
+{{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
 body{width:560px;height:900px;padding:26px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
 background:linear-gradient(155deg,#14161c 0%,#1f232b 52%,#2c2622 100%);color:#ece6da}
 .card{height:100%;display:flex;flex-direction:column;position:relative;border:1px solid rgba(214,186,124,.42);
 border-radius:18px;padding:24px 26px 20px;background:radial-gradient(circle at 86% 6%,rgba(214,186,124,.16),transparent 58%);
-box-shadow:0 18px 44px rgba(0,0,0,.42);overflow:hidden}
+box-shadow:0 18px 44px rgba(0,0,0,.42);overflow:hidden;
+--brand-title:#d8d5ea;--brand-sub:rgba(216,213,234,.72);--brand-star-filter:brightness(1.12)}
 .card::before{content:"";position:absolute;left:-36px;bottom:-52px;width:168px;height:168px;border-radius:50%;
 border:1px solid rgba(214,186,124,.22)}
 .card::after{content:"卦";position:absolute;right:18px;top:64px;width:64px;height:64px;border:1px solid rgba(178,72,64,.55);
@@ -44,6 +46,7 @@ letter-spacing:.06em;white-space:pre;color:#d9c79b;overflow:hidden}
 color:#9b907d}
 .status{padding:4px 10px;border-radius:999px;border:1px solid rgba(214,186,124,.34);background:rgba(214,186,124,.1);
 color:#e9d9b4}
+.brand-footer{display:flex;justify-content:flex-start;align-items:center;margin-top:10px}
 </style>
 </head>
 <body>
@@ -60,7 +63,7 @@ color:#e9d9b4}
 <div class="description">{{.Description}}</div>
 <div class="spacer"></div>
 <div class="footer"><span class="date">{{.Date}}</span><span class="status">{{.Status}}</span></div>
-<div class="footer" id="ready"><span>诚则灵 · 仅供娱乐</span><span>OTONASHI</span></div>
+<div class="brand-footer" id="ready">{{.BrandFooter}}</div>
 </div>
 </body>
 </html>`

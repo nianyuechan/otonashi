@@ -8,12 +8,14 @@ const deerFriendsTemplate = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <style>
+{{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
 body{width:700px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
 background:#efe9db;color:#2f2a22}
 .card{width:700px;height:{{.Height}}px;padding:22px 24px;display:flex;flex-direction:column;
 background:linear-gradient(165deg,#fffdf7 0%,#f8f2e5 100%);
-border:1px solid #d7c9ad;box-shadow:0 10px 26px rgba(88,70,40,.14)}
+border:1px solid #d7c9ad;box-shadow:0 10px 26px rgba(88,70,40,.14);
+--brand-title:#7b82ae;--brand-sub:#949bc0;--brand-star-filter:none}
 .header{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;
 letter-spacing:.2em;color:#9a8766}
 .title{margin-top:6px;font-size:26px;font-weight:700;color:#3e3323}
@@ -29,7 +31,7 @@ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:
 .name.long{font-size:11px;color:#5c4d37}
 .id{font-size:12px;color:#7d6a4c;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .note{margin-top:6px;font-size:10px;color:#a9987c}
-.footer{margin-top:4px;text-align:right;font-size:10px;letter-spacing:.14em;color:#a9987c}
+.footer{margin-top:4px;text-align:left;font-size:10px;letter-spacing:.14em;color:#a9987c}
 </style>
 </head>
 <body>
@@ -43,7 +45,7 @@ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:
 {{range .Rows}}<div class="row"><div class="name{{if .Long}} long{{end}}">{{.Name}}</div><div class="id">{{.ID}}</div></div>{{end}}
 </div>
 {{if .Note}}<div class="note">{{.Note}}</div>{{end}}
-<div class="footer">日拱一卒 · 功不唐捐</div>
+<div class="footer">{{.BrandFooter}}</div>
 </div>
 </body>
 </html>`

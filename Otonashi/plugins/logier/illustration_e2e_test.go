@@ -268,7 +268,7 @@ plugins:
 				// html/template escapes '+' in the attribute value as &#43;;
 				// the browser decodes it back to the same data URI.
 				decoded := htmlpkg.UnescapeString(html)
-				if kind == "sign" && strings.Contains(decoded, "当前好感度") {
+				if kind == "sign" && strings.Contains(decoded, "每日签到 · LOGIER") {
 					renderedMu.Unlock()
 					return decoded
 				}

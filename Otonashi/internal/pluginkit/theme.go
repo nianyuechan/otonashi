@@ -118,7 +118,36 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat-badge--share{background:linear-gradient(145deg,#e7f9ef 0%,#d8f4e4 100%)}
 .stat-badge--share svg{transform:rotate(-12deg)}
 .stat-badge--play{background:linear-gradient(145deg,#eef2ff 0%,#e0e7ff 100%)}
-.stat-badge--coin{background:linear-gradient(145deg,#f4edff 0%,#eadcff 100%)}`
+.stat-badge--coin{background:linear-gradient(145deg,#f4edff 0%,#eadcff 100%)}` + "\n" + BrandWatermarkCSS
+
+// BrandWatermarkCSS is the shared footer lockup. Theme variables provide the
+// light/dark palette, while standalone templates that do not embed DesignCSS
+// can include this constant directly.
+const BrandWatermarkCSS = `.brand-mark{display:inline-flex;align-items:center;gap:10px;min-width:0;text-align:left}
+.brand-star{width:32px;height:32px;flex:0 0 32px;display:block;filter:var(--brand-star-filter,none)}
+.brand-copy{display:inline-flex;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.brand-title{font-size:14px;line-height:1.05;font-weight:800;letter-spacing:.22em;color:var(--brand-title,#7b82ae);white-space:nowrap}
+.brand-sub{font-size:10px;line-height:1.15;font-weight:600;letter-spacing:.12em;color:var(--brand-sub,#949bc0);white-space:nowrap;text-transform:none}`
+
+// BrandWatermarkHTML is the compact inline crystal-star lockup used by every
+// rendered card footer. It has no external reference, gradient url() or id:
+// eight solid translucent facets build the gem, then a soft mint glow and a
+// sharp white four-point star sit at the centre.
+func BrandWatermarkHTML() string {
+	return `<span class="brand-mark"><svg class="brand-star" viewBox="0 0 36 36" aria-hidden="true">` +
+		`<path d="M18 2L22 14L34 18L22 22L18 34L14 22L2 18L14 14Z" fill="none" stroke="rgba(152,160,210,.45)" stroke-width=".9"/>` +
+		`<path d="M18 2L14 14L18 18Z" fill="#b5bcf0"/>` +
+		`<path d="M18 2L22 14L18 18Z" fill="#a6aee6"/>` +
+		`<path d="M34 18L22 14L18 18Z" fill="#8e96cf"/>` +
+		`<path d="M34 18L22 22L18 18Z" fill="#838bc4"/>` +
+		`<path d="M18 34L22 22L18 18Z" fill="#737bb5"/>` +
+		`<path d="M18 34L14 22L18 18Z" fill="#6a72ac"/>` +
+		`<path d="M2 18L14 22L18 18Z" fill="#8e96cf"/>` +
+		`<path d="M2 18L14 14L18 18Z" fill="#a6aee6"/>` +
+		`<path d="M18 9.6L19.8 16.2L26.4 18L19.8 19.8L18 26.4L16.2 19.8L9.6 18L16.2 16.2Z" fill="#e6fff6" fill-opacity=".7"/>` +
+		`<path d="M18 12.8L18.9 17.1L23.2 18L18.9 18.9L18 23.2L17.1 18.9L12.8 18L17.1 17.1Z" fill="#ffffff"/>` +
+		`</svg><span class="brand-copy"><span class="brand-title">OTONASHI</span><span class="brand-sub">by Rukawa</span></span></span>`
+}
 
 func cardThemeVariables(theme CardTheme) string {
 	switch theme {
@@ -134,7 +163,8 @@ linear-gradient(135deg,rgba(255,255,255,.20),rgba(255,255,255,0));
 --chip-bg:rgba(255,250,243,.72);--chip-border:rgba(193,148,94,.26);--chip-ink:#8b6339;
 --hero-bg:linear-gradient(135deg,#f6dfc1,#ead5ed);--hero-tint:linear-gradient(180deg,rgba(80,51,28,.02),rgba(80,51,28,.14));
 --hero-shadow:0 12px 26px rgba(143,103,65,.16);--stat-bg:rgba(255,255,255,.56);--note-bg:rgba(255,249,240,.62);
---dot-glow:rgba(223,165,101,.28);--shadow:0 18px 46px rgba(129,93,60,.13)`
+--dot-glow:rgba(223,165,101,.28);--shadow:0 18px 46px rgba(129,93,60,.13);
+--brand-title:#7b82ae;--brand-sub:#949bc0;--brand-star-filter:none`
 	case ThemeMysticDark:
 		return `--scheme:dark;--paper-filter:blur(18px) saturate(1.12);--ink:#f7f0e3;--muted:#b9ac96;--accent:#e4c17a;--accent-2:#a996d8;--accent-ink:#f3d99f;
 --accent-soft:rgba(228,193,122,.12);--accent-line:rgba(228,193,122,.38);
@@ -147,7 +177,8 @@ linear-gradient(158deg,#17112a 0%,#231838 54%,#302449 100%);
 --chip-bg:rgba(228,193,122,.10);--chip-border:rgba(228,193,122,.30);--chip-ink:#ecd39c;
 --hero-bg:linear-gradient(145deg,#251b42,#3b2b59);--hero-tint:linear-gradient(180deg,rgba(14,9,28,0),rgba(14,9,28,.38));
 --hero-shadow:0 16px 34px rgba(0,0,0,.34);--stat-bg:rgba(255,255,255,.055);--note-bg:rgba(255,255,255,.045);
---dot-glow:rgba(228,193,122,.20);--shadow:0 22px 50px rgba(0,0,0,.38)`
+--dot-glow:rgba(228,193,122,.20);--shadow:0 22px 50px rgba(0,0,0,.38);
+--brand-title:#d3daf8;--brand-sub:#9da5cf;--brand-star-filter:brightness(1.14) drop-shadow(0 0 6px rgba(181,188,240,.28))`
 	case ThemeFreshLight:
 		return `--scheme:light;--ink:#1f3938;--muted:#6c8481;--accent:#5bc7b1;--accent-2:#76b9e6;--accent-ink:#247c6c;
 --accent-soft:rgba(99,204,184,.18);--accent-line:rgba(70,172,153,.28);
@@ -159,7 +190,8 @@ linear-gradient(160deg,#f5fcfa 0%,#e7f8f4 52%,#eaf4fc 100%);
 --chip-bg:rgba(255,255,255,.68);--chip-border:rgba(91,171,157,.24);--chip-ink:#347f72;
 --hero-bg:linear-gradient(135deg,#c9f1e8,#cfe7f7);--hero-tint:linear-gradient(180deg,rgba(26,78,70,.02),rgba(26,78,70,.12));
 --hero-shadow:0 12px 26px rgba(50,119,108,.15);--stat-bg:rgba(255,255,255,.56);--note-bg:rgba(248,255,253,.62);
---dot-glow:rgba(91,199,177,.24);--shadow:0 18px 44px rgba(48,112,102,.12)`
+--dot-glow:rgba(91,199,177,.24);--shadow:0 18px 44px rgba(48,112,102,.12);
+--brand-title:#7b82ae;--brand-sub:#949bc0;--brand-star-filter:none`
 	default:
 		return `--scheme:light;--paper-filter:blur(18px) saturate(1.12);--ink:#263445;--muted:#728196;--accent:#77b9eb;--accent-2:#f2a8bd;--accent-ink:#367aa8;
 --accent-soft:rgba(135,199,241,.20);--accent-line:rgba(92,164,215,.30);
@@ -172,7 +204,8 @@ linear-gradient(135deg,rgba(255,255,255,.22),rgba(255,255,255,0));
 --chip-bg:rgba(255,255,255,.70);--chip-border:rgba(114,160,194,.24);--chip-ink:#4e7691;
 --hero-bg:linear-gradient(135deg,#d9edf9,#f6dbe6);--hero-tint:linear-gradient(180deg,rgba(35,62,88,.01),rgba(35,62,88,.12));
 --hero-shadow:0 12px 28px rgba(72,109,139,.16);--stat-bg:rgba(255,255,255,.60);--note-bg:rgba(251,255,255,.58);
---dot-glow:rgba(119,185,235,.25);--shadow:0 18px 46px rgba(71,102,130,.12)`
+--dot-glow:rgba(119,185,235,.25);--shadow:0 18px 46px rgba(71,102,130,.12);
+--brand-title:#7b82ae;--brand-sub:#949bc0;--brand-star-filter:none`
 	}
 }
 

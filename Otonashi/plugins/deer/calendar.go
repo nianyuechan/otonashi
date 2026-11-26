@@ -2,9 +2,12 @@ package deer
 
 import (
 	"fmt"
+	"html/template"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 )
 
 const (
@@ -32,16 +35,18 @@ type deerWeek struct {
 }
 
 type deerCalendarData struct {
-	Title    string
-	Month    string
-	Name     string
-	NameLong bool
-	Status   string
-	Height   int
-	Weeks    []deerWeek
-	Total    int64
-	Counted  int
-	Summary  string
+	Title       string
+	Month       string
+	Name        string
+	NameLong    bool
+	Status      string
+	Height      int
+	Weeks       []deerWeek
+	Total       int64
+	Counted     int
+	Summary     string
+	BrandCSS    template.CSS
+	BrandFooter template.HTML
 }
 
 // deerCalendarHeight reserves a fixed viewport per week row. The card lays the
@@ -54,7 +59,7 @@ func deerCalendarHeight(weeks int) int {
 	if weeks > 6 {
 		weeks = 6
 	}
-	return 230 + weeks*92
+	return 250 + weeks*92
 }
 
 func deerCalendarDataOf(view deerView, status string) deerCalendarData {
@@ -101,16 +106,18 @@ func deerCalendarDataOf(view deerView, status string) deerCalendarData {
 	}
 
 	data := deerCalendarData{
-		Title:    view.Month + " 鹿月历",
-		Month:    view.Month,
-		Name:     name,
-		NameLong: longName,
-		Status:   status,
-		Height:   deerCalendarHeight(len(weeks)),
-		Weeks:    weeks,
-		Total:    view.Total,
-		Counted:  view.Counted,
-		Summary:  fmt.Sprintf("本月合计 %d 次 · 有记录 %d 天", view.Total, view.Counted),
+		Title:       view.Month + " 鹿月历",
+		Month:       view.Month,
+		Name:        name,
+		NameLong:    longName,
+		Status:      status,
+		Height:      deerCalendarHeight(len(weeks)),
+		Weeks:       weeks,
+		Total:       view.Total,
+		Counted:     view.Counted,
+		Summary:     fmt.Sprintf("本月合计 %d 次 · 有记录 %d 天", view.Total, view.Counted),
+		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 	return data
 }

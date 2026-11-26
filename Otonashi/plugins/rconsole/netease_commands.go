@@ -33,11 +33,12 @@ type neteaseSelection struct {
 }
 
 type neteaseCardData struct {
-	Query      string
-	Songs      []neteaseCardTrack
-	Cover      template.URL
-	ThemeClass string
-	DesignCSS  template.CSS
+	Query       string
+	Songs       []neteaseCardTrack
+	Cover       template.URL
+	ThemeClass  string
+	DesignCSS   template.CSS
+	BrandFooter template.HTML
 }
 
 type neteaseCardTrack struct {
@@ -437,9 +438,10 @@ func buildNeteaseCardData(query string, tracks []neteaseTrack) neteaseCardData {
 		keyword = string(runes[:40]) + "…"
 	}
 	data := neteaseCardData{
-		Query:      keyword,
-		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeFreshLight),
-		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeFreshLight)),
+		Query:       keyword,
+		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeFreshLight),
+		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeFreshLight)),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 	for index, track := range tracks {
 		if data.Cover == "" && track.CoverURL != "" {
@@ -507,7 +509,7 @@ func neteaseSearchCacheKey(account int64, query string) string {
 }
 
 func neteaseCardCacheKey(account int64, query string) string {
-	return fmt.Sprintf("rconsole:netease:card:v3:%d:%s", account, neteaseQueryHash(query))
+	return fmt.Sprintf("rconsole:netease:card:v4:%d:%s", account, neteaseQueryHash(query))
 }
 
 func neteaseSelectionKey(account int64, scope string) string {

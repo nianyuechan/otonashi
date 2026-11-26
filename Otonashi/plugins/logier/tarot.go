@@ -13,11 +13,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"math/rand"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -55,9 +57,9 @@ const (
 	tarotModeRainbow = "rainbow"
 
 	tarotCardWidth    = 640
-	tarotHeightBase   = 600
+	tarotHeightBase   = 621
 	tarotHeightPerRow = 26
-	tarotMinHeight    = 780
+	tarotMinHeight    = 801
 	tarotMaxHeight    = 1200
 	tarotDescChars    = 32
 	// tarotQuestionChars is the conservative characters-per-line estimate for
@@ -435,6 +437,8 @@ type tarotCardData struct {
 	Height      int
 	Hue         int
 	Rainbow     bool
+	BrandCSS    template.CSS
+	BrandFooter template.HTML
 }
 
 // tarotCardDataOf builds the single-card page used by the unit tests and the
@@ -461,6 +465,8 @@ func tarotPageData(mode string, draw tarotDraw, question string, page, pages int
 		HasQuestion: question != "",
 		Notice:      tarotOfflineNotice,
 		Height:      tarotPageHeight(draw.Card.description(draw.Up), question, false),
+		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 	switch mode {
 	case tarotModeThree:

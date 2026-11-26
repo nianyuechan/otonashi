@@ -13,6 +13,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
 <meta name="viewport" content="width=640, initial-scale=1">
 <title>离线塔罗</title>
 <style>
+  {{.BrandCSS}}
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 640px; }
   body {
@@ -33,6 +34,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     border-radius: 18px;
     overflow: visible;
     box-shadow: 0 18px 48px rgba(0, 0, 0, .45);
+    --brand-title:#d3daf8;--brand-sub:rgba(211,218,248,.74);--brand-star-filter:brightness(1.14) drop-shadow(0 0 6px rgba(181,188,240,.28));
   }
   .card::before {
     content: "";
@@ -174,7 +176,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     margin-top: 8px;
     flex-shrink: 0;
     display: flex;
-    justify-content: space-between;
+    justify-content: flex-start;
     font-size: 9px;
     letter-spacing: .2em;
     color: #7e7870;
@@ -222,7 +224,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     {{if .ReadingNote}}<div class="reading-note">{{.ReadingNote}}</div>{{end}}
     <div class="spacer"></div>
     <div class="notice">{{.Notice}}</div>
-    <div class="footer"><span>OTONASHI · TAROT</span><span>STATIC</span></div>
+    <div class="footer">{{.BrandFooter}}</div>
   </div>
 </body>
 </html>`

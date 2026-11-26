@@ -12,8 +12,8 @@ import (
 )
 
 func TestSignCardHeightKeepsJournalDefaults(t *testing.T) {
-	if height := signCardHeight(signCardLayout{Name: "签到员", Quote: "愿今天的风，替你把烦恼吹远。", IllustrationHeight: signIllustrationMinHeight}); height != 820 {
-		t.Fatalf("default card height = %d, want 820", height)
+	if height := signCardHeight(signCardLayout{Name: "签到员", Quote: "愿今天的风，替你把烦恼吹远。", IllustrationHeight: signIllustrationMinHeight}); height != 834 {
+		t.Fatalf("default card height = %d, want 834", height)
 	}
 	longName := strings.Repeat("超长昵称", 10) // 40 runes
 	if height := signCardHeight(signCardLayout{Name: longName, Quote: "愿今天的风，替你把烦恼吹远。", IllustrationHeight: signIllustrationMinHeight}); height != 848 {
@@ -28,13 +28,13 @@ func TestSignCardHeightFollowsContent(t *testing.T) {
 		layout signCardLayout
 		want   int
 	}{
-		{"tall illustration", signCardLayout{Name: "签到员", Quote: "愿今天的风，替你把烦恼吹远。", IllustrationHeight: 620}, 820},
-		{"clamped hero", signCardLayout{Name: "签到员", Quote: "愿今天的风，替你把烦恼吹远。", IllustrationHeight: 500}, 820},
-		{"long quote", signCardLayout{Name: "签到员", Quote: longQuote, LongQuote: true, IllustrationHeight: 428}, 871},
+		{"tall illustration", signCardLayout{Name: "签到员", Quote: "愿今天的风，替你把烦恼吹远。", IllustrationHeight: 620}, 834},
+		{"clamped hero", signCardLayout{Name: "签到员", Quote: "愿今天的风，替你把烦恼吹远。", IllustrationHeight: 500}, 834},
+		{"long quote", signCardLayout{Name: "签到员", Quote: longQuote, LongQuote: true, IllustrationHeight: 428}, 890},
 		{
 			"clamped hero with long quote and wrapped name",
 			signCardLayout{Name: strings.Repeat("超长昵称", 10), Quote: longQuote, LongQuote: true, IllustrationHeight: 620},
-			897,
+			916,
 		},
 	}
 	for _, testCase := range cases {
@@ -87,7 +87,7 @@ func TestSignTextLinesReservesSpaceForWrapping(t *testing.T) {
 
 // TestSignCardHeightCoversWideLatinQuote keeps the one-em ASCII pessimism. At
 // 700 px the note column is 580 px, so 300 W needs seven 20.15 px lines; the
-// card grows past the 820 px baseline instead of letting the last line sit
+// card grows past the 834 px baseline instead of letting the last line sit
 // behind the footer.
 func TestSignCardHeightCoversWideLatinQuote(t *testing.T) {
 	layout := signCardLayout{
@@ -100,8 +100,8 @@ func TestSignCardHeightCoversWideLatinQuote(t *testing.T) {
 	if lines != 7 {
 		t.Fatalf("300 W lines = %d, want 7 at one em per ASCII rune", lines)
 	}
-	if height := signCardHeight(layout); height != 880 {
-		t.Fatalf("300 W card height = %d, want 880", height)
+	if height := signCardHeight(layout); height != 899 {
+		t.Fatalf("300 W card height = %d, want 899", height)
 	}
 	if required := signCardRequiredHeight(layout); float64(signCardHeight(layout)) < required {
 		t.Fatalf("300 W card height %d is below the required %.2f", signCardHeight(layout), required)

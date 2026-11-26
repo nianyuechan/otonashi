@@ -68,19 +68,9 @@ body{
 .dy-pill--music{max-width:280px}
 .dy-pill--music .dy-note{color:#77a7c9;margin-right:5px;flex:0 0 auto}
 .dy-footer{
-  display:flex;align-items:center;justify-content:space-between;
-  gap:16px;margin-top:18px;padding:0;
+  display:flex;align-items:center;justify-content:flex-start;
+  gap:16px;min-height:34px;margin-top:18px;padding:0;
 }
-.dy-mark{
-  color:#88a5ba;font-size:11px;font-weight:800;letter-spacing:.18em;
-}
-.dy-source{
-  display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;
-  border-radius:999px;background:rgba(226,244,255,.74);
-  border:1px solid rgba(146,195,229,.28);
-  color:#5c8daf;font-size:10px;font-weight:800;letter-spacing:.1em;
-}
-.dy-source i{width:5px;height:5px;border-radius:50%;background:#63b9e8;box-shadow:0 0 0 2px rgba(99,185,232,.14)}
 </style>
 </head>
 <body>
@@ -116,8 +106,7 @@ body{
           </div>
         </section>
         <footer class="dy-footer">
-          <span class="dy-mark">OTONASHI</span>
-          <span class="dy-source"><i></i>DOUYIN · RCONSOLE</span>
+          {{.BrandFooter}}
         </footer>
       </div>
     </article>

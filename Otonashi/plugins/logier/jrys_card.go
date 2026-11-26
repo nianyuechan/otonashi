@@ -71,8 +71,7 @@ background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight
       <div class="verse-caption">诚则灵 · 仅供娱乐</div>
     </section>
     <footer class="card-footer">
-      <span class="watermark">OTONASHI · FORTUNE</span>
-      <span>星夜手账 · {{.Date}}</span>
+      {{.BrandFooter}}
     </footer>
   </section>
 </main>

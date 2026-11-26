@@ -28,13 +28,8 @@ padding:14px 16px 16px;border-radius:var(--xhh-radius);background:var(--note-bg)
 font-size:13.5px;line-height:1.65;color:var(--ink);opacity:.9;word-break:break-word}
 .xhh-emoji{display:inline-block;width:1.25em;height:1.25em;vertical-align:-0.22em;margin:0 1px;object-fit:contain}
 .xhh-stats{margin-top:14px}
-.xhh-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;
-margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
-.xhh-footer .watermark{font-weight:800;letter-spacing:.2em;color:var(--accent-ink)}
-.xhh-source{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;
-background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink);
-font-size:9.5px;font-weight:700;letter-spacing:.12em;white-space:nowrap}
-.xhh-source .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--dot-glow)}
+.xhh-footer{display:flex;align-items:center;justify-content:flex-start;gap:16px;
+min-height:34px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line);font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -66,8 +61,7 @@ font-size:9.5px;font-weight:700;letter-spacing:.12em;white-space:nowrap}
         </div>
       </section>
       <footer class="xhh-footer">
-        <span class="watermark">OTONASHI</span>
-        <span class="xhh-source"><span class="dot"></span>HEYBOX · RCONSOLE</span>
+        {{.BrandFooter}}
       </footer>
     </div>
   </section>

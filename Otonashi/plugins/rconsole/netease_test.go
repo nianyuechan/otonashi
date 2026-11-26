@@ -420,8 +420,8 @@ func TestNeteaseCacheKeysUseExpectedVersions(t *testing.T) {
 	if got := neteaseSearchCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:search:v2:") {
 		t.Fatalf("search cache key = %q, want v2 prefix", got)
 	}
-	if got := neteaseCardCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:card:v3:") {
-		t.Fatalf("card cache key = %q, want v3 prefix", got)
+	if got := neteaseCardCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:card:v4:") {
+		t.Fatalf("card cache key = %q, want v4 prefix", got)
 	}
 }
 

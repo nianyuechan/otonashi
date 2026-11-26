@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html/template"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -182,12 +184,14 @@ type deerFriendRow struct {
 }
 
 type deerFriendListData struct {
-	Title    string
-	Subtitle string
-	Height   int
-	Rows     []deerFriendRowView
-	Range    string
-	Note     string
+	Title       string
+	Subtitle    string
+	Height      int
+	Rows        []deerFriendRowView
+	Range       string
+	Note        string
+	BrandCSS    template.CSS
+	BrandFooter template.HTML
 }
 
 type deerFriendRowView struct {
@@ -204,7 +208,7 @@ func deerFriendListHeight(rows int) int {
 	if rows < 1 {
 		rows = 1
 	}
-	return 210 + rows*deerFriendRowHeight
+	return 230 + rows*deerFriendRowHeight
 }
 
 func deerFriendListPrivateData(record deerFriendsRecord) deerFriendListData {
@@ -214,12 +218,14 @@ func deerFriendListPrivateData(record deerFriendsRecord) deerFriendListData {
 	}
 	rangeText := fmt.Sprintf("共 %d 位授权鹿友", len(rows))
 	return deerFriendListData{
-		Title:    "我的鹿友",
-		Subtitle: "以下鹿友可以帮你鹿（不是你可以帮对方）",
-		Height:   deerFriendListHeight(len(rows)),
-		Rows:     rows,
-		Range:    rangeText,
-		Note:     "私聊展示全部授权 ID，不查询群成员",
+		Title:       "我的鹿友",
+		Subtitle:    "以下鹿友可以帮你鹿（不是你可以帮对方）",
+		Height:      deerFriendListHeight(len(rows)),
+		Rows:        rows,
+		Range:       rangeText,
+		Note:        "私聊展示全部授权 ID，不查询群成员",
+		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 
@@ -240,12 +246,14 @@ func deerFriendListGroupData(rows []deerFriendRow, totalAuthorized int) deerFrie
 		note = "超过 20 位时只展示前 20 位，完整授权仍然保留"
 	}
 	return deerFriendListData{
-		Title:    "我的鹿友",
-		Subtitle: "以下本群鹿友可以帮你鹿（不是你可以帮对方）",
-		Height:   deerFriendListHeight(len(views)),
-		Rows:     views,
-		Range:    rangeText,
-		Note:     note,
+		Title:       "我的鹿友",
+		Subtitle:    "以下本群鹿友可以帮你鹿（不是你可以帮对方）",
+		Height:      deerFriendListHeight(len(views)),
+		Rows:        views,
+		Range:       rangeText,
+		Note:        note,
+		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 

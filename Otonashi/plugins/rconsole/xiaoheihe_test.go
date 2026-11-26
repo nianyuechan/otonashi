@@ -272,7 +272,8 @@ func TestXHHCardTextOnlyHTMLHasNoCoverContainer(t *testing.T) {
 	if strings.Contains(html, `<figure class="xhh-hero">`) || strings.Contains(html, `<div class="placeholder">`) {
 		t.Fatal("text-only card left a cover placeholder")
 	}
-	if !strings.Contains(html, "xhh-title") || !strings.Contains(html, "OTONASHI") || !strings.Contains(html, "HEYBOX · RCONSOLE") {
+	if !strings.Contains(html, "xhh-title") || !strings.Contains(html, `class="brand-mark"`) ||
+		!strings.Contains(html, "by Rukawa") || strings.Contains(html, "HEYBOX · RCONSOLE") {
 		t.Fatalf("text card lost required structure: %s", html)
 	}
 }
@@ -463,8 +464,8 @@ func TestXHHHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaoheiheMessage = %v, %v", result, err)
 	}
-	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v4:10001:197821301"); err != nil {
-		t.Fatalf("v4 card cache key missing: %v", err)
+	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v5:10001:197821301"); err != nil {
+		t.Fatalf("v5 card cache key missing: %v", err)
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {

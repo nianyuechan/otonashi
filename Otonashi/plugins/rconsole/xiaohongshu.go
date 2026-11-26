@@ -2053,7 +2053,7 @@ const (
 	xhsStatsMarginTop     = 14.0
 	xhsStatsPanelHeight   = 146.0
 	xhsFooterMarginTop    = 16.0
-	xhsFooterHeight       = 24.0
+	xhsFooterHeight       = 34.0
 )
 
 type xhsCardData struct {
@@ -2074,6 +2074,7 @@ type xhsCardData struct {
 	Shares      string
 	ThemeClass  string
 	DesignCSS   template.CSS
+	BrandFooter template.HTML
 }
 
 func buildXhsCardData(meta xhsMeta) xhsCardData {
@@ -2091,8 +2092,9 @@ func buildXhsCardData(meta xhsMeta) xhsCardData {
 		Cover: template.URL(meta.Cover), CoverHeight: mediaCardCoverDefault, HasCover: meta.Cover != "",
 		Likes: formatCount(meta.Stats.Likes), Favorites: formatCount(meta.Stats.Favorites),
 		Comments: formatCount(meta.Stats.Comments), Shares: formatCount(meta.Stats.Shares),
-		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
-		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
+		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 
@@ -2167,7 +2169,7 @@ func (p *plugin) renderXhsCardWithMeta(ctx context.Context, store sdk.KVStore, r
 	}
 	data := buildXhsCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhs:card:v3:%d:%s", account, meta.NoteID)
+	cacheKey := fmt.Sprintf("rconsole:xhs:card:v4:%d:%s", account, meta.NoteID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {

@@ -13,6 +13,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -60,7 +61,7 @@ const (
 	helpGroupHeaderHeight = 52
 	helpPanelMargin       = 20
 	// Card chrome: 20 px container top, the 60 px head offset, title/label,
-	// the last panel margin, the notice and the two-line copyright footer.
+	// the last panel margin, the notice and the brand watermark footer.
 	helpCardFixedHeight = 296
 
 	// A page never exceeds six groups, twelve three-column rows or 1500 CSS px.
@@ -176,16 +177,18 @@ var helpFeatures = []helpGroup{
 }
 
 type helpCardData struct {
-	Title     string
-	Subtitle  string
-	Notice    string
-	Footer    string
-	Version   string
-	PageLabel string
-	EmptyText string
-	Groups    []helpCardGroup
-	Empty     bool
-	Height    int
+	Title       string
+	Subtitle    string
+	Notice      string
+	Footer      string
+	Version     string
+	PageLabel   string
+	EmptyText   string
+	Groups      []helpCardGroup
+	Empty       bool
+	Height      int
+	BrandCSS    template.CSS
+	BrandFooter template.HTML
 }
 
 type helpCardGroup struct {
@@ -555,6 +558,7 @@ func helpCardPages(c *sdk.Context, catalog []HelpGroup, active HelpAvailability)
 			Title: helpTitle, Subtitle: helpSubtitle, Notice: helpNoticeText,
 			Footer: helpFooter, Version: HelpVersion, PageLabel: helpVersionLabel(1, 1),
 			EmptyText: helpEmptyText, Empty: true, Height: 620,
+			BrandCSS: template.CSS(pluginkit.BrandWatermarkCSS), BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 		}}
 	}
 	split := paginateHelpGroups(groups)
@@ -581,6 +585,7 @@ func helpCardPages(c *sdk.Context, catalog []HelpGroup, active HelpAvailability)
 			PageLabel: helpVersionLabel(index+1, len(split)),
 			EmptyText: helpEmptyText,
 			Groups:    cardGroups, Height: helpCardHeight(cardGroups),
+			BrandCSS: template.CSS(pluginkit.BrandWatermarkCSS), BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 		})
 	}
 	return pages
@@ -840,11 +845,13 @@ const helpTemplate = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <style>
+{{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
 html{background:#dbe9f2}
 body{width:825px;min-height:100vh;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;color:#333;
 background:#dbe9f2 {{.BackgroundCSS}} center top no-repeat;background-size:cover}
-.container{width:825px;height:100vh;min-height:100vh;padding:20px 15px 10px 15px;position:relative;display:flex;flex-direction:column;background:{{.IllustrationCSS}} top left no-repeat;background-size:100% auto}
+.container{width:825px;height:100vh;min-height:100vh;padding:20px 15px 10px 15px;position:relative;display:flex;flex-direction:column;background:{{.IllustrationCSS}} top left no-repeat;background-size:100% auto;
+--brand-title:#616a99;--brand-sub:#7c85b0;--brand-star-filter:none}
 .container::after{content:"";position:absolute;left:0;right:0;bottom:0;height:120px;pointer-events:none;z-index:0;
 background:linear-gradient(to bottom,rgba(219,233,242,0) 0%,rgba(219,233,242,.9) 62%,#dbe9f2 100%)}
 .head-box{margin:60px 0 0 0;padding:10px 20px;border-radius:15px;position:relative;color:#fff}
@@ -873,23 +880,21 @@ margin-top:2px;color:#eee;font-size:13px;line-height:18px;word-break:break-all;o
 .empty-box .empty{font-size:16px;line-height:1.8;color:#eee}
 .notice{margin:8px 15px 0;font-size:11px;line-height:16px;text-align:center;color:#fff;position:relative;z-index:1;
 text-shadow:0 1px 3px #000,0 0 3px #000,0 0 7px rgba(0,0,0,.9);-webkit-text-stroke:.4px rgba(0,0,0,.6);word-break:break-all}
-.copyright{margin:10px 0 0;margin-top:auto;padding-left:10px;font-size:14px;line-height:1.4;text-align:center;color:#fff;position:relative;z-index:1;
-text-shadow:0 1px 3px #000,0 0 3px #000,0 0 7px rgba(0,0,0,.9);-webkit-text-stroke:.4px rgba(0,0,0,.6)}
-.copyright .version{display:inline-block;padding:0 3px;color:#d3bc8e}
+.brand-footer{margin:10px 0 0;margin-top:auto;padding-left:10px;position:relative;z-index:1;text-align:left}
 </style>
 </head>
 <body>
 <div class="container{{if .Empty}} empty{{end}}" id="ready">
 <div class="head-box">
 <div class="title">{{.Title}}</div>
-<div class="label">{{.Subtitle}}</div>
+<div class="label">{{.Subtitle}} · v{{.Version}} · {{.PageLabel}}</div>
 </div>
 {{if .Empty}}<div class="cont-box empty-box"><div class="empty">{{.EmptyText}}</div></div>{{else}}{{range .Groups}}<div class="cont-box">
 <div class="help-group">{{.Name}}</div>
 <div class="help-table">{{range .Rows}}<div class="tr">{{range .}}{{if .Title}}<div class="td"><span class="help-icon" style="background-position:-{{.IconX}}px -{{.IconY}}px"></span><strong class="help-title">{{.Title}}</strong><span class="help-desc">{{.Desc}}</span></div>{{else}}<div class="td"></div>{{end}}{{end}}</div>{{end}}</div>
 </div>{{end}}{{end}}
 <div class="notice">{{.Notice}}</div>
-<div class="copyright"><div>{{.Footer}}</div><div>Otonashi <span class="version">v{{.Version}}</span> · <span>{{.PageLabel}}</span></div></div>
+<div class="brand-footer">{{.BrandFooter}}</div>
 </div>
 </body>
 </html>`

@@ -429,11 +429,11 @@ func (h *assemblyHarness) renderBodies() []string {
 	return bodies
 }
 
-// signFavorFromHTML reads the footer value the sign card binds, so the
-// assembly regression can compare the first and repeat cards without relying
-// on the removed status/day text fields.
+// signFavorFromHTML reads the profile-meta favor capsule the sign card binds,
+// so the assembly regression can compare the first and repeat cards without
+// relying on the removed status/day text fields.
 func signFavorFromHTML(html string) string {
-	const marker = `当前好感度：<span class="highlight">`
+	const marker = `<span class="pill pill--accent">好感度 `
 	start := strings.Index(html, marker)
 	if start < 0 {
 		return ""

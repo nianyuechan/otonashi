@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"math/rand"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -297,13 +299,15 @@ func (p *marryPlugin) verseAt(index int) string {
 }
 
 type marryCardData struct {
-	Requester string
-	Name      string
-	MemberID  string
-	Date      string
-	Status    string
-	Verse     string
-	NameClass string
+	Requester   string
+	Name        string
+	MemberID    string
+	Date        string
+	Status      string
+	Verse       string
+	NameClass   string
+	BrandCSS    template.CSS
+	BrandFooter template.HTML
 }
 
 func (p *marryPlugin) cardData(evt *sdk.Event, today string, record marryRecord, reused bool) marryCardData {
@@ -320,13 +324,15 @@ func (p *marryPlugin) cardData(evt *sdk.Event, today string, record marryRecord,
 		nameClass = "name-long"
 	}
 	return marryCardData{
-		Requester: marryRequesterName(evt),
-		Name:      name,
-		MemberID:  strconv.FormatInt(record.MemberID, 10),
-		Date:      today,
-		Status:    status,
-		Verse:     p.verseAt(record.Verse),
-		NameClass: nameClass,
+		Requester:   marryRequesterName(evt),
+		Name:        name,
+		MemberID:    strconv.FormatInt(record.MemberID, 10),
+		Date:        today,
+		Status:      status,
+		Verse:       p.verseAt(record.Verse),
+		NameClass:   nameClass,
+		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 

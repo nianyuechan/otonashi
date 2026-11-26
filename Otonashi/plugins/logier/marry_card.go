@@ -10,12 +10,14 @@ const marryCardTemplate = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <style>
+{{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
 body{width:480px;height:640px;padding:24px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
 background:linear-gradient(160deg,#2a1220 0%,#4a1e33 55%,#63304a 100%);color:#fff2e6}
 .card{height:100%;display:flex;flex-direction:column;position:relative;border:1px solid rgba(246,196,214,.45);
 border-radius:22px;padding:24px;background:radial-gradient(circle at 82% 8%,rgba(246,196,214,.2),transparent 55%);
-box-shadow:0 18px 40px rgba(0,0,0,.35);overflow:hidden}
+box-shadow:0 18px 40px rgba(0,0,0,.35);overflow:hidden;
+--brand-title:#f2dce8;--brand-sub:rgba(242,220,232,.72);--brand-star-filter:brightness(1.12)}
 .card::after{content:"";position:absolute;right:-42px;top:-42px;width:150px;height:150px;border-radius:50%;
 border:1px solid rgba(246,196,214,.25)}
 .header{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;letter-spacing:.16em;color:#e0b6c6}
@@ -32,12 +34,12 @@ background:rgba(246,196,214,.14);border:1px solid rgba(246,196,214,.34);color:#f
 .verse{padding:14px 16px;border-left:3px solid rgba(246,196,214,.75);background:rgba(255,255,255,.05);
 border-radius:0 12px 12px 0;font-size:15px;line-height:1.85;color:#ffe9df}
 .spacer{flex:1}
-.footer{font-size:11px;letter-spacing:.12em;color:#a98a9c;text-align:right}
+.footer{font-size:11px;letter-spacing:.12em;color:#a98a9c;text-align:left}
 </style>
 </head>
 <body>
 <div class="card">
-<div class="header"><span>今 日 老 婆</span><span>OTONASHI</span></div>
+<div class="header"><span>今 日 老 婆</span></div>
 <div class="requester">{{.Requester}} 的今日老婆</div>
 <div class="name{{if .NameClass}} {{.NameClass}}{{end}}">{{.Name}}</div>
 <div class="identity">QQ：{{.MemberID}}</div>
@@ -46,7 +48,7 @@ border-radius:0 12px 12px 0;font-size:15px;line-height:1.85;color:#ffe9df}
 <div class="divider"></div>
 <div class="verse">{{.Verse}}</div>
 <div class="spacer"></div>
-<div class="footer" id="ready">诚则灵 · 仅供娱乐</div>
+<div class="footer" id="ready">{{.BrandFooter}}</div>
 </div>
 </body>
 </html>`

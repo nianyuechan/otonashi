@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"math/rand"
 	"regexp"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -358,6 +360,8 @@ type suanGuaCardData struct {
 	Description   string
 	Date          string
 	Status        string
+	BrandCSS      template.CSS
+	BrandFooter   template.HTML
 }
 
 func (p *suanGuaPlugin) cardData(evt *sdk.Event, today string, record suanGuaRecord, status string) suanGuaCardData {
@@ -382,6 +386,8 @@ func (p *suanGuaPlugin) cardData(evt *sdk.Event, today string, record suanGuaRec
 		Description:   gua.Description,
 		Date:          today,
 		Status:        status,
+		BrandCSS:      template.CSS(pluginkit.BrandWatermarkCSS),
+		BrandFooter:   template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 

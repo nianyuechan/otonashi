@@ -61,13 +61,8 @@ overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nt-duration{display:inline-flex;align-items:center;justify-content:center;min-width:56px;height:26px;padding:0 9px;
 border-radius:999px;background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink);
 font-size:11px;line-height:1;font-weight:720;letter-spacing:.04em;flex:0 0 auto}
-.nt-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:auto;padding-top:12px;
+.nt-footer{display:flex;align-items:center;justify-content:flex-start;gap:16px;min-height:34px;margin-top:auto;padding-top:12px;
 font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
-.nt-footer .watermark{font-weight:800;letter-spacing:.2em;color:var(--accent-ink)}
-.nt-source{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;
-background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink);
-font-size:9.5px;font-weight:700;letter-spacing:.12em;white-space:nowrap}
-.nt-source .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--dot-glow)}
 </style>
 </head>
 <body>
@@ -108,8 +103,7 @@ font-size:9.5px;font-weight:700;letter-spacing:.12em;white-space:nowrap}
         {{end}}
       </section>
       <footer class="nt-footer">
-        <span class="watermark">OTONASHI</span>
-        <span class="nt-source"><span class="dot"></span>NETEASE · RCONSOLE</span>
+        {{.BrandFooter}}
       </footer>
     </div>
   </section>

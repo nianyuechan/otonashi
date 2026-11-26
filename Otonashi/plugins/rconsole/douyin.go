@@ -54,7 +54,7 @@ const (
 	douyinCoverMaxHeight      = mediaCardCoverMaxHeight
 	douyinCoverPortraitHeight = mediaCardCoverPortraitHeight
 	douyinCoverGap            = 16
-	douyinCardBase            = 344
+	douyinCardBase            = 354
 	douyinTitleLineHeight     = 33
 	douyinContentWidth        = 626.0
 	douyinMetaFontSize        = 12.0
@@ -827,6 +827,7 @@ type douyinCardData struct {
 	Shares      string
 	ThemeClass  string
 	DesignCSS   template.CSS
+	BrandFooter template.HTML
 	HasCover    bool
 }
 
@@ -849,8 +850,9 @@ func buildDouyinCardData(meta douyinMeta) douyinCardData {
 		HasCover: meta.CoverURL != "",
 		Likes:    formatCount(meta.Stats.Likes), Comments: formatCount(meta.Stats.Comments),
 		Favorites: formatCount(meta.Stats.Favorites), Shares: formatCount(meta.Stats.Shares),
-		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
-		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
+		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 
@@ -917,7 +919,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
-	key := fmt.Sprintf("rconsole:douyin:card:v4:%d:%s", account, meta.AwemeID)
+	key := fmt.Sprintf("rconsole:douyin:card:v5:%d:%s", account, meta.AwemeID)
 	coverFailed := false
 	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {

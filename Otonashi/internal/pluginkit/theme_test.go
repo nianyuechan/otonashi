@@ -40,6 +40,7 @@ func TestCardDesignCSSContainsSharedComponents(t *testing.T) {
 		".stat-cell", ".stat-body", ".stat-num", ".stat-caption", ".stat-badge",
 		".stat-badge--like", ".stat-badge--comment", ".stat-badge--collect", ".stat-badge--share",
 		".stat-badge--play", ".stat-badge--coin",
+		".brand-mark", ".brand-star", ".brand-copy", ".brand-title", ".brand-sub",
 		".journal-corner--tl", ".journal-corner--tr", ".journal-corner--bl", ".journal-corner--br",
 	} {
 		if !strings.Contains(css, component) {
@@ -78,6 +79,49 @@ func TestCardDesignCSSProvidesFrostedStatPanel(t *testing.T) {
 	}
 	if strings.Contains(css, "http://") || strings.Contains(css, "https://") {
 		t.Fatal("stat panel CSS reaches the public network")
+	}
+}
+
+func TestBrandWatermarkIsSelfContainedAndKeepsCase(t *testing.T) {
+	css := CardDesignCSS(ThemeMediaLight)
+	markup := BrandWatermarkHTML()
+	if !strings.Contains(css, ".brand-mark") || !strings.Contains(markup, "by Rukawa") {
+		t.Fatal("brand watermark CSS or copy is missing")
+	}
+	for _, want := range []string{`.brand-mark`, `class="brand-mark"`, `class="brand-star"`, `OTONASHI`, `by Rukawa`, `#b5bcf0`, `#e6fff6`, `#ffffff`} {
+		if !strings.Contains(css+markup, want) {
+			t.Fatalf("brand watermark declaration %q missing", want)
+		}
+	}
+	if strings.Contains(css, "url(") || strings.Contains(markup, "url(") {
+		t.Fatal("brand watermark uses a gradient url()")
+	}
+	for _, forbidden := range []string{"http://", "https://", "@font-face", "<img", "<script", "linearGradient", "fill=\"url"} {
+		if strings.Contains(css, forbidden) || strings.Contains(markup, forbidden) {
+			t.Fatalf("brand watermark contains forbidden reference %q", forbidden)
+		}
+	}
+	if strings.Contains(markup, "OTONASHI By Rukawa") || strings.Contains(markup, "BY RUKAWA") {
+		t.Fatal("brand watermark changed by Rukawa casing")
+	}
+	if got := strings.Count(markup, "<path "); got != 11 {
+		t.Fatalf("brand star path count = %d, want 8 facets + outline + 2 highlights", got)
+	}
+	if strings.Contains(markup, "<linearGradient") || strings.Contains(markup, "id=") {
+		t.Fatal("brand star must not use a gradient element or id")
+	}
+
+	dark := CardDesignCSS(ThemeMysticDark)
+	for _, want := range []string{"--brand-title:#d3daf8", "--brand-sub:#9da5cf", "--brand-star-filter:brightness(1.14) drop-shadow"} {
+		if !strings.Contains(dark, want) {
+			t.Fatalf("dark brand variable %q missing", want)
+		}
+	}
+	for _, theme := range []CardTheme{ThemeMediaLight, ThemeWarmLight, ThemeFreshLight} {
+		light := CardDesignCSS(theme)
+		if !strings.Contains(light, "--brand-title:#7b82ae") || !strings.Contains(light, "--brand-star-filter:none") {
+			t.Fatalf("%s brand variables are not the light palette", theme)
+		}
 	}
 }
 

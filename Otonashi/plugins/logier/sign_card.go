@@ -35,8 +35,6 @@ img.avatar{display:block;object-fit:cover;box-shadow:0 0 0 3px var(--accent-soft
 .note{margin-top:14px}
 .quote{font-size:15px;line-height:1.65;color:var(--ink);word-break:break-all;overflow-wrap:anywhere}
 .quote-long{font-size:13px;line-height:1.55}
-.footer-copy{font-size:10.5px;line-height:1.45;text-align:right;word-break:break-all}
-.footer-copy .highlight{font-weight:700;color:var(--accent-ink)}
 #ready{}
 </style>
 </head>
@@ -59,7 +57,7 @@ img.avatar{display:block;object-fit:cover;box-shadow:0 0 0 3px var(--accent-soft
         <div class="user-info">
           <div class="user-name-line"><span class="greeting">{{.Greeting}}！</span><span class="name">{{.Name}}</span></div>
           <div class="sign-line">{{.SignLine}}</div>
-          <div class="profile-meta"><span class="pill pill--accent">好感度 {{.Favor}}</span></div>
+          <div class="profile-meta"><span class="pill pill--accent">好感度 {{.Favor}}</span>{{if .ShowRank}}<span class="pill">群排名 · 第 {{.Rank}} 位</span>{{end}}</div>
         </div>
       </div>
       <div class="stat-grid stats">
@@ -73,8 +71,7 @@ img.avatar{display:block;object-fit:cover;box-shadow:0 0 0 3px var(--accent-soft
       </section>
     </div>
     <footer class="card-footer">
-      <span class="watermark">OTONASHI · CHECK-IN</span>
-      <span class="footer-copy">当前好感度：<span class="highlight">{{.Favor}}</span>{{if .ShowRank}}，当前群排名：<span class="highlight">第{{.Rank}}位</span>{{end}}</span>
+      {{.BrandFooter}}
     </footer>
   </section>
 </main>
