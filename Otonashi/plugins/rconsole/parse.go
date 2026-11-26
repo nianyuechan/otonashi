@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
@@ -950,6 +951,281 @@ func parseDouyinCardRefs(data map[string]any) []douyinRef {
 			continue
 		}
 		ref, ok := parseDouyinRef(candidate.raw)
+		if !ok {
+			continue
+		}
+		if _, duplicate := seen[ref.key()]; duplicate {
+			continue
+		}
+		seen[ref.key()] = struct{}{}
+		result = append(result, ref)
+	}
+	return result
+}
+
+// miyousheTextURLPattern matches official Miyoushe page links. The leading byte
+// class is a host boundary: it rejects ASCII letters, digits, '.', '-', '_', '/'
+// and '@', so evilmiyoushe.com or user@miyoushe.com can never match while a
+// Chinese punctuation mark or space before the URL still does. The URL tail
+// excludes CQ punctuation so a shared sentence after the link is not swallowed.
+var miyousheTextURLPattern = regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z._/@-])((?:https?://)?(?:(?:www|m)\.)?(?:miyoushe\.com|bbs\.mihoyo\.com)/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)`)
+
+// miyousheArticlePathPattern captures an optional game prefix and the numeric
+// post id from the whole Web path, e.g. /ys/article/58931234. Anchoring the
+// pattern is what rejects /ys/foo/article/1, where the id is not the article
+// path itself.
+var miyousheArticlePathPattern = regexp.MustCompile(`(?i)^(?:/([a-z0-9]{2,4}))?/article/([0-9]{1,20})(?:/)?$`)
+
+// miyousheArticleFragmentPattern is the H5/App hash route: m.miyoushe.com/ys/#/article/58931234.
+var miyousheArticleFragmentPattern = regexp.MustCompile(`(?i)/article/([0-9]{1,20})`)
+
+// miyousheGameNames maps the URL prefix and the numeric game_id to the same
+// display name. Both paths are kept in one table so a URL-derived hint and an
+// API-derived id can never disagree about a game.
+var miyousheGameNames = map[string]string{
+	"ys": "原神", "sr": "崩坏：星穹铁道", "zzz": "绝区零",
+	"bh3": "崩坏3", "bh2": "崩坏学园2", "wd": "未定事件簿", "dby": "大别野",
+}
+
+// miyousheRef is one Miyoushe post target. GameHint is the URL prefix (ys/sr/...)
+// and may be empty when the link did not carry one.
+type miyousheRef struct {
+	PostID   string
+	URL      string
+	GameHint string
+}
+
+func (r miyousheRef) key() string { return "mys:" + r.PostID }
+
+func canonicalMiyousheURL(game, postID string) string {
+	if postID == "" {
+		return ""
+	}
+	game = strings.ToLower(strings.TrimSpace(game))
+	if _, ok := miyousheGameNames[game]; !ok {
+		game = "ys"
+	}
+	return "https://www.miyoushe.com/" + game + "/article/" + postID
+}
+
+func trimMiyousheURL(raw string) string {
+	raw = strings.ReplaceAll(raw, `\/`, "/")
+	raw = html.UnescapeString(strings.TrimSpace(raw))
+	raw = strings.TrimRight(raw, `.,;:!?)]}"'，。！？；：、）】》`)
+	return strings.TrimSpace(raw)
+}
+
+func normalizeMiyousheCardURL(raw string) string {
+	raw = decodeCardScalar(raw)
+	if raw == "" {
+		return ""
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http%3a") || strings.HasPrefix(lower, "https%3a") || strings.HasPrefix(lower, "%2f%2f") {
+		for attempt := 0; attempt < 2; attempt++ {
+			decoded, err := url.QueryUnescape(raw)
+			if err != nil || decoded == raw {
+				break
+			}
+			raw = decoded
+		}
+	}
+	return trimMiyousheURL(raw)
+}
+
+// isMiyoushePageHost is an exact allowlist. A suffix check would accept
+// evilmiyoushe.com, so only the five official page hosts are listed.
+func isMiyoushePageHost(host string) bool {
+	switch strings.ToLower(strings.TrimSuffix(host, ".")) {
+	case "miyoushe.com", "www.miyoushe.com", "m.miyoushe.com",
+		"bbs.mihoyo.com", "www.bbs.mihoyo.com":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAllowedMiyoushePageURL(raw string) bool {
+	parsed, err := parsePossibleURL(trimMiyousheURL(raw))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	return isMiyoushePageHost(parsed.Hostname())
+}
+
+// parseMiyousheRef accepts only the official page hosts. Userinfo, explicit
+// ports, non-HTTP schemes and oversized malformed links are rejected before
+// any network request is constructed.
+func parseMiyousheRef(raw string) (miyousheRef, bool) {
+	raw = normalizeMiyousheCardURL(raw)
+	if raw == "" || len(raw) > 16384 {
+		return miyousheRef{}, false
+	}
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return miyousheRef{}, false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return miyousheRef{}, false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if !isMiyoushePageHost(host) {
+		return miyousheRef{}, false
+	}
+
+	gameHint := ""
+	postID := ""
+	if match := miyousheArticlePathPattern.FindStringSubmatch(parsed.Path); len(match) == 3 {
+		gameHint = strings.ToLower(match[1])
+		postID = match[2]
+	}
+	// The Web path is checked first because some share links carry both a path
+	// and a Hash route. Only when it has no article id do we inspect the
+	// Fragment, which is the mobile/App form /ys/#/article/<id>.
+	if postID == "" {
+		if match := miyousheArticleFragmentPattern.FindStringSubmatch(parsed.Fragment); len(match) == 2 {
+			postID = match[1]
+		}
+	}
+	if postID == "" {
+		return miyousheRef{}, false
+	}
+	if _, ok := miyousheGameNames[gameHint]; !ok && gameHint != "" {
+		gameHint = ""
+	}
+	if gameHint == "" {
+		// A hash route keeps the game in the normal path (/ys/#/article/1).
+		segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+		for _, segment := range segments {
+			candidate := strings.ToLower(segment)
+			if _, ok := miyousheGameNames[candidate]; ok {
+				gameHint = candidate
+				break
+			}
+		}
+	}
+	return miyousheRef{PostID: postID, URL: canonicalMiyousheURL(gameHint, postID), GameHint: gameHint}, true
+}
+
+type matchSpanMiyoushe struct {
+	start int
+	end   int
+	ref   miyousheRef
+}
+
+func miyousheTextBoundaryOK(text string, start int) bool {
+	if start <= 0 {
+		return true
+	}
+	previous, _ := utf8.DecodeLastRuneInString(text[:start])
+	switch {
+	case previous == '@', previous == '.', previous == '-', previous == '_', previous == '/':
+		return false
+	case previous >= '0' && previous <= '9':
+		return false
+	case previous >= 'a' && previous <= 'z':
+		return false
+	case previous >= 'A' && previous <= 'Z':
+		return false
+	default:
+		return true
+	}
+}
+
+func parseMiyousheRefs(text string) []miyousheRef {
+	if text == "" {
+		return nil
+	}
+	matches := make([]matchSpanMiyoushe, 0, 4)
+	for _, index := range miyousheTextURLPattern.FindAllStringSubmatchIndex(text, -1) {
+		if len(index) < 4 || index[2] < 0 || index[3] <= index[2] {
+			continue
+		}
+		// RE2 has no lookbehind, so the preceding byte is checked explicitly.
+		// This is what rejects user@www.miyoushe.com and evil.miyoushe.com even
+		// though the latter's host suffix would otherwise look official.
+		if !miyousheTextBoundaryOK(text, index[2]) {
+			continue
+		}
+		ref, ok := parseMiyousheRef(text[index[2]:index[3]])
+		if !ok {
+			continue
+		}
+		matches = append(matches, matchSpanMiyoushe{start: index[2], end: index[3], ref: ref})
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].start < matches[j].start })
+	result := make([]miyousheRef, 0, len(matches))
+	seen := make(map[string]struct{}, len(matches))
+	lastEnd := -1
+	for _, match := range matches {
+		if match.start < lastEnd {
+			continue
+		}
+		if _, duplicate := seen[match.ref.key()]; duplicate {
+			continue
+		}
+		seen[match.ref.key()] = struct{}{}
+		result = append(result, match.ref)
+		lastEnd = match.end
+	}
+	return result
+}
+
+func parseMiyousheRefsFromSegments(segments []sdk.Segment) []miyousheRef {
+	var result []miyousheRef
+	seen := make(map[string]struct{})
+	appendRefs := func(refs []miyousheRef) {
+		for _, ref := range refs {
+			if _, duplicate := seen[ref.key()]; duplicate {
+				continue
+			}
+			seen[ref.key()] = struct{}{}
+			result = append(result, ref)
+		}
+	}
+	for _, segment := range segments {
+		switch strings.ToLower(strings.TrimSpace(segment.Type)) {
+		case "text":
+			text, _ := segment.Data["text"].(string)
+			appendRefs(parseMiyousheRefs(text))
+		case "json":
+			appendRefs(parseMiyousheCardRefs(segment.Data))
+		}
+	}
+	return result
+}
+
+// parseMiyousheCardRefs reads only URL-bearing fields through the shared card
+// walker and then applies the official page host gate. Titles and arbitrary
+// nested strings are never treated as network targets.
+func parseMiyousheCardRefs(data map[string]any) []miyousheRef {
+	if data == nil {
+		return nil
+	}
+	candidates := make([]cardURLCandidate, 0, 4)
+	budget := maxCardJSONNodes
+	for _, payload := range cardJSONPayloads(data) {
+		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].priority == candidates[j].priority {
+			return candidates[i].path < candidates[j].path
+		}
+		return candidates[i].priority < candidates[j].priority
+	})
+	var result []miyousheRef
+	seen := make(map[string]struct{})
+	for _, candidate := range candidates {
+		if !isAllowedMiyoushePageURL(candidate.raw) {
+			continue
+		}
+		ref, ok := parseMiyousheRef(candidate.raw)
 		if !ok {
 			continue
 		}

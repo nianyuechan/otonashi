@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>米游社手账卡</title>
+<style>
+{{.DesignCSS}}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  width: 700px;
+  min-height: 1px;
+  font-family: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink, #213244);
+  background:
+    radial-gradient(760px 420px at 88% -8%, rgba(255, 255, 255, .78), transparent 62%),
+    radial-gradient(660px 420px at -8% 108%, rgba(255, 255, 255, .64), transparent 64%),
+    linear-gradient(160deg, var(--scene-a, #dceeff) 0%, var(--scene-b, #eef6ff) 44%, var(--scene-c, #fff4ef) 100%);
+}
+
+.mys-card {
+  width: 700px;
+  padding: 14px;
+}
+
+.mys-paper {
+  position: relative;
+  padding: 20px 22px;
+  border: 1px solid var(--line, rgba(122, 158, 196, .26));
+  border-radius: 24px;
+  background: rgba(255, 255, 255, .76);
+  box-shadow: 0 14px 38px rgba(85, 118, 156, .14), inset 0 1px 0 rgba(255, 255, 255, .92);
+  overflow: hidden;
+}
+.mys-paper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .52), rgba(255, 255, 255, 0) 34%),
+    radial-gradient(420px 200px at 100% 0%, var(--accent-soft, rgba(174, 214, 255, .32)), transparent 70%);
+  pointer-events: none;
+}
+.mys-star {
+  position: absolute;
+  top: 14px;
+  width: 13px;
+  height: 13px;
+  opacity: .72;
+  background:
+    linear-gradient(0deg, transparent 44%, var(--accent, #5d98d8) 44%, var(--accent, #5d98d8) 56%, transparent 56%),
+    linear-gradient(90deg, transparent 44%, var(--accent, #5d98d8) 44%, var(--accent, #5d98d8) 56%, transparent 56%);
+}
+.mys-star::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  background: var(--accent, #5d98d8);
+  transform: rotate(45deg);
+  border-radius: 1px;
+}
+.mys-star--left { left: 15px; }
+.mys-star--right { right: 15px; }
+
+.mys-hero {
+  position: relative;
+  width: 100%;
+  margin-bottom: 16px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #dfeaf5;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), 0 8px 20px rgba(76, 108, 145, .12);
+}
+.mys-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+.mys-hero--portrait { background: #d9e6f2; }
+.mys-blur {
+  position: absolute;
+  inset: -22px;
+  width: calc(100% + 44px);
+  height: calc(100% + 44px);
+  object-fit: cover;
+  filter: blur(10px) saturate(1.08);
+  opacity: .68;
+  transform: scale(1.02);
+}
+.mys-cover--portrait {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  width: auto;
+  max-width: calc(100% - 40px);
+  height: calc(100% - 28px);
+  transform: translate(-50%, -50%);
+  object-fit: contain;
+  border-radius: 12px;
+  box-shadow: 0 10px 26px rgba(38, 64, 92, .26);
+}
+
+.mys-title {
+  position: relative;
+  margin: 0 0 12px;
+  font-size: 25px;
+  line-height: 1.32;
+  font-weight: 800;
+  letter-spacing: .01em;
+  color: var(--ink, #1f3145);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.mys-title--cover { -webkit-line-clamp: 2; }
+
+.mys-meta {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 13px;
+}
+.mys-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  max-width: 280px;
+  padding: 0 12px;
+  border: 1px solid var(--line, rgba(122, 158, 196, .24));
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .72);
+  color: var(--muted, #61758a);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mys-pill--author {
+  border-color: var(--accent-line, rgba(93, 152, 216, .42));
+  background: var(--accent-soft, rgba(174, 214, 255, .34));
+  color: var(--accent-deep, #2f6ea8);
+  font-weight: 700;
+}
+.mys-pill--source { background: rgba(255, 250, 242, .76); }
+.mys-pill--date { color: var(--muted, #728599); }
+
+.mys-summary {
+  position: relative;
+  margin: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid rgba(132, 170, 208, .18);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(241, 248, 255, .92), rgba(236, 245, 253, .74));
+  color: var(--body-ink, #385068);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.mys-summary-text {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.stat-panel {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  margin-top: 14px;
+  border: 1px solid var(--line, rgba(122, 158, 196, .24));
+  border-radius: 18px;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .92), rgba(247, 250, 255, .84));
+}
+.stat-cell {
+  min-height: 72px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, .76);
+}
+.stat-label {
+  color: var(--muted, #6d8195);
+  font-size: 10.5px;
+  letter-spacing: .08em;
+}
+.stat-value {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 9px;
+  color: var(--ink, #213244);
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.stat-badge--play { display: inline-flex; align-items: center; gap: 6px; }
+.stat-badge--play::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 6px solid var(--accent, #5d98d8);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+
+.mys-footer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  height: 34px;
+  margin-top: 16px;
+}
+</style>
+</head>
+<body>
+<main class="mys-card {{.ThemeClass}}">
+  <div id="ready" class="mys-paper">
+    <span class="mys-star mys-star--left"></span>
+    <span class="mys-star mys-star--right"></span>
+    {{if .HasCover}}
+    <section class="mys-hero{{if .IsPortrait}} mys-hero--portrait{{end}}" style="height:{{.CoverHeight}}px">
+      {{if .IsPortrait}}<img class="mys-blur" src="{{.Cover}}" alt="">{{end}}
+      <img class="mys-cover{{if .IsPortrait}} mys-cover--portrait{{end}}" src="{{.Cover}}" alt="">
+    </section>
+    {{end}}
+    <h1 class="mys-title{{if .HasCover}} mys-title--cover{{end}}">{{.Title}}</h1>
+    <div class="mys-meta">
+      <span class="mys-pill mys-pill--author">作者 · {{.Author}}</span>
+      {{if .Source}}<span class="mys-pill mys-pill--source">{{.Source}}</span>{{end}}
+      {{if .Media}}<span class="mys-pill mys-pill--media">{{.Media}}</span>{{end}}
+      {{if .Published}}<span class="mys-pill mys-pill--date">{{.Published}} 发布</span>{{end}}
+    </div>
+    <p class="mys-summary"><span class="mys-summary-text">{{.Summary}}</span></p>
+    <section class="stat-panel stat-panel--2x2">
+      <div class="stat-cell"><span class="stat-label">点赞</span><span class="stat-value stat-badge--like">{{.Likes}}</span></div>
+      <div class="stat-cell"><span class="stat-label">收藏</span><span class="stat-value stat-badge--collect">{{.Bookmarks}}</span></div>
+      <div class="stat-cell"><span class="stat-label">评论</span><span class="stat-value stat-badge--comment">{{.Replies}}</span></div>
+      <div class="stat-cell"><span class="stat-label">浏览</span><span class="stat-value stat-badge--play">{{.Views}}</span></div>
+    </section>
+    <footer class="mys-footer">{{.BrandFooter}}</footer>
+  </div>
+</main>
+</body>
+</html>

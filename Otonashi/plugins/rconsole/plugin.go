@@ -32,6 +32,7 @@ const (
 	xhhRuleID    = "rconsole.xhh_link"
 	douyinRuleID = "rconsole.douyin_link"
 	xhsRuleID    = "rconsole.xhs_link"
+	mysRuleID    = "rconsole.miyoushe_link"
 
 	neteasePickRuleID   = "rconsole.netease_pick"
 	neteaseListenRuleID = "rconsole.netease_listen"
@@ -299,6 +300,9 @@ var neteaseCardHTML []byte
 //go:embed douyin_card.html
 var douyinCardHTML []byte
 
+//go:embed miyoushe_card.html
+var miyousheCardHTML []byte
+
 //go:embed xiaohongshu_card.html
 var xhsCardHTML []byte
 
@@ -323,6 +327,14 @@ type Options struct {
 	XHSBase         string
 	XHSImageFetcher XHSImageFetcher
 	XHSVideoOpener  XHSVideoOpener
+	// MiyousheHTTPClient, MiyousheAPIBase, MiyousheImageFetcher and
+	// MiyousheVideoOpener are the local-test seam for the Miyoushe pipeline.
+	// Production leaves them empty and uses the first-party API base, the
+	// public-IP dialer and the validated 5 MiB/50 MiB downloaders.
+	MiyousheHTTPClient   *http.Client
+	MiyousheAPIBase      string
+	MiyousheImageFetcher MiyousheImageFetcher
+	MiyousheVideoOpener  MiyousheVideoOpener
 	// XHHEmojiFetcher is the emoji-only test seam. Production uses the 512 KiB
 	// capped downloader; the host allowlist is enforced before either path.
 	XHHEmojiFetcher XHHImageFetcher
@@ -345,16 +357,18 @@ type plugin struct {
 	netease  *neteaseClient
 	douyin   *douyinClient
 	xhs      *xhsClient
+	miyoushe *miyousheClient
 	resolver *shortResolver
 	now      func() time.Time
 	tempDir  string
 
 	template *sdk.HTMLTemplate
 
-	xhhTemplate     *sdk.HTMLTemplate
-	neteaseTemplate *sdk.HTMLTemplate
-	douyinTemplate  *sdk.HTMLTemplate
-	xhsTemplate     *sdk.HTMLTemplate
+	xhhTemplate      *sdk.HTMLTemplate
+	neteaseTemplate  *sdk.HTMLTemplate
+	douyinTemplate   *sdk.HTMLTemplate
+	xhsTemplate      *sdk.HTMLTemplate
+	miyousheTemplate *sdk.HTMLTemplate
 
 	cacheOnce sync.Once
 	cardCache *pluginkit.Loader
@@ -362,15 +376,16 @@ type plugin struct {
 	biliCacheOnce sync.Once
 	biliCardCache *pluginkit.Loader
 
-	startMu     sync.Mutex
-	ctx         context.Context
-	cancel      context.CancelFunc
-	started     bool
-	workers     sync.WaitGroup
-	jobs        chan videoJob
-	galleryJobs chan galleryJob
-	douyinJobs  chan douyinJob
-	xhsJobs     chan xhsJob
+	startMu      sync.Mutex
+	ctx          context.Context
+	cancel       context.CancelFunc
+	started      bool
+	workers      sync.WaitGroup
+	jobs         chan videoJob
+	galleryJobs  chan galleryJob
+	douyinJobs   chan douyinJob
+	xhsJobs      chan xhsJob
+	miyousheJobs chan miyousheJob
 
 	cooldownMu sync.Mutex
 	cooldowns  map[string]time.Time
@@ -554,11 +569,12 @@ func New(options Options) sdk.Plugin {
 	instance := &plugin{
 		options: options, logger: options.Logger, http: options.HTTPClient,
 		now: options.Now, tempDir: tempDir,
-		jobs:        make(chan videoJob, options.QueueSize),
-		galleryJobs: make(chan galleryJob, options.QueueSize),
-		douyinJobs:  make(chan douyinJob, options.QueueSize),
-		xhsJobs:     make(chan xhsJob, options.QueueSize),
-		cooldowns:   make(map[string]time.Time),
+		jobs:         make(chan videoJob, options.QueueSize),
+		galleryJobs:  make(chan galleryJob, options.QueueSize),
+		douyinJobs:   make(chan douyinJob, options.QueueSize),
+		xhsJobs:      make(chan xhsJob, options.QueueSize),
+		miyousheJobs: make(chan miyousheJob, options.QueueSize),
+		cooldowns:    make(map[string]time.Time),
 	}
 	parsed, err := sdk.ParseHTMLTemplate("rconsole.card", string(cardHTML))
 	if err != nil {
@@ -589,6 +605,12 @@ func New(options Options) sdk.Plugin {
 		instance.setupErr = err
 	} else {
 		instance.xhsTemplate = parsedXhs
+	}
+	parsedMys, err := sdk.ParseHTMLTemplate("rconsole.miyoushe", string(miyousheCardHTML))
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	} else {
+		instance.miyousheTemplate = parsedMys
 	}
 	client, err := newBiliClient(biliHTTPClient, options.APIBase, options.Now)
 	if err != nil && instance.setupErr == nil {
@@ -622,6 +644,15 @@ func New(options Options) sdk.Plugin {
 		xhsClient.videoOpener = options.XHSVideoOpener
 	}
 	instance.xhs = xhsClient
+	miyousheClient, err := newMiyousheClient(options.MiyousheHTTPClient, options.MiyousheAPIBase, options.Now)
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	}
+	if miyousheClient != nil {
+		miyousheClient.imageFetcher = options.MiyousheImageFetcher
+		miyousheClient.videoOpener = options.MiyousheVideoOpener
+	}
+	instance.miyoushe = miyousheClient
 	instance.resolver = newShortResolver(biliHTTPClient)
 	return instance
 }
@@ -629,7 +660,7 @@ func New(options Options) sdk.Plugin {
 func (p *plugin) Descriptor() sdk.Descriptor {
 	return sdk.Descriptor{
 		ID: PluginID, Version: PluginVersion, Priority: PluginPriority,
-		Description: "B站、抖音、小红书、小黑盒链接/QQ卡片解析与网易云公开点歌",
+		Description: "B站、抖音、小红书、小黑盒、米游社链接/QQ卡片解析与网易云公开点歌",
 		Events:      []string{"message"},
 		Capabilities: []sdk.Capability{
 			sdk.CapabilityMessages, sdk.CapabilityRender, sdk.CapabilityStorage,
@@ -644,7 +675,8 @@ func (p *plugin) Register(router sdk.Router) error {
 	if p.template == nil || p.bili == nil || p.xhh == nil || p.xhhTemplate == nil ||
 		p.netease == nil || p.neteaseTemplate == nil || p.resolver == nil ||
 		p.douyin == nil || p.douyinTemplate == nil ||
-		p.xhs == nil || p.xhsTemplate == nil {
+		p.xhs == nil || p.xhsTemplate == nil ||
+		p.miyoushe == nil || p.miyousheTemplate == nil {
 		return errors.New("rconsole: plugin is not initialized")
 	}
 	if err := router.Rule(sdk.Rule{
@@ -694,6 +726,13 @@ func (p *plugin) Register(router sdk.Router) error {
 		Description: "自动解析小红书笔记/视频链接与 QQ 分享卡片",
 		Pattern:     `(?i)(xhslink\.com|xiaohongshu\.com)`,
 	}, p.handleXiaohongshuMessage); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: mysRuleID, Event: "message",
+		Description: "自动解析米游社帖子链接与 QQ 分享卡片",
+		Pattern:     `(?i)(miyoushe\.com|bbs\.mihoyo\.com)`,
+	}, p.handleMiyousheMessage); err != nil {
 		return err
 	}
 	if err := router.Rule(sdk.Rule{
@@ -773,6 +812,10 @@ func (p *plugin) drainJobs() {
 			if job.prefetch != nil {
 				job.prefetch.abort()
 			}
+		case job := <-p.miyousheJobs:
+			if job.prefetch != nil {
+				job.prefetch.abort()
+			}
 		default:
 			return
 		}
@@ -799,6 +842,8 @@ func (p *plugin) worker() {
 			p.deliverDouyin(ctx, job)
 		case job := <-p.xhsJobs:
 			p.deliverXhs(ctx, job)
+		case job := <-p.miyousheJobs:
+			p.deliverMiyoushe(ctx, job)
 		}
 	}
 }
@@ -1567,6 +1612,15 @@ func (p *plugin) acceptJSONCard(ctx context.Context, c *sdk.Context) (sdk.Accept
 			return sdk.AcceptReturn, nil
 		}
 	}
+	if refs := parseMiyousheRefsFromSegments(c.Event.Message); len(refs) > 0 {
+		result, err := p.handleMiyousheMessage(ctx, c)
+		if err != nil {
+			return sdk.AcceptNextPlugin, err
+		}
+		if result == sdk.Stop {
+			return sdk.AcceptReturn, nil
+		}
+	}
 	if refs := parseDouyinRefsFromSegments(c.Event.Message); len(refs) > 0 {
 		result, err := p.handleDouyinMessage(ctx, c)
 		if err != nil {
@@ -1839,7 +1893,7 @@ func xhhFallback(meta xhhMeta) string {
 		formatCount(meta.Stats.Comments), formatCount(meta.Stats.Favorites), meta.Summary, meta.URL)
 }
 
-const helpText = `R插件（B站 · 抖音 · 小红书 · 小黑盒 · 网易云）
+const helpText = `R插件（B站 · 抖音 · 小红书 · 小黑盒 · 米游社 · 网易云）
 · 发送 B站视频链接、BV号或 av号，自动解析并回复简介卡片
 · 支持 b23.tv / bili2233.cn 短链
 · 发送抖音视频/图文链接、v.douyin.com 短链，或转发手机抖音 App 生成的 QQ 分享卡片，自动解析作品
@@ -1850,6 +1904,10 @@ const helpText = `R插件（B站 · 抖音 · 小红书 · 小黑盒 · 网易�
 · 小红书视频笔记不超过 50 MiB 时后台补发；无直链、超限或下载失败只补原链接
 · 发送小黑盒帖子链接，或直接转发手机小黑盒 App 生成的 QQ 分享卡片，自动解析 link_id 并回复简介卡
 · 小黑盒正文摘要支持内置表情、互动数据与作者/专区信息自动提取；多图帖子先发简介卡，再合并转发前 9 张
+· 发送米游社帖子链接（miyoushe.com/ys|sr|zzz|bh3 等 /article/<id>，或 m.miyoushe.com 的 #/article 路由），或转发米游社 App 的 QQ 分享卡片
+· 米游社手账简介卡展示作者、游戏/论坛、图文/视频类型、发布日期与互动数据
+· 米游社图文帖超过 1 张图时，先发简介卡，再合并转发前 9 张高清配图
+· 米游社视频帖不超过 50 MiB 时后台补发；无直链、超限或下载失败只补原链接
 · B站视频不超过配置上限时后台补发视频；无直链或超限时只补原链接
 · 网易云：发送 #点歌 <关键词> 查看候选卡，再发送 #听N 试听对应曲目
 · 网易云：发送 #播放 <关键词> 搜索并直接播放第一首可用曲目；VIP/无公开直链会给出提示
