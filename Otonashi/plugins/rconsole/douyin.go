@@ -34,28 +34,29 @@ import (
 )
 
 const (
-	douyinPageTimeout     = 3500 * time.Millisecond
-	douyinPrimaryTimeout  = 2 * time.Second
-	douyinRaceTimeout     = 3500 * time.Millisecond
-	douyinHedgeDelay      = 350 * time.Millisecond
-	douyinCoverTimeout    = 2500 * time.Millisecond
-	douyinVideoTimeout    = 5 * time.Minute
-	douyinMaxRedirects    = 8
-	douyinMetadataTimeout = 20 * time.Second
-	douyinMetadataTTL     = 30 * time.Minute
-	douyinPageBytes       = 2 << 20
-	douyinImageBytes      = 5 << 20
-	douyinVideoBytes      = 50 << 20
-	douyinGalleryMax      = 9
-	douyinGalleryWorkers  = 3
-	douyinCardWidth       = pluginkit.DefaultCardWidth
-	douyinCoverWidth      = 652
-	douyinCoverDefault    = 366
-	douyinCoverMinHeight  = 260
-	douyinCoverMaxHeight  = 520
-	douyinCoverGap        = 16
-	douyinCardBase        = 324
-	douyinTitleLineHeight = 33
+	douyinPageTimeout         = 3500 * time.Millisecond
+	douyinPrimaryTimeout      = 2 * time.Second
+	douyinRaceTimeout         = 3500 * time.Millisecond
+	douyinHedgeDelay          = 350 * time.Millisecond
+	douyinCoverTimeout        = 2500 * time.Millisecond
+	douyinVideoTimeout        = 5 * time.Minute
+	douyinMaxRedirects        = 8
+	douyinMetadataTimeout     = 20 * time.Second
+	douyinMetadataTTL         = 30 * time.Minute
+	douyinPageBytes           = 2 << 20
+	douyinImageBytes          = 5 << 20
+	douyinVideoBytes          = 50 << 20
+	douyinGalleryMax          = 9
+	douyinGalleryWorkers      = 3
+	douyinCardWidth           = pluginkit.DefaultCardWidth
+	douyinCoverWidth          = 652
+	douyinCoverDefault        = 366
+	douyinCoverMinHeight      = 260
+	douyinCoverMaxHeight      = 480
+	douyinCoverPortraitHeight = 440
+	douyinCoverGap            = 16
+	douyinCardBase            = 324
+	douyinTitleLineHeight     = 33
 )
 
 const douyinReferer = "https://www.douyin.com/"
@@ -278,7 +279,7 @@ func (d *douyinClient) metadata(ctx context.Context, account int64, ref douyinRe
 	if ref.AwemeID() == "" {
 		return douyinMeta{}, false, errors.New("rconsole: Douyin work id is empty")
 	}
-	key := fmt.Sprintf("rconsole:douyin:meta:v2:%d:%s", account, ref.ID)
+	key := fmt.Sprintf("rconsole:douyin:meta:v3:%d:%s", account, ref.ID)
 	fetched := atomic.Bool{}
 	raw, err := d.cache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
 		meta, fetchErr := d.fetchMetadata(loadCtx, ref)
@@ -651,17 +652,51 @@ func douyinCoverURL(item, video map[string]any, images []string) string {
 	if len(images) > 0 {
 		return images[0]
 	}
-	// Prefer the normal cover over origin_cover: origin_cover is the full-size
-	// source image and costs materially more transfer time before go-render.
-	for _, key := range []string{"cover", "dynamic_cover", "origin_cover"} {
-		if normalized := firstDouyinURL(mapValue(video, key)["url_list"]); normalized != "" {
+	// Prefer the platform-composed video cover, then the original cover, and
+	// only then the dynamic cover. Within each list prefer a static non-HEIC URL.
+	for _, key := range []string{"cover", "origin_cover", "dynamic_cover"} {
+		if normalized := firstDouyinCoverURL(mapValue(video, key)["url_list"]); normalized != "" {
 			return normalized
 		}
 	}
-	if normalized := firstDouyinURL(item["cover"]); normalized != "" {
+	if normalized := firstDouyinCoverURL(item["cover"]); normalized != "" {
 		return normalized
 	}
 	return ""
+}
+
+func firstDouyinCoverURL(value any) string {
+	heicFallback := ""
+	for _, raw := range stringList(value) {
+		normalized := normalizeDouyinMediaURL(raw)
+		if normalized == "" {
+			continue
+		}
+		if isHEICDouyinURL(normalized) {
+			if heicFallback == "" {
+				heicFallback = normalized
+			}
+			continue
+		}
+		return normalized
+	}
+	return heicFallback
+}
+
+func isHEICDouyinURL(raw string) bool {
+	path := strings.ToLower(raw)
+	if index := strings.IndexAny(path, "?#"); index >= 0 {
+		path = path[:index]
+	}
+	if strings.HasSuffix(path, ".heic") || strings.HasSuffix(path, ".heif") {
+		return true
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	format := strings.ToLower(parsed.Query().Get("format"))
+	return format == "heic" || format == "heif"
 }
 
 func douyinNoWatermarkURL(video map[string]any) string {
@@ -779,6 +814,7 @@ type douyinCardData struct {
 	Published   string
 	Cover       template.URL
 	CoverHeight int
+	IsPortrait  bool
 	Likes       string
 	Comments    string
 	Favorites   string
@@ -812,18 +848,21 @@ func buildDouyinCardData(meta douyinMeta) douyinCardData {
 	}
 }
 
-func coverRenderHeight(imgW, imgH int) int {
+func coverLayout(imgW, imgH int) (height int, portrait bool) {
 	if imgW <= 0 || imgH <= 0 {
-		return douyinCoverDefault
+		return douyinCoverDefault, false
 	}
-	height := int(math.Round(float64(douyinCoverWidth) * float64(imgH) / float64(imgW)))
+	if imgH > imgW {
+		return douyinCoverPortraitHeight, true
+	}
+	height = int(math.Round(float64(douyinCoverWidth) * float64(imgH) / float64(imgW)))
 	if height < douyinCoverMinHeight {
-		return douyinCoverMinHeight
+		return douyinCoverMinHeight, false
 	}
 	if height > douyinCoverMaxHeight {
-		return douyinCoverMaxHeight
+		return douyinCoverMaxHeight, false
 	}
-	return height
+	return height, false
 }
 
 func douyinCardHeight(data douyinCardData, cover bool) int {
@@ -864,7 +903,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
-	key := fmt.Sprintf("rconsole:douyin:card:v2:%d:%s", account, meta.AwemeID)
+	key := fmt.Sprintf("rconsole:douyin:card:v3:%d:%s", account, meta.AwemeID)
 	coverFailed := false
 	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
@@ -882,7 +921,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 				p.logger.Warn("rconsole Douyin cover failed", "account", account, "aweme", meta.AwemeID, "error", coverErr)
 			} else {
 				data.Cover = template.URL(uri)
-				data.CoverHeight = coverRenderHeight(imageWidth, imageHeight)
+				data.CoverHeight, data.IsPortrait = coverLayout(imageWidth, imageHeight)
 			}
 		}
 		card, cardErr := p.douyinCardRenderer(renderer, douyinCardHeight(data, hasCover))
