@@ -1,6 +1,7 @@
 package rconsole
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -184,16 +186,22 @@ func TestDouyinMetadataCacheIsolationAndFailureNotCached(t *testing.T) {
 	plugin.douyin.bindStore(store)
 
 	videoRef := douyinRef{ID: "7388149561765760266"}
-	first, err := plugin.douyin.metadata(context.Background(), 10001, videoRef)
+	first, cacheHit, err := plugin.douyin.metadata(context.Background(), 10001, videoRef)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.MediaType != "video" {
-		t.Fatalf("first media = %q", first.MediaType)
+	if cacheHit {
+		t.Fatal("first metadata call unexpectedly hit cache")
 	}
-	second, err := plugin.douyin.metadata(context.Background(), 10002, videoRef)
+	if first.MediaType != "video" || first.Endpoint != "mobile_share" {
+		t.Fatalf("first media/endpoint = %q/%q", first.MediaType, first.Endpoint)
+	}
+	second, cacheHit, err := plugin.douyin.metadata(context.Background(), 10002, videoRef)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cacheHit {
+		t.Fatal("second account unexpectedly hit the first account cache")
 	}
 	if second.AwemeID != first.AwemeID {
 		t.Fatalf("account-isolated second = %#v", second)
@@ -201,8 +209,10 @@ func TestDouyinMetadataCacheIsolationAndFailureNotCached(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatalf("metadata upstream calls = %d, want 2 account-isolated fetches", calls.Load())
 	}
-	if _, err := plugin.douyin.metadata(context.Background(), 10001, videoRef); err != nil {
+	if _, cacheHit, err := plugin.douyin.metadata(context.Background(), 10001, videoRef); err != nil {
 		t.Fatal(err)
+	} else if !cacheHit {
+		t.Fatal("metadata cache was not reported as a hit")
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("metadata cache was not reused, calls = %d", calls.Load())
@@ -217,20 +227,95 @@ func TestDouyinMetadataCacheIsolationAndFailureNotCached(t *testing.T) {
 		t.Fatalf("metadata cache keys = %v, want account-isolated pair", keys)
 	}
 	for _, key := range keys {
-		if !strings.HasPrefix(key, "rconsole:douyin:meta:v1:") {
+		if !strings.HasPrefix(key, "rconsole:douyin:meta:v2:") {
 			t.Fatalf("metadata key lacks version/account prefix: %q", key)
 		}
 	}
 
 	badCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if _, err := plugin.douyin.metadata(badCtx, 10001, douyinRef{ID: "7000000000000000001"}); err == nil {
+	if _, _, err := plugin.douyin.metadata(badCtx, 10001, douyinRef{ID: "7000000000000000001"}); err == nil {
 		t.Fatal("blocked upstream unexpectedly cached or succeeded")
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if _, cached := store.data["rconsole:douyin:meta:v1:10001:7000000000000000001"]; cached {
+	if _, cached := store.data["rconsole:douyin:meta:v2:10001:7000000000000000001"]; cached {
 		t.Fatal("failed upstream was written into metadata cache")
+	}
+}
+
+func TestDouyinHedgedMetadataBeatsBlockingPrimary(t *testing.T) {
+	page := douyinPageHTML(t, "video_(id)/page", douyinVideoItem())
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/primary":
+			select {
+			case <-request.Context().Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			http.Error(writer, "blocked", http.StatusInternalServerError)
+		case "/fallback":
+			time.Sleep(50 * time.Millisecond)
+			writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = writer.Write(page)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	store := newTestStore()
+	plugin.douyin.bindStore(store)
+	plugin.douyin.pageTargets = []douyinPageTarget{
+		{URL: server.URL + "/primary", Endpoint: "mobile_share"},
+		{URL: server.URL + "/fallback", Endpoint: "fallback"},
+	}
+	started := time.Now()
+	meta, cacheHit, err := plugin.douyin.metadata(context.Background(), 10001, douyinRef{ID: "7388149561765760266"})
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cacheHit {
+		t.Fatal("hedged metadata unexpectedly hit cache")
+	}
+	if elapsed >= 600*time.Millisecond {
+		t.Fatalf("hedged metadata took %s, want < 600ms", elapsed)
+	}
+	if meta.AwemeID != "7388149561765760266" || meta.Endpoint != "fallback" {
+		t.Fatalf("hedged metadata = %#v", meta)
+	}
+}
+
+func TestDouyinTimingLogFields(t *testing.T) {
+	var logs bytes.Buffer
+	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
+	plugin.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	job := douyinJob{
+		outgoing: outgoingFor(testEvent(), 10001, nil),
+		meta: douyinMeta{
+			AwemeID: "7388149561765760266", MediaType: "video",
+			Endpoint: "mobile_share",
+		},
+		timing: douyinTiming{
+			started:    time.Now().Add(-300 * time.Millisecond),
+			redirectMS: 20, metaMS: 40, renderMS: 50, sendMS: 10,
+			cacheHit: "card", cardBytes: 123974, cardFmt: "png",
+			mediaStart: time.Now().Add(-100 * time.Millisecond),
+		},
+	}
+	plugin.logDouyinTiming(job, "video", nil)
+	text := logs.String()
+	for _, field := range []string{
+		"aweme_id=7388149561765760266", "media_type=video", "cache_hit=card",
+		"endpoint=mobile_share", "redirect_ms=20", "meta_ms=40", "render_ms=50",
+		"send_ms=10", "media_ms=", "total_ms=", "card_bytes=123974", "card_fmt=png",
+	} {
+		if !strings.Contains(text, field) {
+			t.Fatalf("timing log missing %q: %s", field, text)
+		}
 	}
 }
 
@@ -325,6 +410,24 @@ func TestDouyinRedirectPolicyRejectsForgedTargets(t *testing.T) {
 	if err := douyinCheckRedirect(request, nil); err != nil {
 		t.Fatalf("official redirect rejected: %v", err)
 	}
+	for _, raw := range []string{
+		"https://user:pass@www.douyin.com/video/7388149561765760266",
+		"https://www.douyin.com:8443/video/7388149561765760266",
+	} {
+		request = httptest.NewRequest(http.MethodGet, raw, nil)
+		if err := douyinCheckRedirect(request, nil); err == nil {
+			t.Fatalf("unsafe redirect accepted: %s", raw)
+		}
+	}
+	request = httptest.NewRequest(http.MethodGet, "https://www.douyin.com:443/video/7388149561765760266", nil)
+	if err := douyinCheckRedirect(request, nil); err != nil {
+		t.Fatalf("standard HTTPS port rejected: %v", err)
+	}
+	via := make([]*http.Request, douyinMaxRedirects)
+	request = httptest.NewRequest(http.MethodGet, "https://www.douyin.com/video/7388149561765760266", nil)
+	if err := douyinCheckRedirect(request, via); err == nil {
+		t.Fatal("redirect chain above the limit was accepted")
+	}
 }
 
 func TestDouyinPageCandidatesIncludeFallback(t *testing.T) {
@@ -336,16 +439,20 @@ func TestDouyinPageCandidatesIncludeFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pages) != 2 || pages[0] != "https://www.iesdouyin.com/share/video/7388149561765760266/" ||
-		pages[1] != "https://m.douyin.com/share/video/7388149561765760266" {
+	if len(pages) != 2 || pages[0].URL != "https://www.iesdouyin.com/share/video/7388149561765760266/" ||
+		pages[0].Endpoint != "mobile_share" ||
+		pages[1].URL != "https://m.douyin.com/share/video/7388149561765760266" ||
+		pages[1].Endpoint != "fallback" {
 		t.Fatalf("video page candidates = %#v", pages)
 	}
 	pages, err = client.pageCandidates(douyinRef{ID: "7643104807914401929", MediaHint: "note"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pages) != 2 || pages[0] != "https://www.iesdouyin.com/share/note/7643104807914401929/" ||
-		pages[1] != "https://m.douyin.com/share/note/7643104807914401929" {
+	if len(pages) != 2 || pages[0].URL != "https://www.iesdouyin.com/share/note/7643104807914401929/" ||
+		pages[0].Endpoint != "mobile_share" ||
+		pages[1].URL != "https://m.douyin.com/share/note/7643104807914401929" ||
+		pages[1].Endpoint != "fallback" {
 		t.Fatalf("note page candidates = %#v", pages)
 	}
 }
@@ -357,10 +464,14 @@ func TestDouyinHTTPClientPoolSettings(t *testing.T) {
 		t.Fatalf("Douyin transport = %T", client.Transport)
 	}
 	if transport.MaxIdleConns != 64 || transport.MaxIdleConnsPerHost != 16 ||
-		transport.IdleConnTimeout != 60*time.Second || !transport.ForceAttemptHTTP2 {
-		t.Fatalf("Douyin pool settings = max=%d perHost=%d idle=%s h2=%v",
+		transport.IdleConnTimeout != 60*time.Second || transport.TLSHandshakeTimeout != 5*time.Second ||
+		!transport.ForceAttemptHTTP2 {
+		t.Fatalf("Douyin pool settings = max=%d perHost=%d idle=%s tls=%s h2=%v",
 			transport.MaxIdleConns, transport.MaxIdleConnsPerHost,
-			transport.IdleConnTimeout, transport.ForceAttemptHTTP2)
+			transport.IdleConnTimeout, transport.TLSHandshakeTimeout, transport.ForceAttemptHTTP2)
+	}
+	if client.Jar == nil || client.CheckRedirect == nil {
+		t.Fatal("Douyin shared client lacks cookie jar or redirect policy")
 	}
 }
 
@@ -454,6 +565,166 @@ func TestDouyinPrefetchVideoSendAndCleanup(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("prefetched Douyin video was not removed: %v", entries)
 	}
+}
+
+type douyinTimedSender struct {
+	mu         sync.Mutex
+	sequence   int64
+	cardAt     time.Time
+	videoAt    time.Time
+	cardCount  int
+	videoCount int
+	videoCh    chan time.Time
+}
+
+func newDouyinTimedSender() *douyinTimedSender {
+	return &douyinTimedSender{videoCh: make(chan time.Time, 4)}
+}
+
+func (s *douyinTimedSender) SendMessage(_ context.Context, outgoing sdk.Outgoing) (sdk.SendResult, error) {
+	now := time.Now()
+	isVideo := false
+	for _, segment := range outgoing.Message {
+		if segment.Type == "video" {
+			isVideo = true
+			break
+		}
+	}
+	s.mu.Lock()
+	s.sequence++
+	identifier := s.sequence
+	if isVideo {
+		s.videoAt = now
+		s.videoCount++
+	} else {
+		s.cardAt = now
+		s.cardCount++
+	}
+	s.mu.Unlock()
+	if isVideo {
+		s.videoCh <- now
+	}
+	return sdk.SendResult{MessageID: identifier}, nil
+}
+
+func (s *douyinTimedSender) DeleteMessage(context.Context, int64) error { return nil }
+
+func (s *douyinTimedSender) times() (time.Time, time.Time, int, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cardAt, s.videoAt, s.cardCount, s.videoCount
+}
+
+type douyinDelayedRenderer struct {
+	delay time.Duration
+	image sdk.RenderImage
+}
+
+func (r *douyinDelayedRenderer) Render(ctx context.Context, request sdk.RenderRequest) (sdk.RenderImage, error) {
+	image, err := r.render(ctx)
+	return image, err
+}
+
+func (r *douyinDelayedRenderer) RenderWithFallback(ctx context.Context, request sdk.RenderRequest) sdk.RenderOutcome {
+	image, err := r.render(ctx)
+	if err != nil {
+		return sdk.RenderOutcome{Err: err}
+	}
+	return sdk.RenderOutcome{Image: &image}
+}
+
+func (r *douyinDelayedRenderer) render(ctx context.Context) (sdk.RenderImage, error) {
+	timer := time.NewTimer(r.delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return sdk.RenderImage{
+			Data: append([]byte(nil), r.image.Data...), Width: r.image.Width, Height: r.image.Height,
+		}, nil
+	case <-ctx.Done():
+		return sdk.RenderImage{}, ctx.Err()
+	}
+}
+
+func TestDouyinPipelineSendsCardBeforeVideo(t *testing.T) {
+	tempDir := t.TempDir()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		select {
+		case <-request.Context().Done():
+			return
+		case <-time.After(300 * time.Millisecond):
+		}
+		writer.Header().Set("Content-Type", "video/mp4")
+		_, _ = writer.Write(testMP4Header())
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, tempDir)
+	meta := douyinMeta{
+		AwemeID: "7388149561765760266", MediaType: "video", Title: "流水线视频",
+		VideoURL: server.URL + "/video.mp4", URL: canonicalDouyinURL("7388149561765760266", "video"),
+	}
+	prefetch := plugin.startDouyinPrefetch(context.Background(), meta)
+	cardSent := make(chan struct{})
+	sender := newDouyinTimedSender()
+	job := douyinJob{
+		sender: sender, outgoing: outgoingFor(testEvent(), 10001, nil),
+		selfID: 10001, meta: meta, prefetch: prefetch, cardSent: cardSent,
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		plugin.deliverDouyin(context.Background(), job)
+	}()
+
+	renderer := &douyinDelayedRenderer{
+		delay: 50 * time.Millisecond,
+		image: sdk.RenderImage{Data: testCardPNG(t), Width: 4, Height: 4},
+	}
+	result, cardMeta, cacheHit := plugin.renderDouyinCard(context.Background(), newTestStore(), renderer, 10001, meta, douyinFallback(meta))
+	if !result.Image || result.Err != nil {
+		t.Fatalf("pipeline card = %#v", result)
+	}
+	if cacheHit {
+		t.Fatal("first pipeline card unexpectedly hit cache")
+	}
+	if cardMeta.bytes == 0 || cardMeta.format == "" {
+		t.Fatalf("pipeline card meta = %#v", cardMeta)
+	}
+	cardTime := time.Now()
+	if _, err := sender.SendMessage(context.Background(), outgoingWithSegment(result.Segment)); err != nil {
+		t.Fatal(err)
+	}
+	close(cardSent)
+	select {
+	case videoTime := <-sender.videoCh:
+		cardAt, videoAt, cardCount, videoCount := sender.times()
+		if cardCount != 1 || videoCount != 1 {
+			t.Fatalf("pipeline sends = card:%d video:%d", cardCount, videoCount)
+		}
+		if !cardAt.Before(videoAt) || videoAt.Sub(cardAt) < 100*time.Millisecond {
+			t.Fatalf("card/video send order = %s/%s", cardAt.Sub(cardTime), videoTime.Sub(cardTime))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for pipeline video")
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("pipeline delivery did not finish")
+	}
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("pipeline video temp file leaked: %v", entries)
+	}
+}
+
+func outgoingWithSegment(segment sdk.Segment) sdk.Outgoing {
+	outgoing := outgoingFor(testEvent(), 10001, nil)
+	outgoing.Message = []sdk.Segment{segment}
+	return outgoing
 }
 
 func TestDouyinImageLimitAndPageLimit(t *testing.T) {

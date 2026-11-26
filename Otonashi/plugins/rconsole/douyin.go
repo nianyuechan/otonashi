@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -27,8 +28,12 @@ import (
 
 const (
 	douyinPageTimeout     = 3500 * time.Millisecond
-	douyinCoverTimeout    = 3 * time.Second
+	douyinPrimaryTimeout  = 2 * time.Second
+	douyinRaceTimeout     = 3500 * time.Millisecond
+	douyinHedgeDelay      = 350 * time.Millisecond
+	douyinCoverTimeout    = 2500 * time.Millisecond
 	douyinVideoTimeout    = 5 * time.Minute
+	douyinMaxRedirects    = 8
 	douyinMetadataTimeout = 20 * time.Second
 	douyinMetadataTTL     = 30 * time.Minute
 	douyinPageBytes       = 2 << 20
@@ -76,6 +81,7 @@ type douyinMeta struct {
 	Images      []string    `json:"images,omitempty"`
 	Stats       douyinStats `json:"stats"`
 	URL         string      `json:"url"`
+	Endpoint    string      `json:"endpoint,omitempty"`
 }
 
 // DurationLabel is the unified metadata pill value for both work kinds.
@@ -96,8 +102,17 @@ type douyinClient struct {
 	now      func() time.Time
 	testMode bool
 
+	// pageTargets is a test seam for the hedged request. Production derives the
+	// target list from pageBase and the official fallback host.
+	pageTargets []douyinPageTarget
+
 	cacheOnce sync.Once
 	cache     *pluginkit.Loader
+}
+
+type douyinPageTarget struct {
+	URL      string
+	Endpoint string
 }
 
 func newDouyinClient(base *http.Client, pageBase string, now func() time.Time) (*douyinClient, error) {
@@ -123,10 +138,7 @@ func newDouyinClient(base *http.Client, pageBase string, now func() time.Time) (
 		}
 		base = &clientCopy
 	} else {
-		base = newDouyinHTTPClient()
-		jar, _ := cookiejar.New(nil)
-		base.Jar = jar
-		base.CheckRedirect = douyinCheckRedirect
+		base = douyinSharedHTTPClient
 		if parsedBase.Port() != "" {
 			return nil, errors.New("rconsole: Douyin page base must not use an explicit port")
 		}
@@ -137,23 +149,31 @@ func newDouyinClient(base *http.Client, pageBase string, now func() time.Time) (
 	return &douyinClient{http: base, pageBase: parsedBase, now: now, testMode: testMode}, nil
 }
 
-// newDouyinHTTPClient keeps the short-link, share-page, cover and media CDN
-// requests on one HTTP/2-capable idle pool. The pool is deliberately separate
-// from plugin-wide clients so a burst of Douyin media cannot evict other APIs.
+// douyinSharedHTTPClient is the package-level pool for every production Douyin
+// client. The cookie jar and redirect policy are immutable after init, so
+// concurrent short-link, share-page, cover and media requests can reuse the
+// same HTTP/2 connections safely.
+var douyinSharedHTTPClient = newDouyinHTTPClient()
+
 func newDouyinHTTPClient() *http.Client {
-	return &http.Client{Transport: &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   16,
-		IdleConnTimeout:       60 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-	}}
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+		Jar:           jar,
+		CheckRedirect: douyinCheckRedirect,
+	}
 }
 
 func (d *douyinClient) bindStore(store sdk.KVStore) {
@@ -168,18 +188,32 @@ func (d *douyinClient) bindStore(store sdk.KVStore) {
 // douyinCheckRedirect validates every redirect hop, not just the final URL.
 // It is intentionally stricter than pluginkit's generic redirect policy.
 func douyinCheckRedirect(request *http.Request, via []*http.Request) error {
-	if len(via) >= pluginkit.DefaultMaxRedirects {
+	if len(via) >= douyinMaxRedirects {
 		return errors.New("rconsole: Douyin redirect limit reached")
 	}
 	if request == nil || request.URL == nil {
 		return errors.New("rconsole: Douyin redirect has no URL")
 	}
-	if !isAllowedDouyinURL(request.URL.String()) {
-		return errors.New("rconsole: Douyin redirect host rejected")
+	if !douyinRedirectAllowed(request.URL) {
+		return errors.New("rconsole: Douyin redirect target rejected")
 	}
 	request.Header.Del("Authorization")
 	request.Header.Del("Proxy-Authorization")
 	return nil
+}
+
+func douyinRedirectAllowed(target *url.URL) bool {
+	if target == nil || target.Host == "" || target.User != nil {
+		return false
+	}
+	if target.Scheme != "http" && target.Scheme != "https" {
+		return false
+	}
+	if port := target.Port(); port != "" && port != "80" && port != "443" {
+		return false
+	}
+	host := target.Hostname()
+	return isDouyinPageHost(host) || isDouyinMediaHost(host)
 }
 
 func (d *douyinClient) request(ctx context.Context, method, rawURL string, accept string) (*http.Response, error) {
@@ -226,35 +260,37 @@ func (d *douyinClient) resolveShort(ctx context.Context, ref douyinRef) (douyinR
 	return resolved, nil
 }
 
-func (d *douyinClient) metadata(ctx context.Context, account int64, ref douyinRef) (douyinMeta, error) {
+func (d *douyinClient) metadata(ctx context.Context, account int64, ref douyinRef) (douyinMeta, bool, error) {
 	if d == nil || d.cache == nil {
-		return douyinMeta{}, errors.New("rconsole: Douyin storage is not bound")
+		return douyinMeta{}, false, errors.New("rconsole: Douyin storage is not bound")
 	}
 	if ref.AwemeID() == "" {
-		return douyinMeta{}, errors.New("rconsole: Douyin work id is empty")
+		return douyinMeta{}, false, errors.New("rconsole: Douyin work id is empty")
 	}
-	key := fmt.Sprintf("rconsole:douyin:meta:v1:%d:%s", account, ref.ID)
+	key := fmt.Sprintf("rconsole:douyin:meta:v2:%d:%s", account, ref.ID)
+	fetched := atomic.Bool{}
 	raw, err := d.cache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
 		meta, fetchErr := d.fetchMetadata(loadCtx, ref)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
+		fetched.Store(true)
 		return json.Marshal(meta)
 	}, func(payload []byte) bool {
 		var meta douyinMeta
 		return json.Unmarshal(payload, &meta) == nil && meta.AwemeID == ref.ID && meta.Title != ""
 	})
 	if err != nil {
-		return douyinMeta{}, err
+		return douyinMeta{}, false, err
 	}
 	var meta douyinMeta
 	if err := json.Unmarshal(raw, &meta); err != nil {
-		return douyinMeta{}, errors.New("rconsole: Douyin metadata cache is corrupt")
+		return douyinMeta{}, false, errors.New("rconsole: Douyin metadata cache is corrupt")
 	}
 	if meta.AwemeID != ref.ID {
-		return douyinMeta{}, errors.New("rconsole: Douyin metadata id mismatch")
+		return douyinMeta{}, false, errors.New("rconsole: Douyin metadata id mismatch")
 	}
-	return meta, nil
+	return meta, !fetched.Load(), nil
 }
 
 // AwemeID is a tiny accessor kept next to metadata so callers cannot mistake a
@@ -265,35 +301,62 @@ func (d *douyinClient) fetchMetadata(ctx context.Context, ref douyinRef) (douyin
 	if ref.ID == "" {
 		return douyinMeta{}, errors.New("rconsole: Douyin work id is required")
 	}
-	pages, err := d.pageCandidates(ref)
+	targets, err := d.pageCandidates(ref)
 	if err != nil {
 		return douyinMeta{}, err
 	}
-	if len(pages) == 1 {
-		return d.fetchMetadataPage(ctx, ref, pages[0])
+	if len(targets) == 1 {
+		meta, pageErr := d.fetchMetadataPage(ctx, ref, targets[0], douyinPrimaryTimeout)
+		if pageErr == nil {
+			meta.Endpoint = targets[0].Endpoint
+		}
+		return meta, pageErr
 	}
 
-	// Race the lightweight share endpoints instead of walking them serially.
-	// The first valid item wins; the slower request is cancelled immediately so
-	// a rate-limited host cannot add its full timeout to every parse.
-	raceCtx, cancel := context.WithCancel(ctx)
+	// Hedged request: start the lightweight mobile share endpoint immediately.
+	// If it has not succeeded within 350 ms, start the fallback in parallel. The
+	// first valid item wins and cancellation releases the loser; a slow primary
+	// can therefore never consume its full timeout before the fallback starts.
+	raceCtx, cancel := context.WithTimeout(ctx, douyinRaceTimeout)
 	defer cancel()
-	results := make(chan douyinPageResult, len(pages))
-	for _, pageURL := range pages {
-		go func(pageURL string) {
-			meta, pageErr := d.fetchMetadataPage(raceCtx, ref, pageURL)
-			results <- douyinPageResult{meta: meta, err: pageErr}
-		}(pageURL)
+	results := make(chan douyinPageResult, len(targets))
+	startTarget := func(target douyinPageTarget) {
+		go func() {
+			meta, pageErr := d.fetchMetadataPage(raceCtx, ref, target, douyinPrimaryTimeout)
+			if pageErr == nil {
+				meta.Endpoint = target.Endpoint
+			}
+			results <- douyinPageResult{meta: meta, endpoint: target.Endpoint, err: pageErr}
+		}()
 	}
+	startTarget(targets[0])
+	fallbackStarted := false
+	startFallback := func() {
+		if fallbackStarted {
+			return
+		}
+		fallbackStarted = true
+		startTarget(targets[1])
+	}
+	hedgeTimer := time.NewTimer(douyinHedgeDelay)
+	defer hedgeTimer.Stop()
+
 	var lastErr error
-	for range pages {
+	completed := 0
+	for completed < len(targets) {
 		select {
 		case result := <-results:
+			completed++
 			if result.err == nil {
 				cancel()
 				return result.meta, nil
 			}
 			lastErr = result.err
+			if result.endpoint == targets[0].Endpoint {
+				startFallback()
+			}
+		case <-hedgeTimer.C:
+			startFallback()
 		case <-ctx.Done():
 			cancel()
 			return douyinMeta{}, ctx.Err()
@@ -306,14 +369,18 @@ func (d *douyinClient) fetchMetadata(ctx context.Context, ref douyinRef) (douyin
 }
 
 type douyinPageResult struct {
-	meta douyinMeta
-	err  error
+	meta     douyinMeta
+	endpoint string
+	err      error
 }
 
-func (d *douyinClient) fetchMetadataPage(ctx context.Context, ref douyinRef, pageURL string) (douyinMeta, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, douyinPageTimeout)
+func (d *douyinClient) fetchMetadataPage(ctx context.Context, ref douyinRef, target douyinPageTarget, timeout time.Duration) (douyinMeta, error) {
+	if timeout <= 0 {
+		timeout = douyinPrimaryTimeout
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	response, err := d.request(requestCtx, http.MethodGet, pageURL, "text/html,application/xhtml+xml")
+	response, err := d.request(requestCtx, http.MethodGet, target.URL, "text/html,application/xhtml+xml")
 	if err != nil {
 		return douyinMeta{}, err
 	}
@@ -338,13 +405,18 @@ func (d *douyinClient) fetchMetadataPage(ctx context.Context, ref douyinRef, pag
 	return buildDouyinMeta(item, ref)
 }
 
-func (d *douyinClient) pageCandidates(ref douyinRef) ([]string, error) {
+func (d *douyinClient) pageCandidates(ref douyinRef) ([]douyinPageTarget, error) {
+	if len(d.pageTargets) > 0 {
+		targets := make([]douyinPageTarget, len(d.pageTargets))
+		copy(targets, d.pageTargets)
+		return targets, nil
+	}
 	mobile, err := d.pageURL(ref)
 	if err != nil {
 		return nil, err
 	}
 	if d.testMode {
-		return []string{mobile}, nil
+		return []douyinPageTarget{{URL: mobile, Endpoint: "mobile_share"}}, nil
 	}
 	kind := "video"
 	if ref.MediaHint == "note" {
@@ -352,10 +424,13 @@ func (d *douyinClient) pageCandidates(ref douyinRef) ([]string, error) {
 	}
 	// Prefer the lightweight www.iesdouyin share page: it usually returns the
 	// SSR item directly, while m.douyin.com can serve a challenge shell that
-	// only resolves after extra cookie traffic. Keep the mobile page as a
-	// concurrent fallback rather than a serial second attempt.
+	// only resolves after extra cookie traffic. Keep the mobile page as the
+	// hedged fallback rather than a serial second attempt.
 	official := "https://www.iesdouyin.com/share/" + kind + "/" + url.PathEscape(ref.ID) + "/"
-	return []string{official, mobile}, nil
+	return []douyinPageTarget{
+		{URL: official, Endpoint: "mobile_share"},
+		{URL: mobile, Endpoint: "fallback"},
+	}, nil
 }
 
 func (d *douyinClient) pageURL(ref douyinRef) (string, error) {
@@ -752,15 +827,17 @@ func (p *plugin) douyinCardRenderer(renderer sdk.Renderer, height int) (*plugink
 	})
 }
 
-func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta douyinMeta, fallback string) pluginkit.CardResult {
+func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta douyinMeta, fallback string) (pluginkit.CardResult, cardPayloadMeta, bool) {
 	if renderer == nil {
-		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}
+		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}, cardPayloadMeta{}, false
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
 	key := fmt.Sprintf("rconsole:douyin:card:v1:%d:%s", account, meta.AwemeID)
 	coverFailed := false
+	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
+		rendered.Store(true)
 		hasCover := data.HasCover
 		if hasCover {
 			coverCtx, cancel := context.WithTimeout(loadCtx, douyinCoverTimeout)
@@ -787,9 +864,10 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 		return payload, renderErr
 	}, func([]byte) bool { return !coverFailed })
 	if err != nil {
-		return pluginkit.CardResult{Text: fallback, Err: err}
+		return pluginkit.CardResult{Text: fallback, Err: err}, cardPayloadMeta{}, false
 	}
-	return decodeCardPayload(payload, fallback)
+	result, metaInfo := decodeCardPayloadWithMeta(payload, fallback)
+	return result, metaInfo, !rendered.Load()
 }
 
 func (p *plugin) renderDouyinCardPayload(ctx context.Context, card *pluginkit.CardRenderer, data douyinCardData, fallback string) ([]byte, error) {
@@ -865,7 +943,7 @@ func (p *plugin) downloadDouyinVideo(ctx context.Context, rawURL string) (path s
 	if err := os.MkdirAll(p.tempDir, 0o755); err != nil {
 		return "", 0, errors.New("rconsole: create Douyin temp directory")
 	}
-	file, err := os.CreateTemp(p.tempDir, "rconsole-douyin-*.mp4")
+	file, err := os.CreateTemp(p.tempDir, "otonashi-dy-*.mp4")
 	if err != nil {
 		return "", 0, errors.New("rconsole: create Douyin temp file")
 	}
@@ -904,6 +982,10 @@ func (p *plugin) deliverDouyin(parent context.Context, job douyinJob) {
 				p.logDouyinTiming(job, "gallery", err)
 				return
 			}
+			if !p.waitDouyinCard(parent, job, true) {
+				p.logDouyinTiming(job, "gallery", parent.Err())
+				return
+			}
 			p.deliverDouyinGalleryImages(parent, job, result.images)
 			p.logDouyinTiming(job, "gallery", nil)
 			return
@@ -924,6 +1006,10 @@ func (p *plugin) deliverDouyin(parent context.Context, job douyinJob) {
 				p.logDouyinTiming(job, "video", result.err)
 				return
 			}
+			if !p.waitDouyinCard(parent, job, true) {
+				p.logDouyinTiming(job, "video", parent.Err())
+				return
+			}
 			p.deliverDouyinVideoFile(parent, job, result.videoPath, result.videoSize)
 			p.logDouyinTiming(job, "video", nil)
 			return
@@ -933,6 +1019,21 @@ func (p *plugin) deliverDouyin(parent context.Context, job douyinJob) {
 			return
 		}
 		p.deliverDouyinVideo(parent, job)
+	}
+}
+
+func (p *plugin) waitDouyinCard(ctx context.Context, job douyinJob, cleanupOnCancel bool) bool {
+	if job.cardSent == nil {
+		return true
+	}
+	select {
+	case <-job.cardSent:
+		return true
+	case <-ctx.Done():
+		if cleanupOnCancel && job.prefetch != nil {
+			job.prefetch.abort()
+		}
+		return false
 	}
 }
 

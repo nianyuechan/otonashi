@@ -390,6 +390,7 @@ type douyinJob struct {
 	selfID   int64
 	prefetch *douyinPrefetch
 	timing   douyinTiming
+	cardSent <-chan struct{}
 }
 
 // douyinTiming carries the segment clocks measured by the event handler and
@@ -399,7 +400,11 @@ type douyinTiming struct {
 	redirectMS int64
 	metaMS     int64
 	renderMS   int64
+	sendMS     int64
 	mediaStart time.Time
+	cacheHit   string
+	cardBytes  int
+	cardFmt    string
 }
 
 func (p *plugin) logDouyinTiming(job douyinJob, media string, mediaErr error) {
@@ -410,14 +415,24 @@ func (p *plugin) logDouyinTiming(job douyinJob, media string, mediaErr error) {
 	if !job.timing.mediaStart.IsZero() {
 		mediaMS = time.Since(job.timing.mediaStart).Milliseconds()
 	}
+	cacheHit := job.timing.cacheHit
+	if cacheHit == "" {
+		cacheHit = "none"
+	}
 	args := []any{
 		"account", job.outgoing.AccountID,
-		"aweme", job.meta.AwemeID,
+		"aweme_id", job.meta.AwemeID,
+		"media_type", job.meta.MediaType,
+		"endpoint", job.meta.Endpoint,
+		"cache_hit", cacheHit,
 		"redirect_ms", job.timing.redirectMS,
 		"meta_ms", job.timing.metaMS,
 		"render_ms", job.timing.renderMS,
+		"send_ms", job.timing.sendMS,
 		"media_ms", mediaMS,
 		"total_ms", time.Since(job.timing.started).Milliseconds(),
+		"card_bytes", job.timing.cardBytes,
+		"card_fmt", job.timing.cardFmt,
 		"media", media,
 	}
 	if mediaErr != nil {
@@ -1008,7 +1023,7 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 	p.douyin.bindStore(c.Store)
 	metaStarted := time.Now()
 	metadataCtx, cancel := context.WithTimeout(ctx, douyinMetadataTimeout)
-	meta, err := p.douyin.metadata(metadataCtx, account, ref)
+	meta, metaCacheHit, err := p.douyin.metadata(metadataCtx, account, ref)
 	cancel()
 	timing.metaMS = time.Since(metaStarted).Milliseconds()
 	job.timing = timing
@@ -1021,17 +1036,27 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 		}
 		return sdk.Stop, nil
 	}
+	if metaCacheHit {
+		timing.cacheHit = "meta"
+	}
 	job.meta = meta
 	fallback := douyinFallback(meta)
 	needsMedia := (meta.MediaType == "note" && len(meta.Images) > 1) ||
 		(meta.MediaType == "video" && config.SendVideo)
 	var prefetch *douyinPrefetch
+	cardSent := make(chan struct{})
 	if needsMedia {
 		timing.mediaStart = time.Now()
 		prefetch = p.startDouyinPrefetch(ctx, meta)
 	}
 	renderStarted := time.Now()
-	result := p.renderDouyinCard(ctx, c.Store, c.Render, account, meta, fallback)
+	result, cardMeta, cardCacheHit := p.renderDouyinCard(ctx, c.Store, c.Render, account, meta, fallback)
+	timing.renderMS = time.Since(renderStarted).Milliseconds()
+	timing.cardBytes = cardMeta.bytes
+	timing.cardFmt = cardMeta.format
+	if cardCacheHit {
+		timing.cacheHit = "card"
+	}
 	var segments []sdk.Segment
 	if result.Image {
 		segments = append(segments, result.Segment)
@@ -1042,13 +1067,15 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 		}
 		segments = append(segments, sdk.Text(text))
 	}
+	sendStarted := time.Now()
 	var replyErr error
 	if _, err := c.Reply(ctx, segments...); err != nil {
 		replyErr = fmt.Errorf("rconsole: send Douyin card: %w", err)
 	}
-	timing.renderMS = time.Since(renderStarted).Milliseconds()
+	timing.sendMS = time.Since(sendStarted).Milliseconds()
 	job.timing = timing
 	job.prefetch = prefetch
+	job.cardSent = cardSent
 	if replyErr != nil {
 		if prefetch != nil {
 			prefetch.abort()
@@ -1056,6 +1083,7 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 		p.logDouyinTiming(job, "none", replyErr)
 		return sdk.Stop, replyErr
 	}
+	close(cardSent)
 	if needsMedia {
 		if !p.enqueueDouyin(job) {
 			if prefetch != nil {
