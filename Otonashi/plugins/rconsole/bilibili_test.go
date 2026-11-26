@@ -1,10 +1,14 @@
 package rconsole
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -227,6 +231,230 @@ func TestBilibiliOnlineTotalTimeoutIsSoftFailure(t *testing.T) {
 	defer cancel()
 	if _, err := client.onlineTotal(ctx, "BV1xx411c7mD", 987654); err == nil {
 		t.Fatal("online timeout unexpectedly succeeded")
+	}
+}
+
+func TestBilibiliCoverResizeURL(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		raw  string
+		want string
+		ok   bool
+	}{
+		{
+			name: "jpg", raw: "https://i0.hdslb.com/bfs/archive/cover.jpg",
+			want: "https://i0.hdslb.com/bfs/archive/cover.jpg" + biliCoverResizeSuffix, ok: true,
+		},
+		{
+			name: "png", raw: "https://i1.hdslb.com/bfs/archive/cover.png",
+			want: "https://i1.hdslb.com/bfs/archive/cover.png" + biliCoverResizeSuffix, ok: true,
+		},
+		{
+			name: "webp", raw: "https://i2.hdslb.com/bfs/archive/cover.webp",
+			want: "https://i2.hdslb.com/bfs/archive/cover.webp" + biliCoverResizeSuffix, ok: true,
+		},
+		{
+			name: "already processed", raw: "https://i0.hdslb.com/bfs/archive/cover.jpg@320w.webp",
+			want: "https://i0.hdslb.com/bfs/archive/cover.jpg@320w.webp", ok: false,
+		},
+		{
+			name: "gif", raw: "https://i0.hdslb.com/bfs/archive/cover.gif",
+			want: "https://i0.hdslb.com/bfs/archive/cover.gif", ok: false,
+		},
+		{
+			name: "other host", raw: "https://example.com/cover.jpg",
+			want: "https://example.com/cover.jpg", ok: false,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, ok := biliCoverResizeURL(test.raw)
+			if got != test.want || ok != test.ok {
+				t.Fatalf("biliCoverResizeURL(%q) = %q, %v; want %q, %v", test.raw, got, ok, test.want, test.ok)
+			}
+		})
+	}
+}
+
+func TestNewBiliHTTPClientUsesDedicatedPool(t *testing.T) {
+	client := newBiliHTTPClient()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport = %T, want *http.Transport", client.Transport)
+	}
+	if transport.MaxIdleConns != 64 || transport.MaxIdleConnsPerHost != 16 {
+		t.Fatalf("idle pool = %d/%d, want 64/16", transport.MaxIdleConns, transport.MaxIdleConnsPerHost)
+	}
+	if transport.IdleConnTimeout != 60*time.Second {
+		t.Fatalf("idle timeout = %s, want 60s", transport.IdleConnTimeout)
+	}
+	if !transport.ForceAttemptHTTP2 {
+		t.Fatal("ForceAttemptHTTP2 is false")
+	}
+}
+
+// biliHostRewriteTransport sends requests addressed to i0.hdslb.com to a local
+// httptest server, so cover URL rewriting can be exercised without real DNS.
+type biliHostRewriteTransport struct {
+	base   http.RoundTripper
+	target *url.URL
+}
+
+func (t *biliHostRewriteTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	clone := request.Clone(request.Context())
+	clone.URL.Scheme = t.target.Scheme
+	clone.URL.Host = t.target.Host
+	clone.Host = ""
+	return t.base.RoundTrip(clone)
+}
+
+func newBiliCoverTestClient(t *testing.T, server *httptest.Server) *http.Client {
+	t.Helper()
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Client{Transport: &biliHostRewriteTransport{base: http.DefaultTransport, target: target}}
+}
+
+func TestBilibiliCoverDataURIUsesResizedURL(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		paths = append(paths, request.URL.Path)
+		mu.Unlock()
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(testCardPNG(t))
+	}))
+	defer server.Close()
+	client := newBiliCoverTestClient(t, server)
+	bili, err := newBiliClient(client, "https://api.bilibili.com", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, err := bili.coverDataURI(context.Background(), "https://i0.hdslb.com/bfs/archive/cover.jpg", 640)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(uri, "data:image/jpeg;base64,") {
+		t.Fatalf("cover URI = %q", uri[:min(len(uri), 32)])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 1 {
+		t.Fatalf("cover requests = %v, want exactly one resized request", paths)
+	}
+	if !strings.Contains(paths[0], biliCoverResizeSuffix) {
+		t.Fatalf("cover path = %q, want resize suffix", paths[0])
+	}
+}
+
+func TestBilibiliCoverDataURIFallsBackToOriginalURL(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		paths = append(paths, request.URL.Path)
+		mu.Unlock()
+		if strings.Contains(request.URL.Path, biliCoverResizeSuffix) {
+			http.NotFound(writer, request)
+			return
+		}
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(testCardPNG(t))
+	}))
+	defer server.Close()
+	client := newBiliCoverTestClient(t, server)
+	bili, err := newBiliClient(client, "https://api.bilibili.com", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, err := bili.coverDataURI(context.Background(), "https://i0.hdslb.com/bfs/archive/cover.jpg", 640)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(uri, "data:image/jpeg;base64,") {
+		t.Fatalf("cover URI = %q", uri[:min(len(uri), 32)])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 2 {
+		t.Fatalf("cover requests = %v, want resized then original", paths)
+	}
+	if !strings.Contains(paths[0], biliCoverResizeSuffix) {
+		t.Fatalf("first cover path = %q, want resize suffix", paths[0])
+	}
+	if strings.Contains(paths[1], biliCoverResizeSuffix) {
+		t.Fatalf("fallback cover path = %q, want the original URL", paths[1])
+	}
+}
+
+func TestBilibiliOnlineTimeoutDoesNotBlockCard(t *testing.T) {
+	var onlineStarted atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/x/web-interface/nav":
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": -101, "data": map[string]any{"wbi_img": map[string]any{
+					"img_url": "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
+					"sub_url": "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png",
+				}},
+			})
+		case "/x/web-interface/view":
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"code": 0, "data": map[string]any{
+					"bvid": "BV1xx411c7mD", "aid": 170001, "title": "测试视频", "pic": "",
+					"desc": "测试简介", "duration": 65, "pubdate": 1700000000,
+					"owner": map[string]any{"name": "测试UP"},
+					"stat":  map[string]any{"view": 1000, "like": 100, "danmaku": 20, "coin": 10, "favorite": 30},
+					"pages": []any{map[string]any{"cid": 987654, "page": 1, "part": "P1"}},
+				},
+			})
+		case "/x/player/online/total":
+			onlineStarted.Store(true)
+			<-request.Context().Done()
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	instance, ok := New(Options{
+		HTTPClient: server.Client(), APIBase: server.URL, TempDir: t.TempDir(),
+		Logger: logger, Workers: 1, QueueSize: 8,
+	}).(*plugin)
+	if !ok {
+		t.Fatal("New returned a non-rconsole plugin")
+	}
+	sender := newCaptureSender()
+	renderer := &recordingRenderer{image: testCardPNG(t)}
+	eventContext := testContext(sender, nil, map[string]any{"send_video": false})
+	eventContext.Render = renderer
+
+	started := time.Now()
+	if _, err := instance.handleMessage(context.Background(), eventContext); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(started)
+	if !onlineStarted.Load() {
+		t.Fatal("online/total request was not attempted")
+	}
+	if elapsed < 700*time.Millisecond || elapsed > 1500*time.Millisecond {
+		t.Fatalf("Bilibili handler took %s, want the 800 ms online budget not to block the card", elapsed)
+	}
+	html := renderer.html()
+	if !strings.Contains(html, "测试视频") {
+		t.Fatal("card did not render while online/total was still hanging")
+	}
+	if strings.Contains(html, "人在看") {
+		t.Fatal("online pill was rendered even though online/total timed out")
+	}
+	if logText := logs.String(); !strings.Contains(logText, "online_ms=") || !strings.Contains(logText, "total_ms=") ||
+		!strings.Contains(logText, "cover_ms=") || !strings.Contains(logText, "render_ms=") {
+		t.Fatalf("timing log fields missing: %s", logText)
 	}
 }
 

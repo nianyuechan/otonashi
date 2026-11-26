@@ -40,7 +40,7 @@ const (
 	defaultWorkers   = 2
 	cooldownPeriod   = 10 * time.Second
 	metadataTimeout  = 10 * time.Second
-	coverTimeout     = 4 * time.Second
+	coverTimeout     = 2500 * time.Millisecond
 	cardCacheTTL     = 10 * time.Minute
 
 	neteaseSelectionTTL  = 5 * time.Minute
@@ -430,6 +430,7 @@ type cachedCard struct {
 // carried to Register, so application startup fails before traffic is accepted
 // instead of discovering a broken card on the first link.
 func New(options Options) sdk.Plugin {
+	providedHTTPClient := options.HTTPClient
 	if options.HTTPClient == nil {
 		options.HTTPClient = pluginkit.HTTPClient()
 	}
@@ -454,6 +455,13 @@ func New(options Options) sdk.Plugin {
 	tempDir := options.TempDir
 	if tempDir == "" {
 		tempDir = os.TempDir()
+	}
+	// Production gets a dedicated Bilibili pool shared by the short-link
+	// redirector, the API client and the cover downloader. Tests that inject an
+	// HTTPClient keep their own transport seam unchanged.
+	biliHTTPClient := options.HTTPClient
+	if providedHTTPClient == nil {
+		biliHTTPClient = newBiliHTTPClient()
 	}
 	instance := &plugin{
 		options: options, logger: options.Logger, http: options.HTTPClient,
@@ -495,7 +503,7 @@ func New(options Options) sdk.Plugin {
 	} else {
 		instance.xhsTemplate = parsedXhs
 	}
-	client, err := newBiliClient(options.HTTPClient, options.APIBase, options.Now)
+	client, err := newBiliClient(biliHTTPClient, options.APIBase, options.Now)
 	if err != nil && instance.setupErr == nil {
 		instance.setupErr = err
 	}
@@ -527,7 +535,7 @@ func New(options Options) sdk.Plugin {
 		xhsClient.videoOpener = options.XHSVideoOpener
 	}
 	instance.xhs = xhsClient
-	instance.resolver = newShortResolver(options.HTTPClient)
+	instance.resolver = newShortResolver(biliHTTPClient)
 	return instance
 }
 
@@ -720,6 +728,42 @@ func (p *plugin) handleHelp(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	return sdk.Stop, err
 }
 
+// biliTiming records one Bilibili parse breakdown. It deliberately carries no
+// URL, cookie or credential; only the public video id and phase clocks are
+// logged.
+type biliTiming struct {
+	redirectMS int64
+	viewMS     int64
+	onlineMS   int64
+	coverMS    int64
+	renderMS   int64
+}
+
+func (t biliTiming) log(logger *slog.Logger, account int64, video string, started time.Time) {
+	logger.Info("rconsole bilibili timing",
+		"account", account,
+		"video", video,
+		"redirect_ms", t.redirectMS,
+		"view_ms", t.viewMS,
+		"online_ms", t.onlineMS,
+		"cover_ms", t.coverMS,
+		"render_ms", t.renderMS,
+		"total_ms", time.Since(started).Milliseconds(),
+	)
+}
+
+type biliOnlineResult struct {
+	viewers   onlineViewers
+	err       error
+	elapsedMS int64
+}
+
+type biliCoverResult struct {
+	uri       string
+	err       error
+	elapsedMS int64
+}
+
 func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
 	if c == nil || c.Event == nil || c.Sender == nil || c.Render == nil {
 		return sdk.Next, nil
@@ -746,22 +790,36 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		return sdk.Stop, nil
 	}
 	ref := refs[0]
+	account := accountID(c)
+	started := time.Now()
+	timing := biliTiming{}
+	videoKey := ref.ID
+	if videoKey == "" {
+		videoKey = "short"
+	}
+	defer func() {
+		timing.log(p.logger, account, videoKey, started)
+	}()
 	if ref.isShort() {
+		redirectStarted := time.Now()
 		resolved, err := p.resolver.resolve(ctx, ref)
+		timing.redirectMS = time.Since(redirectStarted).Milliseconds()
 		if err != nil {
-			p.logger.Warn("rconsole short link failed", "account", accountID(c), "error", err)
+			p.logger.Warn("rconsole short link failed", "account", account, "error", err)
 			if _, sendErr := c.Reply(ctx, sdk.Text("B站短链解析失败，请直接发送视频 BV 号或完整链接。")); sendErr != nil {
 				return sdk.Stop, sendErr
 			}
 			return sdk.Stop, nil
 		}
 		ref = resolved
+		videoKey = ref.ID
 	}
-	account := accountID(c)
 	p.bili.bindStore(c.Store)
+	metadataStarted := time.Now()
 	metadataCtx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	meta, err := p.bili.metadata(metadataCtx, account, ref)
 	cancel()
+	timing.viewMS = time.Since(metadataStarted).Milliseconds()
 	if err != nil {
 		p.logger.Warn("rconsole metadata failed", "account", account, "video", ref.key(), "error", err)
 		fallback := "B站视频解析失败，已保留原链接：\n" + ref.URL
@@ -770,16 +828,67 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		}
 		return sdk.Stop, nil
 	}
+
+	// The view response is already available: start the optional online
+	// request and the resized cover download together. The online branch is
+	// capped at 800 ms and simply disappears from the card when it loses; the
+	// cover has its own 2.5 s budget. Waiting for online first cannot delay the
+	// already-running cover request.
+	var onlineCh <-chan biliOnlineResult
 	if meta.CID > 0 {
-		onlineCtx, onlineCancel := context.WithTimeout(ctx, onlineTimeout)
-		viewers, onlineErr := p.bili.onlineTotal(onlineCtx, meta.BVID, meta.CID)
-		onlineCancel()
-		if onlineErr == nil {
+		results := make(chan biliOnlineResult, 1)
+		onlineCh = results
+		bvid, cid := meta.BVID, meta.CID
+		go func() {
+			onlineStarted := time.Now()
+			onlineCtx, onlineCancel := context.WithTimeout(ctx, onlineTimeout)
+			viewers, onlineErr := p.bili.onlineTotal(onlineCtx, bvid, cid)
+			onlineCancel()
+			results <- biliOnlineResult{
+				viewers: viewers, err: onlineErr,
+				elapsedMS: time.Since(onlineStarted).Milliseconds(),
+			}
+		}()
+	}
+	var coverCh <-chan biliCoverResult
+	if meta.Cover != "" {
+		results := make(chan biliCoverResult, 1)
+		coverCh = results
+		coverURL := meta.Cover
+		meta.coverAttempted = true
+		go func() {
+			coverStarted := time.Now()
+			coverCtx, coverCancel := context.WithTimeout(ctx, coverTimeout)
+			uri, coverErr := p.bili.coverDataURI(coverCtx, coverURL, pluginkit.DefaultCoverMaxWidth)
+			coverCancel()
+			results <- biliCoverResult{
+				uri: uri, err: coverErr,
+				elapsedMS: time.Since(coverStarted).Milliseconds(),
+			}
+		}()
+	}
+	if onlineCh != nil {
+		res := <-onlineCh
+		timing.onlineMS = res.elapsedMS
+		if res.err == nil {
+			viewers := res.viewers
 			meta.Online = &viewers
 		}
 	}
+	if coverCh != nil {
+		res := <-coverCh
+		timing.coverMS = res.elapsedMS
+		if res.err != nil {
+			p.logger.Warn("rconsole cover failed", "account", account, "video", videoKey, "error", res.err)
+		} else {
+			meta.coverURI = res.uri
+		}
+	}
+
 	fallback := videoFallback(meta)
+	renderStarted := time.Now()
 	result := p.renderCard(ctx, c.Store, c.Render, account, meta, fallback)
+	timing.renderMS = time.Since(renderStarted).Milliseconds()
 	var segments []sdk.Segment
 	if result.Image {
 		segments = append(segments, result.Segment)
@@ -1105,18 +1214,29 @@ func (p *plugin) renderCard(ctx context.Context, store sdk.KVStore, renderer sdk
 		cacheKey += fmt.Sprintf(":online:%d:%d", meta.Online.Total, meta.Online.Count)
 	}
 
-	coverFailed := false
+	// The handler prefetches the resized cover concurrently with the optional
+	// online request. A failed prefetch is known before this loader runs, so the
+	// card still renders with its placeholder but is not cached. Direct callers
+	// (tests and internal pipelines) keep the original download-on-demand path.
+	coverFailed := meta.coverAttempted && meta.coverURI == ""
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		if data.Cover != "" {
-			coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
-			uri, coverErr := pluginkit.CoverDataURI(coverCtx, p.http, string(data.Cover), pluginkit.DefaultCoverMaxWidth)
-			coverCancel()
-			if coverErr != nil {
-				coverFailed = true
+			switch {
+			case meta.coverURI != "":
+				data.Cover = template.URL(meta.coverURI)
+			case meta.coverAttempted:
 				data.Cover = ""
-				p.logger.Warn("rconsole cover failed", "account", account, "video", videoKey, "error", coverErr)
-			} else {
-				data.Cover = template.URL(uri)
+			default:
+				coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
+				uri, coverErr := p.bili.coverDataURI(coverCtx, string(data.Cover), pluginkit.DefaultCoverMaxWidth)
+				coverCancel()
+				if coverErr != nil {
+					coverFailed = true
+					data.Cover = ""
+					p.logger.Warn("rconsole cover failed", "account", account, "video", videoKey, "error", coverErr)
+				} else {
+					data.Cover = template.URL(uri)
+				}
 			}
 		}
 		card, cardErr := p.biliCardRenderer(renderer, biliCardHeight(data))

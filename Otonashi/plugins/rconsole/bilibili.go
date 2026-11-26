@@ -21,9 +21,15 @@ import (
 const (
 	wbiCacheTTL      = 6 * time.Hour
 	metadataCacheTTL = 10 * time.Minute
-	onlineTimeout    = 2 * time.Second
-	apiResponseLimit = 8 << 20
-	biliUserAgent    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	// onlineTimeout is a soft budget: the online pill is optional, so a slow
+	// player/online/total response must never delay the card screenshot.
+	onlineTimeout = 800 * time.Millisecond
+	// biliCoverResizeSuffix asks the Bilibili CDN for a 672x378 cover instead of
+	// the multi-megabyte original. It is appended only when the URL has no @
+	// processing suffix of its own.
+	biliCoverResizeSuffix = "@672w_378h_1c.jpg"
+	apiResponseLimit      = 8 << 20
+	biliUserAgent         = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 type biliClient struct {
@@ -109,6 +115,12 @@ type videoMeta struct {
 	Page     int
 	URL      string
 	Online   *onlineViewers
+
+	// coverURI and coverAttempted are populated by the message handler after it
+	// prefetches the resized cover concurrently with the optional online count.
+	// They stay unexported so cached metadata snapshots remain unchanged.
+	coverURI       string
+	coverAttempted bool
 }
 
 type playData struct {
@@ -131,6 +143,24 @@ func newBiliClient(client *http.Client, apiBase string, now func() time.Time) (*
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	return &biliClient{http: client, apiBase: parsed, now: now}, nil
+}
+
+// newBiliHTTPClient builds the dedicated Bilibili pool. The short-link
+// redirector, api.bilibili.com and the hdslb.com image CDN share this
+// transport, so switching between them reuses HTTP/2 connections instead of
+// paying a TLS handshake per request.
+func newBiliHTTPClient() *http.Client {
+	transport, _ := http.DefaultTransport.(*http.Transport)
+	if transport != nil {
+		transport = transport.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.MaxIdleConns = 64
+	transport.MaxIdleConnsPerHost = 16
+	transport.IdleConnTimeout = 60 * time.Second
+	transport.ForceAttemptHTTP2 = true
+	return &http.Client{Transport: transport}
 }
 
 // bindStore installs the plugin-scoped cache. It is safe to call from every
@@ -220,6 +250,46 @@ func selectViewPage(pages []viewPage, requested int) (viewPage, bool) {
 		return pages[requested-1], true
 	}
 	return pages[0], true
+}
+
+// biliCoverResizeURL appends the CDN processing suffix only to plain
+// hdslb.com image URLs. URLs that already carry an @ suffix are left alone so a
+// caller-provided crop is not overwritten.
+func biliCoverResizeURL(raw string) (string, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Host == "" {
+		return raw, false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host != "hdslb.com" && !strings.HasSuffix(host, ".hdslb.com") {
+		return raw, false
+	}
+	if strings.Contains(parsed.Path, "@") {
+		return raw, false
+	}
+	switch strings.ToLower(path.Ext(parsed.Path)) {
+	case ".jpg", ".png", ".webp":
+	default:
+		return raw, false
+	}
+	parsed.Path += biliCoverResizeSuffix
+	return parsed.String(), true
+}
+
+// coverDataURI downloads one Bilibili cover through the resized CDN URL. If the
+// processed URL fails (for example a 404 from an older archive path), it retries
+// the original URL exactly once so a card never loses its cover because of the
+// optimization.
+func (b *biliClient) coverDataURI(ctx context.Context, rawURL string, maxWidth int) (string, error) {
+	if b == nil || b.http == nil {
+		return "", errors.New("rconsole: Bilibili client is not initialized")
+	}
+	requestURL, resized := biliCoverResizeURL(rawURL)
+	uri, err := pluginkit.CoverDataURI(ctx, b.http, requestURL, maxWidth)
+	if err == nil || !resized {
+		return uri, err
+	}
+	return pluginkit.CoverDataURI(ctx, b.http, rawURL, maxWidth)
 }
 
 func (b *biliClient) onlineTotal(ctx context.Context, bvid string, cid int64) (onlineViewers, error) {
