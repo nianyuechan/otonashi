@@ -659,3 +659,305 @@ func normalizeCoverURL(raw string) string {
 	parsed.Fragment = ""
 	return parsed.String()
 }
+
+// douyinTextURLPattern deliberately only consumes URL-safe bytes after the
+// host. A share口令 often has Chinese text immediately after the URL, and a
+// broad "anything but whitespace" expression would swallow that text and make
+// the extracted target unusable. The leading byte class is a host boundary;
+// hyphens are excluded so a malicious "evil-douyin.com" substring is not
+// mistaken for the official douyin.com host.
+var douyinTextURLPattern = regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z._/@-])((?:https?://)?(?:(?:v|www|m)\.douyin\.com|douyin\.com|(?:www\.|m\.)?iesdouyin\.com)/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)`)
+
+var douyinPathPattern = regexp.MustCompile(`(?i)/(?:share/)?(video|note|slides)/([0-9]{10,})`)
+
+var douyinShortCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{2,64}$`)
+
+var douyinDigitsPattern = regexp.MustCompile(`[0-9]{10,}`)
+
+// douyinRef is one Douyin work target. ID is empty only while the v.douyin.com
+// short link is still waiting for its redirect to be validated.
+type douyinRef struct {
+	ID        string
+	URL       string
+	MediaHint string
+}
+
+func (r douyinRef) isShort() bool { return r.ID == "" && r.URL != "" }
+
+func (r douyinRef) key() string {
+	if r.ID != "" {
+		return "douyin:" + r.ID
+	}
+	return "short:" + r.URL
+}
+
+func canonicalDouyinURL(id, mediaType string) string {
+	if id == "" {
+		return ""
+	}
+	kind := "video"
+	if mediaType == "note" {
+		kind = "note"
+	}
+	return "https://www.douyin.com/" + kind + "/" + id
+}
+
+func trimDouyinURL(raw string) string {
+	raw = strings.ReplaceAll(raw, `\/`, "/")
+	raw = html.UnescapeString(strings.TrimSpace(raw))
+	raw = strings.TrimRight(raw, `.,;:!?)]}"'，。！？；：、）】》`)
+	return strings.TrimSpace(raw)
+}
+
+// normalizeDouyinCardURL undoes the two encodings QQ card implementations
+// commonly apply. It only decodes when the whole value looks encoded, so a
+// literal percent escape inside an otherwise valid query is preserved.
+func normalizeDouyinCardURL(raw string) string {
+	raw = decodeCardScalar(raw)
+	if raw == "" {
+		return ""
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http%3a") || strings.HasPrefix(lower, "https%3a") || strings.HasPrefix(lower, "%2f%2f") {
+		for attempt := 0; attempt < 2; attempt++ {
+			decoded, err := url.QueryUnescape(raw)
+			if err != nil || decoded == raw {
+				break
+			}
+			raw = decoded
+		}
+	}
+	return trimDouyinURL(raw)
+}
+
+func parseDouyinRef(raw string) (douyinRef, bool) {
+	raw = normalizeDouyinCardURL(raw)
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return douyinRef{}, false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return douyinRef{}, false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if !isDouyinPageHost(host) {
+		return douyinRef{}, false
+	}
+
+	mediaHint := ""
+	id := ""
+	if match := douyinPathPattern.FindStringSubmatch(parsed.Path); len(match) == 3 {
+		kind := strings.ToLower(match[1])
+		if kind == "note" || kind == "slides" {
+			mediaHint = "note"
+		} else {
+			mediaHint = "video"
+		}
+		id = match[2]
+	}
+	if id == "" {
+		for _, key := range []string{"modal_id", "aweme_id", "item_ids"} {
+			value := strings.TrimSpace(parsed.Query().Get(key))
+			if digits := douyinDigitsPattern.FindString(value); digits != "" {
+				id = digits
+				break
+			}
+		}
+	}
+	if id != "" {
+		canonical := canonicalDouyinURL(id, mediaHint)
+		return douyinRef{ID: id, URL: canonical, MediaHint: mediaHint}, true
+	}
+	if host != "v.douyin.com" {
+		return douyinRef{}, false
+	}
+	code := strings.Trim(strings.TrimSpace(parsed.Path), "/")
+	if !douyinShortCodePattern.MatchString(code) {
+		return douyinRef{}, false
+	}
+	parsed.Scheme = "https"
+	parsed.Fragment = ""
+	parsed.RawQuery = ""
+	parsed.Path = "/" + code + "/"
+	return douyinRef{URL: parsed.String()}, true
+}
+
+func isDouyinPageHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	switch host {
+	case "v.douyin.com", "www.douyin.com", "m.douyin.com", "douyin.com",
+		"iesdouyin.com", "www.iesdouyin.com", "m.iesdouyin.com":
+		return true
+	default:
+		return strings.HasSuffix(host, ".iesdouyin.com")
+	}
+}
+
+func isDouyinMediaHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if isDouyinPageHost(host) {
+		return true
+	}
+	for _, suffix := range []string{".douyinpic.com", ".byteimg.com", ".snssdk.com", ".douyinvod.com", ".zjcdn.com"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	switch host {
+	case "douyinpic.com", "byteimg.com", "snssdk.com", "douyinvod.com", "zjcdn.com":
+		return true
+	default:
+		return false
+	}
+}
+
+// isAllowedDouyinURL is the single SSRF gate for entry links, redirect hops,
+// cover pages and direct media. It rejects credentials, explicit ports,
+// lookalike suffixes and every non-official CDN before a request is constructed.
+func isAllowedDouyinURL(raw string) bool {
+	if len(raw) == 0 || len(raw) > 16384 || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	return isDouyinMediaHost(parsed.Hostname())
+}
+
+func isAllowedDouyinPageURL(raw string) bool {
+	parsed, err := parsePossibleURL(trimDouyinURL(raw))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	return isDouyinPageHost(parsed.Hostname())
+}
+
+func normalizeDouyinMediaURL(raw string) string {
+	raw = strings.ReplaceAll(raw, `\/`, "/")
+	raw = html.UnescapeString(strings.TrimSpace(raw))
+	if raw == "" {
+		return ""
+	}
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	if !isDouyinMediaHost(parsed.Hostname()) {
+		return ""
+	}
+	parsed.Scheme = "https"
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
+func parseDouyinRefs(text string) []douyinRef {
+	if text == "" {
+		return nil
+	}
+	type span struct {
+		start int
+		end   int
+		ref   douyinRef
+	}
+	matches := make([]span, 0, 4)
+	for _, index := range douyinTextURLPattern.FindAllStringSubmatchIndex(text, -1) {
+		if len(index) < 4 || index[2] < 0 || index[3] <= index[2] {
+			continue
+		}
+		ref, ok := parseDouyinRef(text[index[2]:index[3]])
+		if !ok {
+			continue
+		}
+		matches = append(matches, span{start: index[2], end: index[3], ref: ref})
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].start < matches[j].start })
+	result := make([]douyinRef, 0, len(matches))
+	seen := make(map[string]struct{}, len(matches))
+	lastEnd := -1
+	for _, match := range matches {
+		if match.start < lastEnd {
+			continue
+		}
+		if _, duplicate := seen[match.ref.key()]; duplicate {
+			continue
+		}
+		seen[match.ref.key()] = struct{}{}
+		result = append(result, match.ref)
+		lastEnd = match.end
+	}
+	return result
+}
+
+func parseDouyinRefsFromSegments(segments []sdk.Segment) []douyinRef {
+	var result []douyinRef
+	seen := make(map[string]struct{})
+	appendRefs := func(refs []douyinRef) {
+		for _, ref := range refs {
+			if _, duplicate := seen[ref.key()]; duplicate {
+				continue
+			}
+			seen[ref.key()] = struct{}{}
+			result = append(result, ref)
+		}
+	}
+	for _, segment := range segments {
+		switch strings.ToLower(strings.TrimSpace(segment.Type)) {
+		case "text":
+			text, _ := segment.Data["text"].(string)
+			appendRefs(parseDouyinRefs(text))
+		case "json":
+			appendRefs(parseDouyinCardRefs(segment.Data))
+		}
+	}
+	return result
+}
+
+// parseDouyinCardRefs applies the same URL-field-only policy as the Bilibili
+// and Heybox card parsers. Titles and arbitrary nested strings never become
+// network targets.
+func parseDouyinCardRefs(data map[string]any) []douyinRef {
+	if data == nil {
+		return nil
+	}
+	candidates := make([]cardURLCandidate, 0, 4)
+	budget := maxCardJSONNodes
+	for _, payload := range cardJSONPayloads(data) {
+		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].priority == candidates[j].priority {
+			return candidates[i].path < candidates[j].path
+		}
+		return candidates[i].priority < candidates[j].priority
+	})
+	var result []douyinRef
+	seen := make(map[string]struct{})
+	for _, candidate := range candidates {
+		if !isAllowedDouyinPageURL(candidate.raw) {
+			continue
+		}
+		ref, ok := parseDouyinRef(candidate.raw)
+		if !ok {
+			continue
+		}
+		if _, duplicate := seen[ref.key()]; duplicate {
+			continue
+		}
+		seen[ref.key()] = struct{}{}
+		result = append(result, ref)
+	}
+	return result
+}

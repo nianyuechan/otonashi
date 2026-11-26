@@ -1,0 +1,594 @@
+package rconsole
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
+	renderclient "github.com/nianyuechan/otonashi/Otonashi/internal/render"
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+)
+
+func newDouyinTestPlugin(t *testing.T, server *httptest.Server, pageBase, tempDir string) *plugin {
+	t.Helper()
+	if pageBase == "" && server != nil {
+		pageBase = server.URL
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	options := Options{
+		APIBase: "http://127.0.0.1:1", XHHAPIBase: "http://127.0.0.1:1", NeteaseAPIBase: "http://127.0.0.1:1",
+		TempDir: tempDir, Logger: logger, Workers: 1, QueueSize: 8,
+		DouyinPageBase: pageBase,
+	}
+	if server != nil {
+		options.HTTPClient = server.Client()
+		options.DouyinHTTPClient = server.Client()
+	}
+	instance := New(options)
+	plugin, ok := instance.(*plugin)
+	if !ok {
+		t.Fatalf("New returned %T", instance)
+	}
+	return plugin
+}
+
+func douyinTextContext(sender *captureSender, renderer *captureRenderer, message string) *sdk.Context {
+	context := testContext(sender, renderer, nil)
+	context.Event.Message = []sdk.Segment{sdk.Text(message)}
+	context.Store = newTestStore()
+	return context
+}
+
+func douyinVideoItem() map[string]any {
+	return map[string]any{
+		"aweme_id":    "7388149561765760266",
+		"desc":        "夜色里的城市漫游 #城市 #夜行",
+		"create_time": int64(1720187646),
+		"aweme_type":  4,
+		"author":      map[string]any{"nickname": "夜行手账", "unique_id": "night_note"},
+		"music":       map[string]any{"title": "晚风原声"},
+		"video": map[string]any{
+			"duration": int64(1616112),
+			"cover": map[string]any{"url_list": []any{
+				"https://p9-sign.douyinpic.com/tos-cn-i-dy/cover.webp?x=1",
+			}},
+			"play_addr": map[string]any{
+				"uri": "v0200fg10000testvideo",
+				"url_list": []any{
+					"https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v0200fg10000testvideo&ratio=720p&line=0",
+				},
+			},
+		},
+		"statistics": map[string]any{
+			"digg_count": int64(1135669), "comment_count": int64(35973),
+			"collect_count": int64(108046), "share_count": int64(199180),
+		},
+	}
+}
+
+func douyinNoteItem() map[string]any {
+	return map[string]any{
+		"aweme_id":    "7643104807914401929",
+		"desc":        "天气越来越热了 #日常 #记录",
+		"create_time": int64(1770000000),
+		"aweme_type":  2,
+		"author":      map[string]any{"nickname": "七亦凹瞧", "unique_id": "Jiaowoxiaoqiao."},
+		"music":       map[string]any{"title": "有个头晕的问题"},
+		"images": []any{
+			map[string]any{"uri": "one", "url_list": []any{"https://p5-sign.douyinpic.com/tos-cn-i-dy/one.webp?x=1"}},
+			map[string]any{"uri": "two", "url_list": []any{"https://p26-sign.douyinpic.com/tos-cn-i-dy/two.webp?x=1"}},
+			map[string]any{"uri": "one", "url_list": []any{"https://p9-sign.douyinpic.com/tos-cn-i-dy/one.webp?x=1"}},
+			map[string]any{"uri": "three", "url_list": []any{"https://p11-sign.douyinpic.com/tos-cn-i-dy/three.webp?x=1"}},
+		},
+		"statistics": map[string]any{
+			"digg_count": int64(103), "comment_count": int64(3),
+			"collect_count": int64(6), "share_count": int64(7),
+		},
+	}
+}
+
+func douyinPageHTML(t *testing.T, nodeName string, item map[string]any) []byte {
+	t.Helper()
+	document := map[string]any{
+		"loaderData": map[string]any{
+			nodeName: map[string]any{
+				"videoInfoRes": map[string]any{
+					"status_code": 0,
+					"item_list":   []any{item},
+				},
+			},
+		},
+	}
+	payload, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(`<html><script>window._ROUTER_DATA = ` + string(payload) + `</script></html>`)
+}
+
+func TestDouyinMetadataVideoAndNote(t *testing.T) {
+	video, err := buildDouyinMeta(douyinVideoItem(), douyinRef{ID: "7388149561765760266"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if video.MediaType != "video" || video.DurationLabel() != "26:56" {
+		t.Fatalf("video media/duration = %q/%q", video.MediaType, video.DurationLabel())
+	}
+	if video.Author != "夜行手账" || video.AuthorID != "night_note" || video.MusicTitle != "晚风原声" {
+		t.Fatalf("video author/music = %#v", video)
+	}
+	if video.Stats.Likes != 1135669 || video.Stats.Comments != 35973 ||
+		video.Stats.Favorites != 108046 || video.Stats.Shares != 199180 {
+		t.Fatalf("video stats = %#v", video.Stats)
+	}
+	if !strings.Contains(video.VideoURL, "/aweme/v1/play/") || strings.Contains(video.VideoURL, "playwm") {
+		t.Fatalf("video URL is not watermark-free: %q", video.VideoURL)
+	}
+	wantPublish := time.Unix(1720187646, 0).In(time.Local).Format("2006.01.02")
+	if video.PublishTime != wantPublish {
+		t.Fatalf("video publish = %q, want %q", video.PublishTime, wantPublish)
+	}
+
+	note, err := buildDouyinMeta(douyinNoteItem(), douyinRef{ID: "7643104807914401929", MediaHint: "note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note.MediaType != "note" || note.DurationLabel() != "图文 · 3张" {
+		t.Fatalf("note media/duration = %q/%q", note.MediaType, note.DurationLabel())
+	}
+	if note.ImageCount != 3 || len(note.Images) != 3 {
+		t.Fatalf("note deduplicated images = %d/%d", note.ImageCount, len(note.Images))
+	}
+	if note.CoverURL != note.Images[0] || note.VideoURL != "" {
+		t.Fatalf("note cover/video = %q/%q", note.CoverURL, note.VideoURL)
+	}
+	if note.Stats.Likes != 103 || note.Stats.Shares != 7 {
+		t.Fatalf("note stats = %#v", note.Stats)
+	}
+}
+
+func TestDouyinMetadataCacheIsolationAndFailureNotCached(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		calls.Add(1)
+		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch request.URL.Path {
+		case "/share/video/7388149561765760266":
+			_, _ = writer.Write(douyinPageHTML(t, "video_(id)/page", douyinVideoItem()))
+		case "/share/note/7643104807914401929":
+			_, _ = writer.Write(douyinPageHTML(t, "note_(id)/page", douyinNoteItem()))
+		case "/share/video/7000000000000000001":
+			http.Error(writer, "upstream blocked", http.StatusBadGateway)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	store := newTestStore()
+	plugin.douyin.bindStore(store)
+
+	videoRef := douyinRef{ID: "7388149561765760266"}
+	first, err := plugin.douyin.metadata(context.Background(), 10001, videoRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.MediaType != "video" {
+		t.Fatalf("first media = %q", first.MediaType)
+	}
+	second, err := plugin.douyin.metadata(context.Background(), 10002, videoRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.AwemeID != first.AwemeID {
+		t.Fatalf("account-isolated second = %#v", second)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("metadata upstream calls = %d, want 2 account-isolated fetches", calls.Load())
+	}
+	if _, err := plugin.douyin.metadata(context.Background(), 10001, videoRef); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("metadata cache was not reused, calls = %d", calls.Load())
+	}
+	store.mu.Lock()
+	keys := make([]string, 0, len(store.data))
+	for key := range store.data {
+		keys = append(keys, key)
+	}
+	store.mu.Unlock()
+	if len(keys) != 2 {
+		t.Fatalf("metadata cache keys = %v, want account-isolated pair", keys)
+	}
+	for _, key := range keys {
+		if !strings.HasPrefix(key, "rconsole:douyin:meta:v1:") {
+			t.Fatalf("metadata key lacks version/account prefix: %q", key)
+		}
+	}
+
+	badCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := plugin.douyin.metadata(badCtx, 10001, douyinRef{ID: "7000000000000000001"}); err == nil {
+		t.Fatal("blocked upstream unexpectedly cached or succeeded")
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if _, cached := store.data["rconsole:douyin:meta:v1:10001:7000000000000000001"]; cached {
+		t.Fatal("failed upstream was written into metadata cache")
+	}
+}
+
+func TestDouyinParseHTMLFixture(t *testing.T) {
+	item, err := parseDouyinPage(douyinPageHTML(t, "video_(id)/page", douyinVideoItem()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if douyinString(item, "aweme_id") != "7388149561765760266" {
+		t.Fatalf("parsed id = %q", douyinString(item, "aweme_id"))
+	}
+	note, err := parseDouyinPage(douyinPageHTML(t, "note_(id)/page", douyinNoteItem()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(douyinImageURLs(note)) != 3 {
+		t.Fatalf("parsed note images = %d", len(douyinImageURLs(note)))
+	}
+}
+
+func TestDouyinCardTemplateHeaderAndStats(t *testing.T) {
+	instance := New(Options{TempDir: t.TempDir(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	plugin := instance.(*plugin)
+	meta, err := buildDouyinMeta(douyinNoteItem(), douyinRef{ID: "7643104807914401929", MediaHint: "note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := buildDouyinCardData(meta)
+	data.Cover = template.URL(liveCover(t))
+	data.HasCover = true
+	html, err := plugin.douyinTemplate.Render(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`class="dy-card theme-media-light dy-with-cover"`, `class="dy-hero"`,
+		`class="dy-title"`, `class="dy-meta"`, `class="dy-stat"`, `viewBox="0 0 24 24"`,
+		`OTONASHI`, `DOUYIN · RCONSOLE`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("Douyin template missing %q", want)
+		}
+	}
+	if strings.Contains(html, "Corners") || strings.Contains(html, "dy-footer::before") {
+		t.Fatal("Douyin template unexpectedly contains corner/footer decoration")
+	}
+
+	data.HasCover = false
+	data.Cover = ""
+	html, err = plugin.douyinTemplate.Render(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(html, `class="dy-hero"`) {
+		t.Fatal("no-cover fallback still rendered the hero image")
+	}
+	if !strings.Contains(html, `class="dy-card theme-media-light"`) {
+		t.Fatal("no-cover fallback lost the base card class")
+	}
+}
+
+func TestDouyinRedirectPolicyRejectsForgedTargets(t *testing.T) {
+	allowed := []string{
+		"https://www.douyin.com/video/7388149561765760266",
+		"https://v.douyin.com/abc123/",
+		"https://p9-sign.douyinpic.com/a.webp",
+		"https://v11-colds.douyinvod.com/a.mp4",
+	}
+	for _, raw := range allowed {
+		if !isAllowedDouyinURL(raw) {
+			t.Fatalf("official Douyin URL rejected: %s", raw)
+		}
+	}
+	rejected := []string{
+		"https://douyin.com.evil.example/video/7388149561765760266",
+		"https://evil-douyin.com/video/7388149561765760266",
+		"https://v.douyin.com@evil.example/abc123/",
+		"https://v.douyin.com:8443/abc123/",
+		"https://evil.example/video/7388149561765760266",
+		"https://p9-sign.douyinpic.com.evil.example/a.webp",
+	}
+	for _, raw := range rejected {
+		if isAllowedDouyinURL(raw) {
+			t.Fatalf("forged URL accepted by host policy: %s", raw)
+		}
+	}
+	request := httptest.NewRequest(http.MethodGet, "https://evil.example/redirect", nil)
+	if err := douyinCheckRedirect(request, []*http.Request{{URL: mustDouyinURL(t, "https://v.douyin.com/abc123/")}}); err == nil {
+		t.Fatal("redirect to forged host accepted")
+	}
+	request = httptest.NewRequest(http.MethodGet, "https://www.douyin.com/video/7388149561765760266", nil)
+	if err := douyinCheckRedirect(request, nil); err != nil {
+		t.Fatalf("official redirect rejected: %v", err)
+	}
+}
+
+func TestDouyinPageCandidatesIncludeFallback(t *testing.T) {
+	client, err := newDouyinClient(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := client.pageCandidates(douyinRef{ID: "7388149561765760266"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0] != "https://m.douyin.com/share/video/7388149561765760266" ||
+		pages[1] != "https://www.iesdouyin.com/share/video/7388149561765760266/" {
+		t.Fatalf("video page candidates = %#v", pages)
+	}
+	pages, err = client.pageCandidates(douyinRef{ID: "7643104807914401929", MediaHint: "note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0] != "https://m.douyin.com/share/note/7643104807914401929" ||
+		pages[1] != "https://www.iesdouyin.com/share/note/7643104807914401929/" {
+		t.Fatalf("note page candidates = %#v", pages)
+	}
+}
+
+func TestDouyinImageLimitAndPageLimit(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/image":
+			writer.Header().Set("Content-Type", "image/png")
+			writer.Header().Set("Content-Length", strconv.FormatInt(douyinImageBytes+1, 10))
+			writer.WriteHeader(http.StatusOK)
+		case "/page":
+			writer.Header().Set("Content-Type", "text/html")
+			writer.Header().Set("Content-Length", strconv.FormatInt(douyinPageBytes+1, 10))
+			writer.WriteHeader(http.StatusOK)
+		default:
+			writer.Header().Set("Content-Type", "text/html")
+			writer.Header().Set("Content-Length", strconv.FormatInt(douyinPageBytes+1, 10))
+			writer.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	if _, err := plugin.douyinImageBytes(context.Background(), server.URL+"/image"); err == nil {
+		t.Fatal("oversized image body was accepted")
+	}
+	if _, err := plugin.douyin.fetchMetadata(context.Background(), douyinRef{ID: "7388149561765760266"}); err == nil {
+		t.Fatal("oversized page body was accepted")
+	}
+}
+
+func mustDouyinURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed
+}
+
+func douyinTestMetaForMedia(images []string) douyinMeta {
+	return douyinMeta{
+		AwemeID: "7643104807914401929", MediaType: "note", Title: "测试图文",
+		Author: "测试作者", ImageCount: len(images), Images: images,
+		URL: canonicalDouyinURL("7643104807914401929", "note"),
+	}
+}
+
+func TestDouyinGalleryForwardBuildAndConcurrencyLimit(t *testing.T) {
+	var active, peak atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		current := active.Add(1)
+		for {
+			old := peak.Load()
+			if current <= old || peak.CompareAndSwap(old, current) {
+				break
+			}
+		}
+		defer active.Add(-1)
+		time.Sleep(8 * time.Millisecond)
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(testCardPNG(t))
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	urls := make([]string, 0, douyinGalleryMax)
+	for index := 0; index < douyinGalleryMax; index++ {
+		urls = append(urls, server.URL+"/image"+strconv.Itoa(index)+".png")
+	}
+	sender := newCaptureSender()
+	job := douyinJob{
+		sender: sender, outgoing: outgoingFor(testEvent(), 10001, nil),
+		selfID: 10001, meta: douyinTestMetaForMedia(urls),
+	}
+	plugin.deliverDouyin(context.Background(), job)
+	outgoing := sender.nextForward(t)
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "forward" {
+		t.Fatalf("gallery outgoing = %#v", outgoing.Message)
+	}
+	content, ok := outgoing.Message[0].Data["content"].([]map[string]any)
+	if !ok || len(content) != douyinGalleryMax+1 {
+		t.Fatalf("forward nodes = %#v, want %d", outgoing.Message[0].Data["content"], douyinGalleryMax+1)
+	}
+	if peak.Load() > douyinGalleryWorkers {
+		t.Fatalf("gallery peak concurrency = %d, want <= %d", peak.Load(), douyinGalleryWorkers)
+	}
+	if peak.Load() == 0 {
+		t.Fatal("gallery image fetches did not run")
+	}
+}
+
+func TestDouyinGalleryForwardFailureDoesNotPanic(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(testCardPNG(t))
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	sender := newCaptureSender()
+	sender.forwardErr = errors.New("forward unavailable")
+	job := douyinJob{
+		sender: sender, outgoing: outgoingFor(testEvent(), 10001, nil),
+		selfID: 10001, meta: douyinTestMetaForMedia([]string{server.URL + "/a.png", server.URL + "/b.png"}),
+	}
+	plugin.deliverDouyin(context.Background(), job)
+	select {
+	case outgoing := <-sender.forwardCh:
+		t.Fatalf("forward unexpectedly sent: %#v", outgoing)
+	default:
+	}
+}
+
+func TestDouyinVideoDownloadSendAndCleanup(t *testing.T) {
+	tempDir := t.TempDir()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "video/mp4")
+		_, _ = writer.Write(testMP4Header())
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, tempDir)
+	sender := newCaptureSender()
+	meta := douyinMeta{
+		AwemeID: "7388149561765760266", MediaType: "video", Title: "测试视频",
+		VideoURL: server.URL + "/video.mp4", URL: canonicalDouyinURL("7388149561765760266", "video"),
+	}
+	job := douyinJob{sender: sender, outgoing: outgoingFor(testEvent(), 10001, nil), selfID: 10001, meta: meta}
+	plugin.deliverDouyin(context.Background(), job)
+	outgoing := sender.next(t)
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "video" {
+		t.Fatalf("video outgoing = %#v", outgoing.Message)
+	}
+	if len(sender.videoOK) != 1 || !sender.videoOK[0] {
+		t.Fatalf("video path was missing when protocol send ran: %v", sender.videoOK)
+	}
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("temporary Douyin video was not removed: %v", entries)
+	}
+}
+
+func TestDouyinVideoLimitAndCleanup(t *testing.T) {
+	tempDir := t.TempDir()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "video/mp4")
+		writer.Header().Set("Content-Length", strconv.FormatInt(douyinVideoBytes+1, 10))
+		writer.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, tempDir)
+	sender := newCaptureSender()
+	meta := douyinMeta{
+		AwemeID: "7388149561765760266", MediaType: "video", Title: "超限视频",
+		VideoURL: server.URL + "/too-large.mp4", URL: canonicalDouyinURL("7388149561765760266", "video"),
+	}
+	job := douyinJob{sender: sender, outgoing: outgoingFor(testEvent(), 10001, nil), selfID: 10001, meta: meta}
+	plugin.deliverDouyin(context.Background(), job)
+	outgoing := sender.next(t)
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "text" {
+		t.Fatalf("over-limit notice = %#v", outgoing.Message)
+	}
+	if text, _ := outgoing.Message[0].Data["text"].(string); !strings.Contains(text, "50 MiB") {
+		t.Fatalf("over-limit notice = %q", text)
+	}
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("over-limit temp file leaked: %v", entries)
+	}
+}
+
+func TestDouyinCardLiveRender(t *testing.T) {
+	baseURL := strings.TrimSpace(os.Getenv("JOURNAL_RENDER_BASE_URL"))
+	if baseURL == "" {
+		t.Skip("set JOURNAL_RENDER_BASE_URL to render the Douyin card through go-render")
+	}
+	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
+	meta, err := buildDouyinMeta(douyinNoteItem(), douyinRef{ID: "7643104807914401929", MediaHint: "note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := buildDouyinCardData(meta)
+	data.Cover = template.URL(liveCover(t))
+	data.HasCover = true
+	html, err := plugin.douyinTemplate.Render(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := renderclient.NewClient(renderclient.Options{URL: baseURL, Timeout: 30 * time.Second, MaxRetries: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	height := douyinCardHeight(data, true)
+	request := renderclient.Request{
+		HTML: html,
+		Options: renderclient.RenderOptions{
+			Width: 700, Height: height, DeviceScaleFactor: 1,
+			WaitUntil: "load", WaitSelector: "#ready",
+		},
+	}
+	for warmIndex := 0; warmIndex < 2; warmIndex++ {
+		if _, err := client.Render(context.Background(), request); err != nil {
+			t.Fatalf("Douyin warm render %d: %v", warmIndex, err)
+		}
+	}
+	samples := make([]int, 0, 3)
+	var image renderclient.Image
+	for sampleIndex := 0; sampleIndex < 3; sampleIndex++ {
+		start := time.Now()
+		var renderErr error
+		image, renderErr = client.Render(context.Background(), request)
+		if renderErr != nil {
+			t.Fatal(renderErr)
+		}
+		samples = append(samples, int(time.Since(start).Milliseconds()))
+	}
+	sort.Ints(samples)
+	renderMS := samples[len(samples)/2]
+	if image.Width != 700 || image.Height != height {
+		t.Fatalf("Douyin render size = %dx%d, want 700x%d", image.Width, image.Height, height)
+	}
+	rawBytes, outBytes, format := writeLiveCard(t, "douyin-card", image.Data)
+	if outBytes > pluginkit.MaxCardBytes {
+		t.Fatalf("Douyin outbound card = %d bytes", outBytes)
+	}
+	if !raceInstrumented && renderMS >= 200 {
+		t.Fatalf("Douyin render took %dms, want < 200ms", renderMS)
+	}
+	t.Logf("douyin card live render: samples_ms=%v median_ms=%d width=%d height=%d raw_bytes=%d outbound_bytes=%d format=%s",
+		samples, renderMS, image.Width, image.Height, rawBytes, outBytes, format)
+}
+
+func TestDouyinMetaNoCoverCardDimensions(t *testing.T) {
+	meta := douyinMeta{MediaType: "note", Title: "只有文字的图文作品", ImageCount: 3}
+	data := buildDouyinCardData(meta)
+	if douyinCardHeight(data, false) != douyinCardBase {
+		t.Fatalf("no-cover height = %d, want %d", douyinCardHeight(data, false), douyinCardBase)
+	}
+	if data.HasCover {
+		t.Fatal("empty metadata unexpectedly requested a cover")
+	}
+}

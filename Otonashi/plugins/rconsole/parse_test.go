@@ -408,6 +408,111 @@ func TestXiaoheiheSignatureFixedVector(t *testing.T) {
 	}
 }
 
+func TestParseDouyinRefsFromText(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want []douyinRef
+	}{
+		{
+			name: "short share link",
+			text: "复制打开抖音 https://v.douyin.com/abc123/ 看看这个",
+			want: []douyinRef{{URL: "https://v.douyin.com/abc123/"}},
+		},
+		{
+			name: "direct video with tracking query",
+			text: "https://www.douyin.com/video/7388149561765760266?previous_page=app",
+			want: []douyinRef{{ID: "7388149561765760266", URL: "https://www.douyin.com/video/7388149561765760266", MediaHint: "video"}},
+		},
+		{
+			name: "mobile iesdouyin note",
+			text: "https://m.iesdouyin.com/share/note/7643104807914401929",
+			want: []douyinRef{{ID: "7643104807914401929", URL: "https://www.douyin.com/note/7643104807914401929", MediaHint: "note"}},
+		},
+		{
+			name: "www note",
+			text: "https://www.douyin.com/note/7643104807914401929",
+			want: []douyinRef{{ID: "7643104807914401929", URL: "https://www.douyin.com/note/7643104807914401929", MediaHint: "note"}},
+		},
+		{
+			name: "modal id",
+			text: "https://www.douyin.com/user/self?modal_id=7388149561765760266",
+			want: []douyinRef{{ID: "7388149561765760266", URL: "https://www.douyin.com/video/7388149561765760266"}},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got := parseDouyinRefs(test.text)
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("parseDouyinRefs() = %#v, want %#v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestParseDouyinRefsFromJSONCards(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+		want    []douyinRef
+	}{
+		{
+			name:    "miniapp qqdocurl short link",
+			payload: `{"app":"com.tencent.miniapp_01","meta":{"detail_1":{"qqdocurl":"https:\/\/v.douyin.com\/abc123\/"}}}`,
+			want:    []douyinRef{{URL: "https://v.douyin.com/abc123/"}},
+		},
+		{
+			name:    "structmsg news jumpUrl video",
+			payload: `{"app":"com.tencent.structmsg","meta":{"news":{"jumpUrl":"https:\/\/www.douyin.com\/video\/7388149561765760266?foo=1"}}}`,
+			want:    []douyinRef{{ID: "7388149561765760266", URL: "https://www.douyin.com/video/7388149561765760266", MediaHint: "video"}},
+		},
+		{
+			name:    "generic url percent escaped payload",
+			payload: url.QueryEscape(`{"app":"com.tencent.structmsg","meta":{"news":{"url":"https:\/\/www.douyin.com\/note\/7643104807914401929"}}}`),
+			want:    []douyinRef{{ID: "7643104807914401929", URL: "https://www.douyin.com/note/7643104807914401929", MediaHint: "note"}},
+		},
+		{
+			name:    "title is ignored",
+			payload: `{"app":"com.tencent.structmsg","meta":{"detail_1":{"title":"https://v.douyin.com/evil","qqdocurl":"https://v.douyin.com/good"}}}`,
+			want:    []douyinRef{{URL: "https://v.douyin.com/good/"}},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got := parseDouyinRefsFromSegments([]sdk.Segment{jsonCardSegment(test.payload)})
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("parseDouyinRefsFromSegments() = %#v, want %#v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestParseDouyinRejectsForgedHosts(t *testing.T) {
+	cases := []string{
+		"https://evil.example/video/7388149561765760266",
+		"https://douyin.com.evil.example/video/7388149561765760266",
+		"https://evil-douyin.com/video/7388149561765760266",
+		"https://v.douyin.com.evil.example/abc123",
+		"https://user:pass@www.douyin.com/video/7388149561765760266",
+		"https://www.douyin.com:8443/video/7388149561765760266",
+	}
+	for _, text := range cases {
+		if refs := parseDouyinRefs(text); len(refs) != 0 {
+			t.Fatalf("forged text URL accepted: %s -> %#v", text, refs)
+		}
+	}
+	forgedCards := []string{
+		`{"app":"com.tencent.miniapp_01","meta":{"detail_1":{"qqdocurl":"https://evil.example/video/7388149561765760266"}}}`,
+		`{"app":"com.tencent.structmsg","meta":{"news":{"jumpUrl":"https://douyin.com.evil.example/video/7388149561765760266"}}}`,
+		`{"app":"com.tencent.structmsg","meta":{"news":{"url":"https://v.douyin.com.evil.example/abc123"}}}`,
+	}
+	for _, payload := range forgedCards {
+		if refs := parseDouyinRefsFromSegments([]sdk.Segment{jsonCardSegment(payload)}); len(refs) != 0 {
+			t.Fatalf("forged card URL accepted: %s -> %#v", payload, refs)
+		}
+	}
+}
+
 func TestParseXhsRefsFromText(t *testing.T) {
 	cases := []struct {
 		name string

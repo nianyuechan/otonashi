@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>抖音作品</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  width:700px;min-height:100vh;overflow:hidden;
+  background:linear-gradient(152deg,#eef8ff 0%,#f7fbff 42%,#eef7ff 100%);
+  color:#1a2938;
+  font-family:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+}
+{{.DesignCSS}}
+.dy-card{
+  width:700px;min-height:100vh;padding:14px;position:relative;
+  background:transparent;
+}
+.dy-paper{
+  position:relative;min-height:calc(100vh - 28px);
+  padding:20px 22px;
+  border-radius:18px;
+  background:var(--card-paper,rgba(255,255,255,.84));
+  border:1px solid rgba(255,255,255,.78);
+  box-shadow:0 16px 44px rgba(41,104,166,.11),0 2px 8px rgba(41,104,166,.06);
+  overflow:hidden;
+}
+.dy-star{position:absolute;z-index:1;width:18px;height:18px;pointer-events:none}
+.dy-star--left{left:14px;top:0}
+.dy-star--right{right:14px;top:0}
+.dy-star path{fill:var(--star-fill,#82c9ff);opacity:.78}
+.dy-stack{position:relative;z-index:2;min-width:0}
+.dy-hero{
+  height:282px;margin:0 0 16px;border-radius:14px;overflow:hidden;
+  background:#eaf5ff;border:1px solid rgba(255,255,255,.84);
+  box-shadow:0 12px 28px rgba(38,102,166,.13);
+}
+.dy-hero img{display:block;width:100%;height:100%;object-fit:cover}
+.dy-title{
+  margin:0 0 12px;color:#142536;font-size:25px;line-height:1.32;font-weight:800;
+  letter-spacing:.01em;word-break:break-word;overflow:hidden;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;
+}
+.dy-card.dy-with-cover .dy-title{-webkit-line-clamp:2}
+.dy-meta{
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:29px;
+  margin:0 0 14px;
+}
+.dy-pill{
+  display:inline-flex;align-items:center;height:29px;max-width:100%;
+  padding:0 11px;border-radius:999px;
+  font-size:12px;line-height:1;font-weight:650;letter-spacing:.01em;
+  color:#45647f;background:rgba(255,255,255,.62);
+  border:1px solid rgba(148,191,223,.27);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.dy-pill--author{
+  color:#1f587f;background:rgba(226,244,255,.82);
+  border-color:rgba(114,185,233,.32);
+}
+.dy-pill--music{max-width:280px}
+.dy-pill--music .dy-note{color:#77a7c9;margin-right:5px}
+.dy-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dy-stat{
+  min-height:58px;display:flex;align-items:center;justify-content:space-between;
+  gap:12px;padding:10px 12px;border-radius:13px;
+  background:rgba(247,252,255,.72);
+  border:1px solid rgba(159,202,232,.24);
+}
+.dy-stat-copy{display:flex;min-width:0;flex-direction:column;gap:3px}
+.dy-stat-copy strong{color:#18324a;font-size:20px;line-height:1.05;font-weight:800}
+.dy-stat-copy span{color:#7893a9;font-size:11px;line-height:1;font-weight:650;letter-spacing:.08em}
+.dy-stat-icon{
+  flex:0 0 31px;width:31px;height:31px;border-radius:10px;
+  display:flex;align-items:center;justify-content:center;
+  background:rgba(226,244,255,.74);
+}
+.dy-stat-icon svg{width:17px;height:17px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dy-stat-icon--like{color:#e98595;background:rgba(255,238,241,.8)}
+.dy-stat-icon--comment{color:#68b3df;background:rgba(231,247,255,.8)}
+.dy-stat-icon--collect{color:#d8ad57;background:rgba(255,249,231,.82)}
+.dy-stat-icon--share{color:#7fb194;background:rgba(236,250,242,.8)}
+.dy-footer{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:16px;margin-top:18px;padding:0;
+}
+.dy-mark{
+  color:#88a5ba;font-size:11px;font-weight:800;letter-spacing:.18em;
+}
+.dy-source{
+  display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;
+  border-radius:999px;background:rgba(226,244,255,.74);
+  border:1px solid rgba(146,195,229,.28);
+  color:#5c8daf;font-size:10px;font-weight:800;letter-spacing:.1em;
+}
+.dy-source i{width:5px;height:5px;border-radius:50%;background:#63b9e8;box-shadow:0 0 0 2px rgba(99,185,232,.14)}
+</style>
+</head>
+<body>
+  <div class="dy-card {{.ThemeClass}}{{if .HasCover}} dy-with-cover{{end}}">
+    <article class="dy-paper">
+      <svg class="dy-star dy-star--left" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0l1.35 5.25L15 2.4l-3.3 5.1L18 9l-6.3 1.5L15 15.6l-4.65-3.45L9 18l-1.35-5.85L3 15.6l3.3-5.1L0 9l5.7-1.5L3 2.4l4.65 2.85z"/></svg>
+      <svg class="dy-star dy-star--right" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0l1.35 5.25L15 2.4l-3.3 5.1L18 9l-6.3 1.5L15 15.6l-4.65-3.45L9 18l-1.35-5.85L3 15.6l3.3-5.1L0 9l5.7-1.5L3 2.4l4.65 2.85z"/></svg>
+      <div class="dy-stack" id="ready">
+        {{if .HasCover}}<figure class="dy-hero"><img src="{{.Cover}}" alt=""></figure>{{end}}
+        <h1 class="dy-title" title="{{.Title}}">{{.Title}}</h1>
+        <div class="dy-meta">
+          <span class="dy-pill dy-pill--author">{{.Author}}</span>
+          <span class="dy-pill">{{.Media}}</span>
+          {{if .Music}}<span class="dy-pill dy-pill--music"><span class="dy-note">♪</span>{{.Music}}</span>{{end}}
+          {{if .Published}}<span class="dy-pill">{{.Published}}</span>{{end}}
+        </div>
+        <section class="dy-stats" aria-label="互动数据">
+          <article class="dy-stat">
+            <div class="dy-stat-copy"><strong>{{.Likes}}</strong><span>点赞</span></div>
+            <div class="dy-stat-icon dy-stat-icon--like"><svg viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg></div>
+          </article>
+          <article class="dy-stat">
+            <div class="dy-stat-copy"><strong>{{.Comments}}</strong><span>评论</span></div>
+            <div class="dy-stat-icon dy-stat-icon--comment"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></div>
+          </article>
+          <article class="dy-stat">
+            <div class="dy-stat-copy"><strong>{{.Favorites}}</strong><span>收藏</span></div>
+            <div class="dy-stat-icon dy-stat-icon--collect"><svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></div>
+          </article>
+          <article class="dy-stat">
+            <div class="dy-stat-copy"><strong>{{.Shares}}</strong><span>分享</span></div>
+            <div class="dy-stat-icon dy-stat-icon--share"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.7l6.8-3.4M8.6 13.3l6.8 3.4"/></svg></div>
+          </article>
+        </section>
+        <footer class="dy-footer">
+          <span class="dy-mark">OTONASHI</span>
+          <span class="dy-source"><i></i>DOUYIN · RCONSOLE</span>
+        </footer>
+      </div>
+    </article>
+  </div>
+</body>
+</html>

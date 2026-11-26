@@ -25,10 +25,11 @@ const (
 	PluginVersion  = "0.1.0"
 	PluginPriority = 4500
 
-	helpRuleID = "rconsole.help"
-	linkRuleID = "rconsole.bili_link"
-	xhhRuleID  = "rconsole.xhh_link"
-	xhsRuleID  = "rconsole.xhs_link"
+	helpRuleID   = "rconsole.help"
+	linkRuleID   = "rconsole.bili_link"
+	xhhRuleID    = "rconsole.xhh_link"
+	douyinRuleID = "rconsole.douyin_link"
+	xhsRuleID    = "rconsole.xhs_link"
 
 	neteasePickRuleID   = "rconsole.netease_pick"
 	neteaseListenRuleID = "rconsole.netease_listen"
@@ -62,6 +63,9 @@ var xhhCardHTML []byte
 //go:embed netease_card.html
 var neteaseCardHTML []byte
 
+//go:embed douyin_card.html
+var douyinCardHTML []byte
+
 //go:embed xiaohongshu_card.html
 var xhsCardHTML []byte
 
@@ -74,6 +78,11 @@ type Options struct {
 	XHHAPIBase      string
 	NeteaseAPIBase  string
 	XHHImageFetcher XHHImageFetcher
+	// DouyinHTTPClient and DouyinPageBase are the local-test seam for the
+	// Douyin page/media pipeline. Production leaves both empty and uses the
+	// redirect-checking client with the official m.douyin.com page base.
+	DouyinHTTPClient *http.Client
+	DouyinPageBase   string
 	// XHSBase, XHSImageFetcher and XHSVideoOpener are the local-test seam for
 	// the Xiaohongshu pipeline. Production leaves them empty and uses the
 	// redirect-checking client, the official www.xiaohongshu.com page base and
@@ -101,6 +110,7 @@ type plugin struct {
 	bili     *biliClient
 	xhh      *xhhClient
 	netease  *neteaseClient
+	douyin   *douyinClient
 	xhs      *xhsClient
 	resolver *shortResolver
 	now      func() time.Time
@@ -114,19 +124,20 @@ type plugin struct {
 
 	xhhTemplate     *sdk.HTMLTemplate
 	neteaseTemplate *sdk.HTMLTemplate
+	douyinTemplate  *sdk.HTMLTemplate
 	xhsTemplate     *sdk.HTMLTemplate
 
 	cacheOnce sync.Once
 	cardCache *pluginkit.Loader
 
-	startMu     sync.Mutex
-	ctx         context.Context
-	cancel      context.CancelFunc
-	started     bool
-	workers     sync.WaitGroup
-	jobs        chan videoJob
-	galleryJobs chan galleryJob
-
+	startMu        sync.Mutex
+	ctx            context.Context
+	cancel         context.CancelFunc
+	started        bool
+	workers        sync.WaitGroup
+	jobs           chan videoJob
+	galleryJobs    chan galleryJob
+	douyinJobs     chan douyinJob
 	xhsGalleryJobs chan xhsGalleryJob
 	xhsVideoJobs   chan xhsVideoJob
 
@@ -199,6 +210,13 @@ type galleryJob struct {
 	linkID   string
 }
 
+type douyinJob struct {
+	sender   sdk.Sender
+	outgoing sdk.Outgoing
+	meta     douyinMeta
+	selfID   int64
+}
+
 // cachedCard keeps the already-compressed bytes, not the HTML or the render
 // request, so concurrent groups share one screenshot and one JPEG conversion.
 type cachedCard struct {
@@ -246,6 +264,7 @@ func New(options Options) sdk.Plugin {
 			WaitUntil: "dom_content_loaded"},
 		jobs:           make(chan videoJob, options.QueueSize),
 		galleryJobs:    make(chan galleryJob, options.QueueSize),
+		douyinJobs:     make(chan douyinJob, options.QueueSize),
 		xhsGalleryJobs: make(chan xhsGalleryJob, options.QueueSize),
 		xhsVideoJobs:   make(chan xhsVideoJob, options.QueueSize),
 		cooldowns:      make(map[string]time.Time),
@@ -267,6 +286,12 @@ func New(options Options) sdk.Plugin {
 		instance.setupErr = err
 	} else {
 		instance.neteaseTemplate = parsedNetease
+	}
+	parsedDouyin, err := sdk.ParseHTMLTemplate("rconsole.douyin", string(douyinCardHTML))
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	} else {
+		instance.douyinTemplate = parsedDouyin
 	}
 	parsedXhs, err := sdk.ParseHTMLTemplate("rconsole.xiaohongshu", string(xhsCardHTML))
 	if err != nil && instance.setupErr == nil {
@@ -292,6 +317,11 @@ func New(options Options) sdk.Plugin {
 		instance.setupErr = err
 	}
 	instance.netease = neteaseClient
+	douyinClient, err := newDouyinClient(options.DouyinHTTPClient, options.DouyinPageBase, options.Now)
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	}
+	instance.douyin = douyinClient
 	xhsClient, err := newXhsClient(options.HTTPClient, options.XHSBase, options.Now)
 	if err != nil && instance.setupErr == nil {
 		instance.setupErr = err
@@ -308,7 +338,7 @@ func New(options Options) sdk.Plugin {
 func (p *plugin) Descriptor() sdk.Descriptor {
 	return sdk.Descriptor{
 		ID: PluginID, Version: PluginVersion, Priority: PluginPriority,
-		Description: "B站、小红书、小黑盒链接/QQ卡片解析与网易云公开点歌",
+		Description: "B站、抖音、小红书、小黑盒链接/QQ卡片解析与网易云公开点歌",
 		Events:      []string{"message"},
 		Capabilities: []sdk.Capability{
 			sdk.CapabilityMessages, sdk.CapabilityRender, sdk.CapabilityStorage,
@@ -322,6 +352,7 @@ func (p *plugin) Register(router sdk.Router) error {
 	}
 	if p.template == nil || p.bili == nil || p.xhh == nil || p.xhhTemplate == nil ||
 		p.netease == nil || p.neteaseTemplate == nil || p.resolver == nil ||
+		p.douyin == nil || p.douyinTemplate == nil ||
 		p.xhs == nil || p.xhsTemplate == nil {
 		return errors.New("rconsole: plugin is not initialized")
 	}
@@ -358,6 +389,13 @@ func (p *plugin) Register(router sdk.Router) error {
 		Description: "自动解析小黑盒帖子链接并回复简介卡片",
 		Pattern:     `(?i)(xiaoheihe\.cn|heybox\.cn)`,
 	}, p.handleXiaoheiheMessage); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: douyinRuleID, Event: "message",
+		Description: "自动解析抖音视频/图文链接与 QQ 分享卡片",
+		Pattern:     `(?i)(v\.douyin\.com|douyin\.com/(video|note|share)|iesdouyin\.com/share)`,
+	}, p.handleDouyinMessage); err != nil {
 		return err
 	}
 	if err := router.Rule(sdk.Rule{
@@ -436,6 +474,7 @@ func (p *plugin) drainJobs() {
 		select {
 		case <-p.jobs:
 		case <-p.galleryJobs:
+		case <-p.douyinJobs:
 		case <-p.xhsGalleryJobs:
 		case <-p.xhsVideoJobs:
 		default:
@@ -460,6 +499,8 @@ func (p *plugin) worker() {
 			p.deliverVideo(ctx, job)
 		case job := <-p.galleryJobs:
 			p.deliverGallery(ctx, job)
+		case job := <-p.douyinJobs:
+			p.deliverDouyin(ctx, job)
 		case job := <-p.xhsGalleryJobs:
 			p.deliverXhsGallery(ctx, job)
 		case job := <-p.xhsVideoJobs:
@@ -565,6 +606,85 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 	return sdk.Stop, nil
 }
 
+func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil || c.Sender == nil {
+		return sdk.Next, nil
+	}
+	event := c.Event
+	if event.PostType != "message" || (event.MessageType != "group" && event.MessageType != "private") {
+		return sdk.Next, nil
+	}
+	if event.UserID <= 0 || event.SelfID <= 0 || event.UserID == event.SelfID {
+		return sdk.Next, nil
+	}
+	if event.MessageType == "group" && event.GroupID <= 0 {
+		return sdk.Next, nil
+	}
+	config := readSettings(c.Config)
+	if !config.Enabled {
+		return sdk.Next, nil
+	}
+	refs := parseDouyinRefsFromSegments(event.Message)
+	if len(refs) == 0 {
+		return sdk.Next, nil
+	}
+	if !p.allowCooldown(cooldownKey(c) + ":douyin") {
+		return sdk.Stop, nil
+	}
+	ref := refs[0]
+	if ref.isShort() {
+		resolved, err := p.douyin.resolveShort(ctx, ref)
+		if err != nil {
+			p.logger.Warn("rconsole Douyin short link failed", "account", accountID(c), "error", err)
+			if _, sendErr := c.Reply(ctx, sdk.Text("抖音分享链接解析失败，请直接发送作品完整链接。")); sendErr != nil {
+				return sdk.Stop, sendErr
+			}
+			return sdk.Stop, nil
+		}
+		ref = resolved
+	}
+	account := accountID(c)
+	p.douyin.bindStore(c.Store)
+	metadataCtx, cancel := context.WithTimeout(ctx, douyinMetadataTimeout)
+	meta, err := p.douyin.metadata(metadataCtx, account, ref)
+	cancel()
+	if err != nil {
+		p.logger.Warn("rconsole Douyin metadata failed", "account", account, "aweme", ref.ID, "error", err)
+		fallback := "抖音作品解析失败，已保留原链接：\n" + ref.URL
+		if _, sendErr := c.Reply(ctx, sdk.Text(fallback)); sendErr != nil {
+			return sdk.Stop, sendErr
+		}
+		return sdk.Stop, nil
+	}
+	fallback := douyinFallback(meta)
+	result := p.renderDouyinCard(ctx, c.Store, c.Render, account, meta, fallback)
+	var segments []sdk.Segment
+	if result.Image {
+		segments = append(segments, result.Segment)
+	} else {
+		text := result.Text
+		if text == "" {
+			text = fallback
+		}
+		segments = append(segments, sdk.Text(text))
+	}
+	if _, err := c.Reply(ctx, segments...); err != nil {
+		return sdk.Stop, fmt.Errorf("rconsole: send Douyin card: %w", err)
+	}
+	needsMedia := (meta.MediaType == "note" && len(meta.Images) > 1) ||
+		(meta.MediaType == "video" && config.SendVideo)
+	if needsMedia {
+		job := douyinJob{
+			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
+			meta: meta, selfID: event.SelfID,
+		}
+		if !p.enqueueDouyin(job) {
+			p.logger.Warn("rconsole Douyin media queue full or stopped", "account", account, "aweme", meta.AwemeID)
+		}
+	}
+	return sdk.Stop, nil
+}
+
 func (p *plugin) handleXiaoheiheMessage(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
 	if c == nil || c.Event == nil || c.Sender == nil {
 		return sdk.Next, nil
@@ -644,6 +764,23 @@ func (p *plugin) enqueueGallery(job galleryJob) bool {
 	}
 	select {
 	case p.galleryJobs <- job:
+		return true
+	case <-ctx.Done():
+		return false
+	default:
+		return false
+	}
+}
+
+func (p *plugin) enqueueDouyin(job douyinJob) bool {
+	p.startMu.Lock()
+	ctx := p.ctx
+	p.startMu.Unlock()
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case p.douyinJobs <- job:
 		return true
 	case <-ctx.Done():
 		return false
@@ -882,6 +1019,15 @@ func (p *plugin) acceptJSONCard(ctx context.Context, c *sdk.Context) (sdk.Accept
 	// platforms, and the official-host gate keeps each parser isolated.
 	if refs := parseXhsRefsFromSegments(c.Event.Message); len(refs) > 0 {
 		result, err := p.handleXiaohongshuMessage(ctx, c)
+		if err != nil {
+			return sdk.AcceptNextPlugin, err
+		}
+		if result == sdk.Stop {
+			return sdk.AcceptReturn, nil
+		}
+	}
+	if refs := parseDouyinRefsFromSegments(c.Event.Message); len(refs) > 0 {
+		result, err := p.handleDouyinMessage(ctx, c)
 		if err != nil {
 			return sdk.AcceptNextPlugin, err
 		}
@@ -1150,9 +1296,11 @@ func xhhFallback(meta xhhMeta) string {
 		formatCount(meta.Stats.Comments), formatCount(meta.Stats.Favorites), meta.Summary, meta.URL)
 }
 
-const helpText = `R插件（B站 · 小红书 · 小黑盒 · 网易云）
+const helpText = `R插件（B站 · 抖音 · 小红书 · 小黑盒 · 网易云）
 · 发送 B站视频链接、BV号或 av号，自动解析并回复简介卡片
 · 支持 b23.tv / bili2233.cn 短链
+· 发送抖音视频/图文链接、v.douyin.com 短链，或转发手机抖音 App 生成的 QQ 分享卡片，自动解析作品
+· 抖音图文先发简介卡，再合并转发前 9 张高清配图；视频不超过 50 MiB 时后台补发无水印视频
 · 发送小红书笔记/视频链接、xhslink.com 短链或 explore/discovery 链接，或转发手机小红书 App 生成的 QQ 分享卡片
 · 小红书手账简介卡展示作者、图文/视频类型、发布日期与互动数据
 · 小红书图文笔记超过 1 张图时，先发简介卡，再合并转发前 9 张高清配图
