@@ -407,3 +407,162 @@ func TestXiaoheiheSignatureFixedVector(t *testing.T) {
 		}
 	}
 }
+
+func TestParseXhsRefsFromText(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want []xhsRef
+	}{
+		{
+			name: "short share link",
+			text: "分享一篇笔记 http://xhslink.com/a/AbC123 复制本条信息",
+			want: []xhsRef{{URL: "https://xhslink.com/a/AbC123"}},
+		},
+		{
+			name: "explore with security params",
+			text: "https://www.xiaohongshu.com/explore/64f0c8a1000000001203d4e5?xsec_token=AB-token_1&xsec_source=pc_share",
+			want: []xhsRef{{
+				ID: xhsTestNoteID, URL: canonicalXhsURL(xhsTestNoteID, "AB-token_1", "pc_share"),
+				XSecToken: "AB-token_1", XSecSource: "pc_share",
+			}},
+		},
+		{
+			name: "mobile discovery item",
+			text: "https://m.xiaohongshu.com/discovery/item/64f0c8a1000000001203d4e5?xsec_token=t1&xsec_source=app_share",
+			want: []xhsRef{{
+				ID: xhsTestNoteID, URL: canonicalXhsURL(xhsTestNoteID, "t1", "app_share"),
+				XSecToken: "t1", XSecSource: "app_share",
+			}},
+		},
+		{
+			name: "duplicate same note collapsed",
+			text: "https://www.xiaohongshu.com/explore/64f0c8a1000000001203d4e5 和 https://m.xiaohongshu.com/discovery/item/64f0c8a1000000001203d4e5",
+			want: []xhsRef{{
+				ID: xhsTestNoteID, URL: canonicalXhsURL(xhsTestNoteID, "", ""),
+			}},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got := parseXhsRefs(test.text)
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("parseXhsRefs() = %#v, want %#v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestParseXhsRefsFromJSONCards(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload string
+		want    []xhsRef
+	}{
+		{
+			name:    "miniapp qqdocurl short link",
+			payload: `{"app":"com.tencent.miniapp_01","meta":{"detail_1":{"qqdocurl":"https:\/\/xhslink.com\/a\/XyZ789"}}}`,
+			want:    []xhsRef{{URL: "https://xhslink.com/a/XyZ789"}},
+		},
+		{
+			name:    "structmsg news jumpUrl direct note",
+			payload: `{"app":"com.tencent.structmsg","meta":{"news":{"jumpUrl":"https:\/\/www.xiaohongshu.com\/explore\/64f0c8a1000000001203d4e5?xsec_token=card-token&xsec_source=qq_share"}}}`,
+			want: []xhsRef{{
+				ID: xhsTestNoteID, URL: canonicalXhsURL(xhsTestNoteID, "card-token", "qq_share"),
+				XSecToken: "card-token", XSecSource: "qq_share",
+			}},
+		},
+		{
+			name:    "generic url percent escaped payload",
+			payload: url.QueryEscape(`{"app":"com.tencent.structmsg","meta":{"news":{"url":"https:\/\/m.xiaohongshu.com\/discovery\/item\/64f0c8a1000000001203d4e5"}}}`),
+			want: []xhsRef{{
+				ID: xhsTestNoteID, URL: canonicalXhsURL(xhsTestNoteID, "", ""),
+			}},
+		},
+		{
+			name:    "entity escaped token survives",
+			payload: `{"app":"com.tencent.structmsg","meta":{"news":{"jumpUrl":"https:\/\/www.xiaohongshu.com\/explore\/64f0c8a1000000001203d4e5?xsec_token=AB%26CD&amp;xsec_source=pc_share"}}}`,
+			want: []xhsRef{{
+				ID: xhsTestNoteID, URL: canonicalXhsURL(xhsTestNoteID, "AB&CD", "pc_share"),
+				XSecToken: "AB&CD", XSecSource: "pc_share",
+			}},
+		},
+		{
+			name:    "unrelated title is ignored",
+			payload: `{"app":"com.tencent.structmsg","meta":{"detail_1":{"title":"https://evil.example/explore/64f0c8a1000000001203d4e5","qqdocurl":"https://xhslink.com/a/good1"}}}`,
+			want:    []xhsRef{{URL: "https://xhslink.com/a/good1"}},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got := parseXhsRefsFromSegments([]sdk.Segment{jsonCardSegment(test.payload)})
+			if !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("parseXhsRefsFromSegments() = %#v, want %#v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestParseXhsRefsFromRawCQJSON(t *testing.T) {
+	raw := `[CQ:json,data={"app":"com.tencent.structmsg"&#44;"meta":{"news":{"jumpUrl":"https:\/\/www.xiaohongshu.com\/explore\/` + xhsTestNoteID + `?xsec_token=t1&amp;xsec_source=pc_share"}}}]`
+	got := parseXhsRefsFromSegments([]sdk.Segment{sdk.Text("看看这个 " + raw)})
+	want := []xhsRef{{
+		ID:        xhsTestNoteID,
+		URL:       canonicalXhsURL(xhsTestNoteID, "t1", "pc_share"),
+		XSecToken: "t1", XSecSource: "pc_share",
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("raw CQ json refs = %#v, want %#v", got, want)
+	}
+}
+
+func TestParseXhsRejectsForgedAndUnsafeLinks(t *testing.T) {
+	cases := []string{
+		"https://evil.example/explore/64f0c8a1000000001203d4e5",
+		"https://evilxiaohongshu.com/explore/64f0c8a1000000001203d4e5",
+		"https://xiaohongshu.com.evil.example/explore/64f0c8a1000000001203d4e5",
+		"https://evil-xhslink.com/a/abc123",
+		"https://user:pass@www.xiaohongshu.com/explore/64f0c8a1000000001203d4e5",
+		"https://www.xiaohongshu.com:8443/explore/64f0c8a1000000001203d4e5",
+		"ftp://www.xiaohongshu.com/explore/64f0c8a1000000001203d4e5",
+		"https://www.xiaohongshu.com/user/profile/64f0c8a1000000001203d4e5",
+	}
+	for _, text := range cases {
+		if refs := parseXhsRefs(text); len(refs) != 0 {
+			t.Fatalf("unsafe text URL accepted: %s -> %#v", text, refs)
+		}
+		if ref, ok := parseXhsRef(text); ok {
+			t.Fatalf("unsafe direct URL accepted: %s -> %#v", text, ref)
+		}
+	}
+	forgedCards := []string{
+		`{"app":"com.tencent.miniapp_01","meta":{"detail_1":{"qqdocurl":"https://evil.example/explore/64f0c8a1000000001203d4e5"}}}`,
+		`{"app":"com.tencent.structmsg","meta":{"news":{"jumpUrl":"https://evilxiaohongshu.com/explore/64f0c8a1000000001203d4e5"}}}`,
+		`{"app":"com.tencent.structmsg","meta":{"news":{"url":"https://www.xiaohongshu.com.evil.example/explore/64f0c8a1000000001203d4e5"}}}`,
+		`{"app":"com.tencent.structmsg","meta":{"news":{"url":"https://user:pass@www.xiaohongshu.com/explore/64f0c8a1000000001203d4e5"}}}`,
+	}
+	for _, payload := range forgedCards {
+		if refs := parseXhsRefsFromSegments([]sdk.Segment{jsonCardSegment(payload)}); len(refs) != 0 {
+			t.Fatalf("forged XHS card URL accepted: %s -> %#v", payload, refs)
+		}
+	}
+	for _, raw := range []string{
+		"https://sns-webpic-qc.xhscdn.com/one.jpg",
+		"https://sns-video-bd.xhscdn.com/stream/abc.mp4",
+		"https://www.xiaohongshu.com/explore/64f0c8a1000000001203d4e5",
+	} {
+		if !isAllowedXhsURL(raw) {
+			t.Fatalf("official media URL rejected: %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		"https://evilxhscdn.com/one.jpg",
+		"https://sns-webpic-qc.xhscdn.com.evil.example/one.jpg",
+		"http://www.xiaohongshu.com:8080/explore/64f0c8a1000000001203d4e5",
+		"javascript:alert(1)",
+	} {
+		if isAllowedXhsURL(raw) {
+			t.Fatalf("unsafe media URL accepted: %s", raw)
+		}
+	}
+}

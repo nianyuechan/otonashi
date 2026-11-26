@@ -28,6 +28,7 @@ const (
 	helpRuleID = "rconsole.help"
 	linkRuleID = "rconsole.bili_link"
 	xhhRuleID  = "rconsole.xhh_link"
+	xhsRuleID  = "rconsole.xhs_link"
 
 	neteasePickRuleID   = "rconsole.netease_pick"
 	neteaseListenRuleID = "rconsole.netease_listen"
@@ -61,6 +62,9 @@ var xhhCardHTML []byte
 //go:embed netease_card.html
 var neteaseCardHTML []byte
 
+//go:embed xiaohongshu_card.html
+var xhsCardHTML []byte
+
 // Options injects test seams. Zero values use the process-wide pooled HTTP
 // client, api.bilibili.com/api.xiaoheihe.cn/music.163.com, the OS temp
 // directory, two workers and a 64-job queue.
@@ -70,6 +74,13 @@ type Options struct {
 	XHHAPIBase      string
 	NeteaseAPIBase  string
 	XHHImageFetcher XHHImageFetcher
+	// XHSBase, XHSImageFetcher and XHSVideoOpener are the local-test seam for
+	// the Xiaohongshu pipeline. Production leaves them empty and uses the
+	// redirect-checking client, the official www.xiaohongshu.com page base and
+	// the validated 5 MiB/50 MiB downloaders.
+	XHSBase         string
+	XHSImageFetcher XHSImageFetcher
+	XHSVideoOpener  XHSVideoOpener
 	// XHHEmojiFetcher is the emoji-only test seam. Production uses the 512 KiB
 	// capped downloader; the host allowlist is enforced before either path.
 	XHHEmojiFetcher XHHImageFetcher
@@ -90,6 +101,7 @@ type plugin struct {
 	bili     *biliClient
 	xhh      *xhhClient
 	netease  *neteaseClient
+	xhs      *xhsClient
 	resolver *shortResolver
 	now      func() time.Time
 	tempDir  string
@@ -102,6 +114,7 @@ type plugin struct {
 
 	xhhTemplate     *sdk.HTMLTemplate
 	neteaseTemplate *sdk.HTMLTemplate
+	xhsTemplate     *sdk.HTMLTemplate
 
 	cacheOnce sync.Once
 	cardCache *pluginkit.Loader
@@ -113,6 +126,9 @@ type plugin struct {
 	workers     sync.WaitGroup
 	jobs        chan videoJob
 	galleryJobs chan galleryJob
+
+	xhsGalleryJobs chan xhsGalleryJob
+	xhsVideoJobs   chan xhsVideoJob
 
 	cooldownMu sync.Mutex
 	cooldowns  map[string]time.Time
@@ -228,9 +244,11 @@ func New(options Options) sdk.Plugin {
 			// document "complete" adds 70-100 ms on this 700x730 template without
 			// improving fidelity.
 			WaitUntil: "dom_content_loaded"},
-		jobs:        make(chan videoJob, options.QueueSize),
-		galleryJobs: make(chan galleryJob, options.QueueSize),
-		cooldowns:   make(map[string]time.Time),
+		jobs:           make(chan videoJob, options.QueueSize),
+		galleryJobs:    make(chan galleryJob, options.QueueSize),
+		xhsGalleryJobs: make(chan xhsGalleryJob, options.QueueSize),
+		xhsVideoJobs:   make(chan xhsVideoJob, options.QueueSize),
+		cooldowns:      make(map[string]time.Time),
 	}
 	parsed, err := sdk.ParseHTMLTemplate("rconsole.card", string(cardHTML))
 	if err != nil {
@@ -250,6 +268,12 @@ func New(options Options) sdk.Plugin {
 	} else {
 		instance.neteaseTemplate = parsedNetease
 	}
+	parsedXhs, err := sdk.ParseHTMLTemplate("rconsole.xiaohongshu", string(xhsCardHTML))
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	} else {
+		instance.xhsTemplate = parsedXhs
+	}
 	client, err := newBiliClient(options.HTTPClient, options.APIBase, options.Now)
 	if err != nil && instance.setupErr == nil {
 		instance.setupErr = err
@@ -268,6 +292,15 @@ func New(options Options) sdk.Plugin {
 		instance.setupErr = err
 	}
 	instance.netease = neteaseClient
+	xhsClient, err := newXhsClient(options.HTTPClient, options.XHSBase, options.Now)
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	}
+	if xhsClient != nil {
+		xhsClient.imageFetcher = options.XHSImageFetcher
+		xhsClient.videoOpener = options.XHSVideoOpener
+	}
+	instance.xhs = xhsClient
 	instance.resolver = newShortResolver(options.HTTPClient)
 	return instance
 }
@@ -275,7 +308,7 @@ func New(options Options) sdk.Plugin {
 func (p *plugin) Descriptor() sdk.Descriptor {
 	return sdk.Descriptor{
 		ID: PluginID, Version: PluginVersion, Priority: PluginPriority,
-		Description: "B站视频、小黑盒帖子链接解析与网易云公开点歌",
+		Description: "B站、小红书、小黑盒链接/QQ卡片解析与网易云公开点歌",
 		Events:      []string{"message"},
 		Capabilities: []sdk.Capability{
 			sdk.CapabilityMessages, sdk.CapabilityRender, sdk.CapabilityStorage,
@@ -288,7 +321,8 @@ func (p *plugin) Register(router sdk.Router) error {
 		return p.setupErr
 	}
 	if p.template == nil || p.bili == nil || p.xhh == nil || p.xhhTemplate == nil ||
-		p.netease == nil || p.neteaseTemplate == nil || p.resolver == nil {
+		p.netease == nil || p.neteaseTemplate == nil || p.resolver == nil ||
+		p.xhs == nil || p.xhsTemplate == nil {
 		return errors.New("rconsole: plugin is not initialized")
 	}
 	if err := router.Rule(sdk.Rule{
@@ -324,6 +358,13 @@ func (p *plugin) Register(router sdk.Router) error {
 		Description: "自动解析小黑盒帖子链接并回复简介卡片",
 		Pattern:     `(?i)(xiaoheihe\.cn|heybox\.cn)`,
 	}, p.handleXiaoheiheMessage); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: xhsRuleID, Event: "message",
+		Description: "自动解析小红书笔记/视频链接与 QQ 分享卡片",
+		Pattern:     `(?i)(xhslink\.com|xiaohongshu\.com)`,
+	}, p.handleXiaohongshuMessage); err != nil {
 		return err
 	}
 	if err := router.Rule(sdk.Rule{
@@ -394,14 +435,11 @@ func (p *plugin) drainJobs() {
 	for {
 		select {
 		case <-p.jobs:
+		case <-p.galleryJobs:
+		case <-p.xhsGalleryJobs:
+		case <-p.xhsVideoJobs:
 		default:
-			for {
-				select {
-				case <-p.galleryJobs:
-				default:
-					return
-				}
-			}
+			return
 		}
 	}
 }
@@ -422,6 +460,10 @@ func (p *plugin) worker() {
 			p.deliverVideo(ctx, job)
 		case job := <-p.galleryJobs:
 			p.deliverGallery(ctx, job)
+		case job := <-p.xhsGalleryJobs:
+			p.deliverXhsGallery(ctx, job)
+		case job := <-p.xhsVideoJobs:
+			p.deliverXhsVideo(ctx, job)
 		}
 	}
 }
@@ -835,9 +877,18 @@ func (p *plugin) acceptJSONCard(ctx context.Context, c *sdk.Context) (sdk.Accept
 	if !hasJSONSegment(c.Event.Message) {
 		return sdk.AcceptNextPlugin, nil
 	}
-	// Route by the host actually present in the card. Checking Heybox first
-	// keeps the two parsers from both claiming a card that happens to carry
-	// several unrelated URL fields.
+	// Route by the host actually present in the card. Xiaohongshu is checked
+	// first: its share cards use the same qqdocurl/jumpUrl names as the other
+	// platforms, and the official-host gate keeps each parser isolated.
+	if refs := parseXhsRefsFromSegments(c.Event.Message); len(refs) > 0 {
+		result, err := p.handleXiaohongshuMessage(ctx, c)
+		if err != nil {
+			return sdk.AcceptNextPlugin, err
+		}
+		if result == sdk.Stop {
+			return sdk.AcceptReturn, nil
+		}
+	}
 	if refs := parseXiaoheiheRefsFromSegments(c.Event.Message); len(refs) > 0 {
 		result, err := p.handleXiaoheiheMessage(ctx, c)
 		if err != nil {
@@ -1099,9 +1150,13 @@ func xhhFallback(meta xhhMeta) string {
 		formatCount(meta.Stats.Comments), formatCount(meta.Stats.Favorites), meta.Summary, meta.URL)
 }
 
-const helpText = `R插件（B站 · 小黑盒 · 网易云）
+const helpText = `R插件（B站 · 小红书 · 小黑盒 · 网易云）
 · 发送 B站视频链接、BV号或 av号，自动解析并回复简介卡片
 · 支持 b23.tv / bili2233.cn 短链
+· 发送小红书笔记/视频链接、xhslink.com 短链或 explore/discovery 链接，或转发手机小红书 App 生成的 QQ 分享卡片
+· 小红书手账简介卡展示作者、图文/视频类型、发布日期与互动数据
+· 小红书图文笔记超过 1 张图时，先发简介卡，再合并转发前 9 张高清配图
+· 小红书视频笔记不超过 50 MiB 时后台补发；无直链、超限或下载失败只补原链接
 · 发送小黑盒帖子链接，或直接转发手机小黑盒 App 生成的 QQ 分享卡片，自动解析 link_id 并回复简介卡
 · 小黑盒正文摘要支持内置表情、互动数据与作者/专区信息自动提取；多图帖子先发简介卡，再合并转发前 9 张
 · B站视频不超过配置上限时后台补发视频；无直链或超限时只补原链接

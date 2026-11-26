@@ -1,0 +1,1907 @@
+package rconsole
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"html/template"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+)
+
+// Xiaohongshu (XHS) limits mirror the ticket's hard safety budget. Page HTML
+// and the embedded __INITIAL_STATE__ JSON share one 2 MiB read cap, one image
+// is capped at 5 MiB before pluginkit decodes it, and one video download is
+// capped at 50 MiB.
+const (
+	xhsPageLimit        = 2 << 10 << 10
+	xhsImageLimit       = 5 << 10 << 10
+	xhsVideoLimit       = 50 << 10 << 10
+	xhsRequestTimeout   = 8 * time.Second
+	xhsImageTimeout     = 8 * time.Second
+	xhsVideoTimeout     = 5 * time.Minute
+	xhsMetadataCacheTTL = 10 * time.Minute
+	xhsSummaryLimit     = 160
+	xhsCoverMaxWidth    = 640
+	xhsGalleryMaxWidth  = 1280
+	xhsGalleryMaxImages = 9
+	xhsGalleryWorkers   = 3
+	xhsRedirectLimit    = 5
+	xhsMaxURLLength     = 16384
+
+	xhsUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+	xhsReferer   = "https://www.xiaohongshu.com/"
+)
+
+var (
+	// The leading byte class is a host boundary. It excludes ASCII letters,
+	// digits, '.', '-', '_', '/' and '@', so evilxiaohongshu.com,
+	// evil-xiaohongshu.com and user@xiaohongshu.com never match, while a space
+	// or Chinese punctuation before the URL still does.
+	xhsTextURLPattern = regexp.MustCompile(`(?i)(?:^|[^0-9A-Za-z._/@-])((?:https?://)?(?:(?:www|m)\.)?(?:xhslink\.com|xiaohongshu\.com)/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)`)
+
+	// XHS note identifiers are Mongo-style hexadecimal ObjectIds. The bound
+	// keeps a malformed path from becoming a network target even though the
+	// host gate already rejects non-official domains.
+	xhsNotePathPattern = regexp.MustCompile(`(?i)/(?:explore|discovery/item)/([0-9A-Za-z]{8,32})`)
+
+	xhsShortPathPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+){0,2}$`)
+
+	// XHS renders topics as #话题[话题]#. The whole token is atomic during
+	// truncation so a budget stop can never split the [话题] marker.
+	xhsTopicTokenPattern = regexp.MustCompile(`#[^#\s\[\]]{1,40}\[话题\]#`)
+
+	xhsSpacePattern = regexp.MustCompile(`[ \t\r\n\f\v]+`)
+
+	xhsInitialStatePattern = regexp.MustCompile(`window\.__INITIAL_STATE__\s*=`)
+)
+
+var errXhsBlocked = errors.New("rconsole: Xiaohongshu note requires login verification")
+
+type xhsStats struct {
+	Likes     int64 `json:"likes"`
+	Favorites int64 `json:"favorites"`
+	Comments  int64 `json:"comments"`
+	Shares    int64 `json:"shares"`
+}
+
+// xhsMeta is the cacheable, render-ready shape of one Xiaohongshu note. Desc
+// is already cleaned and token-safely truncated; Images and VideoURL are
+// normalized official-CDN links only.
+type xhsMeta struct {
+	NoteID        string   `json:"note_id"`
+	NoteType      string   `json:"note_type"`
+	Title         string   `json:"title"`
+	Desc          string   `json:"desc"`
+	Author        string   `json:"author"`
+	PublishTime   string   `json:"publish_time"`
+	Cover         string   `json:"cover,omitempty"`
+	Images        []string `json:"images,omitempty"`
+	VideoURL      string   `json:"video_url,omitempty"`
+	VideoDuration int64    `json:"video_duration,omitempty"`
+	Stats         xhsStats `json:"stats"`
+	URL           string   `json:"url"`
+}
+
+// xhsRef is one Xiaohongshu target. ID is empty only while an xhslink short
+// link is still waiting for its redirect to be validated.
+type xhsRef struct {
+	ID         string
+	URL        string
+	XSecToken  string
+	XSecSource string
+}
+
+func (r xhsRef) isShort() bool { return r.ID == "" && r.URL != "" }
+
+func (r xhsRef) key() string {
+	if r.ID != "" {
+		return "xhs:" + r.ID
+	}
+	return "short:" + r.URL
+}
+
+func canonicalXhsURL(id, token, source string) string {
+	if id == "" {
+		return ""
+	}
+	values := url.Values{}
+	if token != "" {
+		values.Set("xsec_token", token)
+	}
+	if source != "" {
+		values.Set("xsec_source", source)
+	}
+	raw := "https://www.xiaohongshu.com/explore/" + id
+	if encoded := values.Encode(); encoded != "" {
+		raw += "?" + encoded
+	}
+	return raw
+}
+
+func trimXhsURL(raw string) string {
+	raw = strings.ReplaceAll(raw, `\/`, "/")
+	raw = html.UnescapeString(strings.TrimSpace(raw))
+	raw = strings.TrimRight(raw, `.,;:!?)]}"'，。！？；：、）】》`)
+	return strings.TrimSpace(raw)
+}
+
+func normalizeXhsCardURL(raw string) string {
+	raw = decodeCardScalar(raw)
+	if raw == "" {
+		return ""
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "http%3a") || strings.HasPrefix(lower, "https%3a") || strings.HasPrefix(lower, "%2f%2f") {
+		for attempt := 0; attempt < 2; attempt++ {
+			decoded, err := url.QueryUnescape(raw)
+			if err != nil || decoded == raw {
+				break
+			}
+			raw = decoded
+		}
+	}
+	return trimXhsURL(raw)
+}
+
+// parseXhsRef accepts only official page and short-link hosts. Userinfo,
+// explicit ports, non-HTTP schemes and forged lookalikes are rejected before
+// any network request is built.
+func parseXhsRef(raw string) (xhsRef, bool) {
+	raw = normalizeXhsCardURL(raw)
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return xhsRef{}, false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return xhsRef{}, false
+	}
+	if len(raw) > xhsMaxURLLength {
+		return xhsRef{}, false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if host == "xhslink.com" {
+		code := strings.Trim(parsed.Path, "/")
+		if !xhsShortPathPattern.MatchString(code) {
+			return xhsRef{}, false
+		}
+		return xhsRef{URL: "https://xhslink.com/" + code}, true
+	}
+	if !isXhsPageHost(host) {
+		return xhsRef{}, false
+	}
+	id := ""
+	if match := xhsNotePathPattern.FindStringSubmatch(parsed.Path); len(match) == 2 {
+		id = match[1]
+	}
+	if id == "" {
+		for _, key := range []string{"noteId", "note_id"} {
+			if value := strings.TrimSpace(parsed.Query().Get(key)); value != "" {
+				id = value
+				break
+			}
+		}
+	}
+	if !isXhsNoteID(id) {
+		return xhsRef{}, false
+	}
+	token := strings.TrimSpace(parsed.Query().Get("xsec_token"))
+	source := strings.TrimSpace(parsed.Query().Get("xsec_source"))
+	return xhsRef{ID: id, URL: canonicalXhsURL(id, token, source), XSecToken: token, XSecSource: source}, true
+}
+
+func isXhsNoteID(value string) bool {
+	if len(value) < 8 || len(value) > 32 {
+		return false
+	}
+	for _, character := range value {
+		switch {
+		case character >= '0' && character <= '9':
+		case character >= 'a' && character <= 'z':
+		case character >= 'A' && character <= 'Z':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+type xhsMatchSpan struct {
+	start int
+	end   int
+	ref   xhsRef
+}
+
+func parseXhsRefs(text string) []xhsRef {
+	if text == "" {
+		return nil
+	}
+	matches := make([]xhsMatchSpan, 0, 4)
+	for _, index := range xhsTextURLPattern.FindAllStringSubmatchIndex(text, -1) {
+		if len(index) < 4 || index[2] < 0 || index[3] <= index[2] {
+			continue
+		}
+		ref, ok := parseXhsRef(text[index[2]:index[3]])
+		if !ok {
+			continue
+		}
+		matches = append(matches, xhsMatchSpan{start: index[2], end: index[3], ref: ref})
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].start < matches[j].start })
+	result := make([]xhsRef, 0, len(matches))
+	seen := make(map[string]struct{}, len(matches))
+	lastEnd := -1
+	for _, match := range matches {
+		if match.start < lastEnd {
+			continue
+		}
+		if _, duplicate := seen[match.ref.key()]; duplicate {
+			continue
+		}
+		seen[match.ref.key()] = struct{}{}
+		result = append(result, match.ref)
+		lastEnd = match.end
+	}
+	return result
+}
+
+func parseXhsRefsFromSegments(segments []sdk.Segment) []xhsRef {
+	var result []xhsRef
+	seen := make(map[string]struct{})
+	appendRefs := func(refs []xhsRef) {
+		for _, ref := range refs {
+			if _, duplicate := seen[ref.key()]; duplicate {
+				continue
+			}
+			seen[ref.key()] = struct{}{}
+			result = append(result, ref)
+		}
+	}
+	for _, segment := range segments {
+		switch strings.ToLower(strings.TrimSpace(segment.Type)) {
+		case "text":
+			text, _ := segment.Data["text"].(string)
+			appendRefs(parseXhsRefs(text))
+			appendRefs(parseXhsCQJSONRefs(text))
+		case "json":
+			appendRefs(parseXhsCardRefs(segment.Data))
+		}
+	}
+	return result
+}
+
+// parseXhsCQJSONRefs handles adapters that hand over a raw [CQ:json,data=...]
+// string instead of a decoded json segment. CQ escapes bracket/comma entities,
+// so the payload is restored before JSON decoding; malformed payloads are
+// silently ignored.
+func parseXhsCQJSONRefs(text string) []xhsRef {
+	const prefix = "[CQ:json,data="
+	var result []xhsRef
+	rest := text
+	for {
+		start := strings.Index(rest, prefix)
+		if start < 0 {
+			break
+		}
+		rest = rest[start+len(prefix):]
+		end := strings.Index(rest, "]")
+		if end < 0 {
+			break
+		}
+		payload := rest[:end]
+		rest = rest[end+1:]
+		payload = strings.NewReplacer("&#44;", ",", "&#91;", "[", "&#93;", "]", "&#39;", "'").Replace(payload)
+		payload = html.UnescapeString(payload)
+		candidates := []string{payload}
+		if decoded, err := url.QueryUnescape(payload); err == nil && decoded != payload {
+			candidates = append(candidates, decoded)
+		}
+		for _, candidate := range candidates {
+			var data map[string]any
+			if err := json.Unmarshal([]byte(candidate), &data); err != nil {
+				continue
+			}
+			result = append(result, parseXhsCardRefs(data)...)
+			break
+		}
+	}
+	return result
+}
+
+// parseXhsCardRefs reads only URL-bearing card fields (qqdocurl, jumpUrl,
+// url) through the shared card JSON walker, then applies the same official
+// host gate as text messages. Titles and arbitrary nested strings never
+// become network targets.
+func parseXhsCardRefs(data map[string]any) []xhsRef {
+	if data == nil {
+		return nil
+	}
+	candidates := make([]cardURLCandidate, 0, 4)
+	budget := maxCardJSONNodes
+	for _, payload := range cardJSONPayloads(data) {
+		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].priority == candidates[j].priority {
+			return candidates[i].path < candidates[j].path
+		}
+		return candidates[i].priority < candidates[j].priority
+	})
+	var result []xhsRef
+	seen := make(map[string]struct{})
+	for _, candidate := range candidates {
+		if !isAllowedXhsEntryURL(candidate.raw) {
+			continue
+		}
+		ref, ok := parseXhsRef(candidate.raw)
+		if !ok {
+			continue
+		}
+		if _, duplicate := seen[ref.key()]; duplicate {
+			continue
+		}
+		seen[ref.key()] = struct{}{}
+		result = append(result, ref)
+	}
+	return result
+}
+
+func isXhsPageHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	switch host {
+	case "xiaohongshu.com", "www.xiaohongshu.com", "m.xiaohongshu.com":
+		return true
+	default:
+		return strings.HasSuffix(host, ".xiaohongshu.com")
+	}
+}
+
+// isAllowedXhsHost is the single SSRF gate for entry links, every redirect
+// hop and direct media. It accepts exactly the hosts named by the ticket and
+// rejects credentials, explicit ports, lookalike suffixes and non-HTTP
+// schemes before a request exists.
+func isAllowedXhsHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "xhslink.com" {
+		return true
+	}
+	if isXhsPageHost(host) {
+		return true
+	}
+	return strings.HasSuffix(host, ".xhscdn.com")
+}
+
+func isAllowedXhsURL(raw string) bool {
+	if len(raw) == 0 || len(raw) > xhsMaxURLLength || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	return isAllowedXhsHost(parsed.Hostname())
+}
+
+// isAllowedXhsEntryURL is the narrower gate for user-supplied links: only the
+// short-link host and official page hosts may be resolved or fetched.
+func isAllowedXhsEntryURL(raw string) bool {
+	parsed, err := parsePossibleURL(trimXhsURL(raw))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	return host == "xhslink.com" || isXhsPageHost(host)
+}
+
+func isAllowedXhsPageURL(raw string) bool {
+	parsed, err := parsePossibleURL(trimXhsURL(raw))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	return isXhsPageHost(parsed.Hostname())
+}
+
+// normalizeXhsMediaURL turns protocol-relative links into https and rejects
+// every non-official CDN. The signed query string is preserved because XHS
+// image and video URLs carry short-lived tokens in the query.
+func normalizeXhsMediaURL(raw string) string {
+	raw = strings.ReplaceAll(raw, `\/`, "/")
+	raw = html.UnescapeString(strings.TrimSpace(raw))
+	if raw == "" {
+		return ""
+	}
+	parsed, err := parsePossibleURL(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if !isAllowedXhsHost(host) {
+		return ""
+	}
+	parsed.Scheme = "https"
+	parsed.Fragment = ""
+	return parsed.String()
+}
+
+func dedupeXhsURLs(urls []string) []string {
+	if len(urls) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(urls))
+	result := make([]string, 0, len(urls))
+	for _, raw := range urls {
+		if raw == "" {
+			continue
+		}
+		if _, duplicate := seen[raw]; duplicate {
+			continue
+		}
+		seen[raw] = struct{}{}
+		result = append(result, raw)
+	}
+	return result
+}
+
+// XHSImageFetcher is an optional test seam. Production uses the validated
+// 5 MiB-capped downloader; tests may serve tiny local images without
+// weakening the host allowlist for real traffic.
+type XHSImageFetcher func(context.Context, string) ([]byte, error)
+
+// XHSVideoOpener is the transport seam for video downloads. Production
+// validates the host and streams the response body; tests may return an
+// in-memory body so the size cap, temp file and cleanup path stay real.
+type XHSVideoOpener func(context.Context, string) (io.ReadCloser, int64, error)
+
+type xhsClient struct {
+	http         *http.Client
+	pageBase     *url.URL
+	now          func() time.Time
+	imageFetcher XHSImageFetcher
+	videoOpener  XHSVideoOpener
+
+	storeOnce     sync.Once
+	metadataCache *pluginkit.Loader
+}
+
+func newXhsClient(client *http.Client, base string, now func() time.Time) (*xhsClient, error) {
+	if client == nil {
+		client = pluginkit.HTTPClient()
+	}
+	if now == nil {
+		now = time.Now
+	}
+	if strings.TrimSpace(base) == "" {
+		base = "https://www.xiaohongshu.com"
+	}
+	parsed, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return nil, errors.New("rconsole: invalid Xiaohongshu page base")
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	return &xhsClient{http: xhsHTTPClient(client), pageBase: parsed, now: now}, nil
+}
+
+// xhsHTTPClient installs the redirect gate on a shallow clone, preserving any
+// transport and cookie jar already configured by the process while never
+// mutating the shared client.
+func xhsHTTPClient(base *http.Client) *http.Client {
+	if base == nil {
+		base = pluginkit.HTTPClient()
+	}
+	clone := *base
+	previous := clone.CheckRedirect
+	clone.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if previous != nil {
+			if err := previous(request, via); err != nil {
+				return err
+			}
+		}
+		return xhsCheckRedirect(request, via)
+	}
+	return &clone
+}
+
+// xhsCheckRedirect validates every hop of an xhslink resolution. At most five
+// redirects are followed; the sixth hop (via length six) is rejected. A forged
+// target such as evilxiaohongshu.com or an unrelated domain stops here before
+// the request is sent.
+func xhsCheckRedirect(request *http.Request, via []*http.Request) error {
+	if len(via) > xhsRedirectLimit {
+		return fmt.Errorf("rconsole: Xiaohongshu redirect exceeds %d hops", xhsRedirectLimit)
+	}
+	if request == nil || request.URL == nil {
+		return errors.New("rconsole: Xiaohongshu redirect target is missing")
+	}
+	if !isAllowedXhsURL(request.URL.String()) {
+		return errors.New("rconsole: Xiaohongshu redirect target is not allowed")
+	}
+	return nil
+}
+
+func (x *xhsClient) bindStore(store sdk.KVStore) {
+	x.storeOnce.Do(func() {
+		x.metadataCache = pluginkit.NewLoader(store, xhsMetadataCacheTTL)
+	})
+}
+
+func (x *xhsClient) metadata(ctx context.Context, accountID int64, ref xhsRef) (xhsMeta, error) {
+	if ref.ID == "" {
+		return xhsMeta{}, errors.New("rconsole: Xiaohongshu note id is required")
+	}
+	if x.metadataCache == nil {
+		return xhsMeta{}, errors.New("rconsole: Xiaohongshu cache is not bound to storage")
+	}
+	key := fmt.Sprintf("rconsole:xhs:meta:v1:%d:%s", accountID, ref.ID)
+	raw, err := x.metadataCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
+		meta, err := x.fetchNote(loadCtx, ref)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(meta)
+	}, func([]byte) bool { return true })
+	if err != nil {
+		return xhsMeta{}, err
+	}
+	var meta xhsMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return xhsMeta{}, errors.New("rconsole: cached Xiaohongshu metadata is malformed")
+	}
+	if meta.NoteID != ref.ID || meta.URL == "" {
+		meta.NoteID = ref.ID
+		meta.URL = canonicalXhsURL(ref.ID, ref.XSecToken, ref.XSecSource)
+	}
+	return meta, nil
+}
+
+func (x *xhsClient) pageURL(ref xhsRef) string {
+	pageURL := *x.pageBase
+	pageURL.Path = strings.TrimRight(x.pageBase.Path, "/") + "/explore/" + ref.ID
+	values := url.Values{}
+	token := strings.TrimSpace(ref.XSecToken)
+	source := strings.TrimSpace(ref.XSecSource)
+	if token != "" {
+		values.Set("xsec_token", token)
+		values.Set("xsec_source", firstNonEmptyXhs(source, "pc_share"))
+	}
+	pageURL.RawQuery = values.Encode()
+	pageURL.Fragment = ""
+	return pageURL.String()
+}
+
+func (x *xhsClient) pageHostAllowed(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if x.pageBase != nil && strings.EqualFold(host, strings.TrimSuffix(x.pageBase.Hostname(), ".")) {
+		return true
+	}
+	return isXhsPageHost(host)
+}
+
+func (x *xhsClient) fetchNote(ctx context.Context, ref xhsRef) (xhsMeta, error) {
+	requestURL := x.pageURL(ref)
+	if !x.pageHostAllowed(requestURL) {
+		return xhsMeta{}, errors.New("rconsole: Xiaohongshu page host is not allowed")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	if err != nil {
+		return xhsMeta{}, errors.New("rconsole: build Xiaohongshu request")
+	}
+	request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	request.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	request.Header.Set("User-Agent", xhsUserAgent)
+	request.Header.Set("Referer", xhsReferer)
+	response, err := x.http.Do(request)
+	if err != nil {
+		return xhsMeta{}, errors.New("rconsole: Xiaohongshu request failed")
+	}
+	defer response.Body.Close()
+	switch response.StatusCode {
+	case http.StatusOK:
+	case http.StatusForbidden, 461, 471:
+		return xhsMeta{}, errXhsBlocked
+	default:
+		return xhsMeta{}, fmt.Errorf("rconsole: Xiaohongshu http status %d", response.StatusCode)
+	}
+	if response.ContentLength > xhsPageLimit {
+		return xhsMeta{}, errors.New("rconsole: Xiaohongshu page exceeds limit")
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, xhsPageLimit+1))
+	if err != nil {
+		return xhsMeta{}, errors.New("rconsole: Xiaohongshu read failed")
+	}
+	if len(body) > xhsPageLimit {
+		return xhsMeta{}, errors.New("rconsole: Xiaohongshu page exceeds limit")
+	}
+	state, ok := decodeXhsInitialState(string(body))
+	if !ok {
+		// A captcha page, login wall or consent interstitial has no initial
+		// state. It is a verification block, not a parse bug, and must never
+		// be cached as a successful note.
+		return xhsMeta{}, errXhsBlocked
+	}
+	note, ok := xhsNoteFromState(state, ref.ID)
+	if !ok {
+		return xhsMeta{}, errXhsBlocked
+	}
+	return buildXhsMeta(ref, note), nil
+}
+
+// decodeXhsInitialState extracts the JSON assigned to window.
+// __INITIAL_STATE__. XHS emits JavaScript with bare `undefined` values, so the
+// payload is normalized to `null` before the strict JSON decoder runs.
+func decodeXhsInitialState(body string) (any, bool) {
+	location := xhsInitialStatePattern.FindStringIndex(body)
+	if location == nil {
+		return nil, false
+	}
+	rest := body[location[1]:]
+	end := strings.Index(rest, "</script>")
+	if end < 0 {
+		return nil, false
+	}
+	raw := strings.TrimSpace(rest[:end])
+	if raw == "" {
+		return nil, false
+	}
+	raw = strings.ReplaceAll(raw, "undefined", "null")
+	var state any
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&state); err != nil {
+		return nil, false
+	}
+	return state, true
+}
+
+func xhsNoteFromState(state any, noteID string) (map[string]any, bool) {
+	noteRoot := xhsMapAt(state, "note")
+	detailMap := xhsMapAt(noteRoot, "noteDetailMap")
+	if detailMap == nil {
+		return nil, false
+	}
+	if entry := xhsMapAt(detailMap, noteID); entry != nil {
+		if note := xhsMapAt(entry, "note"); note != nil {
+			return note, true
+		}
+	}
+	// Some responses key the detail map by a retry id or omit the key entirely
+	// for a single-note page. Only a unique entry is accepted; a multi-entry
+	// map must match the requested id.
+	keys := make([]string, 0, len(detailMap))
+	for key := range detailMap {
+		keys = append(keys, key)
+	}
+	if len(keys) != 1 {
+		return nil, false
+	}
+	entry := xhsMapAt(detailMap, keys[0])
+	note := xhsMapAt(entry, "note")
+	if note == nil {
+		return nil, false
+	}
+	return note, true
+}
+
+func buildXhsMeta(ref xhsRef, note map[string]any) xhsMeta {
+	desc := cleanXhsText(xhsStringAt(note, "desc"))
+	title := cleanXhsText(xhsStringAt(note, "title"))
+	if title == "" {
+		title = xhsTitleFromDesc(desc)
+	}
+	if title == "" {
+		title = "小红书笔记"
+	}
+	desc = truncateXhsText(desc, xhsSummaryLimit)
+	author := cleanXhsText(xhsStringAt(xhsMapAt(note, "user"), "nickname", "nickName", "nick_name", "name"))
+	if author == "" {
+		author = "小红书用户"
+	}
+	published := ""
+	if milliseconds := xhsTimestamp(note); milliseconds > 0 {
+		if milliseconds > 1_000_000_000_000 {
+			milliseconds /= 1000
+		}
+		published = time.Unix(milliseconds, 0).In(time.Local).Format("2006.01.02")
+	}
+	images := xhsNoteImages(note)
+	cover := ""
+	if len(images) > 0 {
+		cover = images[0]
+	}
+	if cover == "" {
+		cover = normalizeXhsMediaURL(xhsStringAt(xhsMapAt(note, "cover"), "urlDefault", "urlPre", "url"))
+	}
+	videoURL := xhsNoteVideoURL(note)
+	noteType := "normal"
+	if strings.EqualFold(strings.TrimSpace(xhsStringAt(note, "type")), "video") || videoURL != "" {
+		noteType = "video"
+	}
+	duration := xhsNoteDuration(note)
+	stats := xhsNoteStats(note)
+	return xhsMeta{
+		NoteID: ref.ID, NoteType: noteType, Title: title, Desc: desc, Author: author,
+		PublishTime: published, Cover: cover, Images: images,
+		VideoURL: videoURL, VideoDuration: duration, Stats: stats,
+		URL: canonicalXhsURL(ref.ID, ref.XSecToken, ref.XSecSource),
+	}
+}
+
+func xhsNoteImages(note map[string]any) []string {
+	images := make([]string, 0, 12)
+	for _, entry := range xhsArrayAt(note, "imageList") {
+		item := xhsMapAt(entry)
+		if item == nil {
+			continue
+		}
+		candidates := make([]string, 0, 6)
+		for _, key := range []string{"urlDefault", "urlPre", "url", "urlDefaultWebp"} {
+			if value := xhsStringAt(item, key); value != "" {
+				candidates = append(candidates, value)
+			}
+		}
+		for _, info := range xhsArrayAt(item, "infoList") {
+			infoMap := xhsMapAt(info)
+			if infoMap == nil {
+				continue
+			}
+			value := xhsStringAt(infoMap, "url")
+			if value == "" {
+				continue
+			}
+			scene := strings.ToUpper(strings.TrimSpace(xhsStringAt(infoMap, "imageScene")))
+			if scene == "WB_DFT" || scene == "CRD_WB_PS_PERSISTANT" {
+				candidates = append([]string{value}, candidates...)
+				continue
+			}
+			candidates = append(candidates, value)
+		}
+		for _, raw := range candidates {
+			if normalized := normalizeXhsMediaURL(raw); normalized != "" {
+				images = append(images, normalized)
+				break
+			}
+		}
+	}
+	return dedupeXhsURLs(images)
+}
+
+func xhsNoteVideoURL(note map[string]any) string {
+	video := xhsMapAt(note, "video")
+	if video == nil {
+		return ""
+	}
+	media := xhsMapAt(video, "media")
+	stream := xhsMapAt(media, "stream")
+	for _, codec := range []string{"h264", "h265", "h266", "av1"} {
+		for _, entry := range xhsArrayAt(stream, codec) {
+			item := xhsMapAt(entry)
+			if item == nil {
+				continue
+			}
+			for _, key := range []string{"masterUrl", "url"} {
+				if normalized := normalizeXhsMediaURL(xhsStringAt(item, key)); normalized != "" {
+					return normalized
+				}
+			}
+			for _, backup := range xhsArrayAt(item, "backupUrls") {
+				if value, ok := backup.(string); ok {
+					if normalized := normalizeXhsMediaURL(value); normalized != "" {
+						return normalized
+					}
+				}
+			}
+		}
+	}
+	if normalized := normalizeXhsMediaURL(xhsStringAt(video, "url")); normalized != "" {
+		return normalized
+	}
+	consumer := xhsMapAt(video, "consumer")
+	if key := strings.TrimSpace(xhsStringAt(consumer, "originVideoKey")); key != "" {
+		if normalized := normalizeXhsMediaURL("https://sns-video-bd.xhscdn.com/" + strings.TrimLeft(key, "/")); normalized != "" {
+			return normalized
+		}
+	}
+	return ""
+}
+
+func xhsNoteDuration(note map[string]any) int64 {
+	video := xhsMapAt(note, "video")
+	if video == nil {
+		return 0
+	}
+	if duration := xhsIntAt(xhsMapAt(video, "capa"), "duration"); duration > 0 {
+		return duration
+	}
+	if duration := xhsIntAt(xhsMapAt(xhsMapAt(video, "media"), "video"), "duration"); duration > 0 {
+		if duration > 10_000 {
+			return duration / 1000
+		}
+		return duration
+	}
+	return 0
+}
+
+func xhsNoteStats(note map[string]any) xhsStats {
+	interact := xhsMapAt(note, "interactInfo")
+	if interact == nil {
+		interact = note
+	}
+	return xhsStats{
+		Likes:     xhsCountValue(interact["likedCount"]),
+		Favorites: xhsCountValue(interact["collectedCount"]),
+		Comments:  xhsCountValue(interact["commentCount"]),
+		Shares:    xhsCountValue(interact["sharedCount"]),
+	}
+}
+
+func xhsTimestamp(note map[string]any) int64 {
+	for _, key := range []string{"time", "createTime", "publishTime"} {
+		switch typed := note[key].(type) {
+		case json.Number:
+			if value, err := typed.Int64(); err == nil && value > 0 {
+				return value
+			}
+			if value, err := typed.Float64(); err == nil && value > 0 {
+				return int64(value)
+			}
+		case float64:
+			if typed > 0 {
+				return int64(typed)
+			}
+		case string:
+			if value, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64); err == nil && value > 0 {
+				return value
+			}
+		}
+	}
+	return 0
+}
+
+func xhsCountValue(value any) int64 {
+	switch typed := value.(type) {
+	case json.Number:
+		if parsed, err := typed.Int64(); err == nil {
+			return max(parsed, 0)
+		}
+		if parsed, err := typed.Float64(); err == nil {
+			return int64(max(parsed, 0))
+		}
+	case float64:
+		return int64(max(typed, 0))
+	case int64:
+		return max(typed, 0)
+	case int:
+		return int64(max(typed, 0))
+	case string:
+		return parseXhsCountString(typed)
+	default:
+		return 0
+	}
+	return 0
+}
+
+// parseXhsCountString understands the compact counters XHS returns in
+// interactInfo: plain digits, "1.2万", "3千", "4.5w" and "6k".
+func parseXhsCountString(raw string) int64 {
+	value := strings.TrimSpace(strings.ReplaceAll(raw, ",", ""))
+	value = strings.TrimRight(value, "+")
+	if value == "" {
+		return 0
+	}
+	multiplier := 1.0
+	for _, suffix := range []struct {
+		marker string
+		scale  float64
+	}{
+		{"亿", 100_000_000}, {"万", 10_000}, {"千", 1_000},
+		{"w", 10_000}, {"W", 10_000}, {"k", 1_000}, {"K", 1_000},
+	} {
+		if index := strings.Index(value, suffix.marker); index >= 0 {
+			if index != len(value)-len(suffix.marker) {
+				return 0
+			}
+			multiplier = suffix.scale
+			value = value[:index]
+			break
+		}
+	}
+	parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil {
+		return 0
+	}
+	if parsed < 0 {
+		return 0
+	}
+	return int64(math.Round(parsed * multiplier))
+}
+
+func cleanXhsText(raw string) string {
+	raw = strings.ReplaceAll(raw, `\/`, "/")
+	raw = html.UnescapeString(raw)
+	raw = strings.ReplaceAll(raw, "\u00a0", " ")
+	raw = strings.ReplaceAll(raw, "\u200b", "")
+	raw = xhsSpacePattern.ReplaceAllString(raw, " ")
+	return strings.TrimSpace(raw)
+}
+
+type xhsTextToken struct {
+	text string
+}
+
+func isXhsASCIIWordRune(character rune) bool {
+	return character >= '0' && character <= '9' ||
+		character >= 'a' && character <= 'z' ||
+		character >= 'A' && character <= 'Z'
+}
+
+// xhsTokenizeText treats complete #话题[话题]# markers and ASCII words as
+// atomic tokens. CJK text stays per-rune, matching how the card wraps.
+func xhsTokenizeText(value string) []xhsTextToken {
+	tokens := make([]xhsTextToken, 0, len(value))
+	for index := 0; index < len(value); {
+		if location := xhsTopicTokenPattern.FindStringIndex(value[index:]); location != nil && location[0] == 0 {
+			tokens = append(tokens, xhsTextToken{text: value[index : index+location[1]]})
+			index += location[1]
+			continue
+		}
+		character, size := utf8.DecodeRuneInString(value[index:])
+		if character < 128 && isXhsASCIIWordRune(character) {
+			end := index + size
+			for end < len(value) {
+				next, nextSize := utf8.DecodeRuneInString(value[end:])
+				if next >= 128 || !isXhsASCIIWordRune(next) {
+					break
+				}
+				end += nextSize
+			}
+			tokens = append(tokens, xhsTextToken{text: value[index:end]})
+			index = end
+			continue
+		}
+		tokens = append(tokens, xhsTextToken{text: value[index : index+size]})
+		index += size
+	}
+	return tokens
+}
+
+// truncateXhsText stops only on token boundaries. A topic marker is never
+// split, so a four-line card clamp never shows half a [话题] tag.
+func truncateXhsText(value string, limit int) string {
+	if limit <= 0 || utf8.RuneCountInString(value) <= limit {
+		return value
+	}
+	tokens := xhsTokenizeText(value)
+	var builder strings.Builder
+	count := 0
+	for _, token := range tokens {
+		length := utf8.RuneCountInString(token.text)
+		if count+length > limit {
+			return strings.TrimSpace(builder.String()) + "…"
+		}
+		builder.WriteString(token.text)
+		count += length
+	}
+	return value
+}
+
+func xhsTitleFromDesc(desc string) string {
+	desc = strings.TrimSpace(desc)
+	if desc == "" {
+		return ""
+	}
+	line := desc
+	if index := strings.IndexAny(line, "\r\n"); index >= 0 {
+		line = line[:index]
+	}
+	if index := strings.IndexAny(line, "。！？!?"); index >= 0 {
+		line = line[:index]
+	}
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(line) > 40 {
+		line = string([]rune(line)[:40]) + "…"
+	}
+	return line
+}
+
+func xhsMapAt(value any, keys ...string) map[string]any {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil
+	}
+	for _, key := range keys {
+		next, ok := object[key].(map[string]any)
+		if !ok {
+			return nil
+		}
+		object = next
+	}
+	return object
+}
+
+func xhsArrayAt(value any, keys ...string) []any {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil
+	}
+	for _, key := range keys[:len(keys)-1] {
+		next, ok := object[key].(map[string]any)
+		if !ok {
+			return nil
+		}
+		object = next
+	}
+	array, _ := object[keys[len(keys)-1]].([]any)
+	return array
+}
+
+func xhsStringAt(object map[string]any, keys ...string) string {
+	if object == nil {
+		return ""
+	}
+	for _, key := range keys {
+		if value, ok := object[key].(string); ok && strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func xhsIntAt(object map[string]any, keys ...string) int64 {
+	if object == nil {
+		return 0
+	}
+	for _, key := range keys {
+		if value := xhsCountValue(object[key]); value > 0 {
+			return value
+		}
+	}
+	return 0
+}
+
+func firstNonEmptyXhs(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+// resolveShort follows an xhslink.com link through the redirect-gated client.
+// The final URL is re-validated by the same host allowlist; a captcha
+// interstitial is unwrapped through its redirectPath so the note id survives.
+func (x *xhsClient) resolveShort(ctx context.Context, ref xhsRef) (xhsRef, error) {
+	if ref.URL == "" || !isAllowedXhsEntryURL(ref.URL) {
+		return xhsRef{}, errors.New("rconsole: Xiaohongshu short link is not allowed")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, ref.URL, nil)
+	if err != nil {
+		return xhsRef{}, errors.New("rconsole: build Xiaohongshu short link request")
+	}
+	request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	request.Header.Set("User-Agent", xhsUserAgent)
+	request.Header.Set("Referer", xhsReferer)
+	response, err := x.http.Do(request)
+	if err != nil {
+		return xhsRef{}, errors.New("rconsole: Xiaohongshu short link failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= 400 {
+		return xhsRef{}, errors.New("rconsole: Xiaohongshu short link failed")
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, xhsPageLimit+1))
+	if response.Request == nil || response.Request.URL == nil {
+		return xhsRef{}, errors.New("rconsole: Xiaohongshu short link has no target")
+	}
+	finalURL := response.Request.URL
+	if finalURL.Hostname() == "" || (!x.pageHostAllowed(finalURL.String()) && !isXhsPageHost(finalURL.Hostname())) {
+		return xhsRef{}, errors.New("rconsole: Xiaohongshu short link target is not allowed")
+	}
+	if strings.Contains(strings.ToLower(finalURL.Path), "website-login/captcha") {
+		if redirectPath := finalURL.Query().Get("redirectPath"); redirectPath != "" {
+			if decoded, decodeErr := url.QueryUnescape(redirectPath); decodeErr == nil {
+				if parsed, ok := parseXhsRef(decoded); ok && parsed.ID != "" && x.pageHostAllowed(parsed.URL) {
+					return parsed, nil
+				}
+			}
+		}
+		return xhsRef{}, errXhsBlocked
+	}
+	parsed, ok := parseXhsRef(finalURL.String())
+	if !ok || parsed.ID == "" {
+		return xhsRef{}, errors.New("rconsole: Xiaohongshu short link did not reach a note")
+	}
+	return parsed, nil
+}
+
+func (x *xhsClient) downloadImage(ctx context.Context, rawURL string) ([]byte, error) {
+	if x.imageFetcher != nil {
+		return x.imageFetcher(ctx, rawURL)
+	}
+	if !isAllowedXhsURL(rawURL) {
+		return nil, errors.New("rconsole: Xiaohongshu image host is not allowed")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, errors.New("rconsole: build Xiaohongshu image request")
+	}
+	request.Header.Set("Accept", "image/jpeg,image/png,image/webp,image/gif;q=0.9")
+	request.Header.Set("User-Agent", xhsUserAgent)
+	request.Header.Set("Referer", xhsReferer)
+	response, err := x.http.Do(request)
+	if err != nil {
+		return nil, errors.New("rconsole: Xiaohongshu image request failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("rconsole: Xiaohongshu image http status %d", response.StatusCode)
+	}
+	if response.ContentLength > xhsImageLimit {
+		return nil, errors.New("rconsole: Xiaohongshu image content length exceeds limit")
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, xhsImageLimit+1))
+	if err != nil {
+		return nil, errors.New("rconsole: Xiaohongshu image read failed")
+	}
+	if len(data) > xhsImageLimit {
+		return nil, errors.New("rconsole: Xiaohongshu image exceeds limit")
+	}
+	if len(data) == 0 {
+		return nil, errors.New("rconsole: Xiaohongshu image is empty")
+	}
+	return data, nil
+}
+
+// openVideo is the production video transport. The caller owns the returned
+// body and must close it. Content-Length is advisory; the download loop re-
+// enforces the 50 MiB cap while streaming.
+func (x *xhsClient) openVideo(ctx context.Context, rawURL string) (io.ReadCloser, int64, error) {
+	if !isAllowedXhsURL(rawURL) {
+		return nil, 0, errors.New("rconsole: Xiaohongshu video host is not allowed")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, 0, errors.New("rconsole: build Xiaohongshu video request")
+	}
+	request.Header.Set("Accept", "video/mp4,video/*;q=0.9,*/*;q=0.8")
+	request.Header.Set("User-Agent", xhsUserAgent)
+	request.Header.Set("Referer", xhsReferer)
+	response, err := x.http.Do(request)
+	if err != nil {
+		return nil, 0, errors.New("rconsole: Xiaohongshu video request failed")
+	}
+	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
+		response.Body.Close()
+		return nil, 0, fmt.Errorf("rconsole: Xiaohongshu video http status %d", response.StatusCode)
+	}
+	return response.Body, response.ContentLength, nil
+}
+
+func (p *plugin) xhsImage(ctx context.Context, rawURL string) ([]byte, error) {
+	return p.xhs.downloadImage(ctx, rawURL)
+}
+
+func (p *plugin) xhsCoverDataURI(ctx context.Context, rawURL string) (string, error) {
+	if strings.HasPrefix(rawURL, "data:image/") {
+		if len(rawURL) > xhsImageLimit {
+			return "", errors.New("rconsole: inline Xiaohongshu cover exceeds limit")
+		}
+		return rawURL, nil
+	}
+	data, err := p.xhsImage(ctx, rawURL)
+	if err != nil {
+		return "", err
+	}
+	return pluginkit.ImageDataURI(data, xhsCoverMaxWidth)
+}
+
+func (p *plugin) xhsGalleryFrame(ctx context.Context, rawURL string) ([]byte, error) {
+	data, err := p.xhsImage(ctx, rawURL)
+	if err != nil {
+		return nil, err
+	}
+	uri, err := pluginkit.ImageDataURI(data, xhsGalleryMaxWidth)
+	if err != nil {
+		return nil, err
+	}
+	const prefix = "data:image/jpeg;base64,"
+	if !strings.HasPrefix(uri, prefix) {
+		return nil, errors.New("rconsole: Xiaohongshu image is not JPEG")
+	}
+	frame, err := base64.StdEncoding.DecodeString(uri[len(prefix):])
+	if err != nil {
+		return nil, errors.New("rconsole: Xiaohongshu image base64 is malformed")
+	}
+	if len(frame) == 0 {
+		return nil, errors.New("rconsole: Xiaohongshu image frame is empty")
+	}
+	return frame, nil
+}
+
+// downloadXhsVideoStream is the whole temp-file lifecycle for one video: a
+// unique file under tempDir, a hard byte cap, MP4 validation and removal on
+// every failure path. The caller removes the returned path after sending.
+func downloadXhsVideoStream(ctx context.Context, opener XHSVideoOpener, tempDir, rawURL string, limit int64) (string, int64, error) {
+	if opener == nil {
+		return "", 0, errors.New("rconsole: Xiaohongshu video opener is missing")
+	}
+	if limit <= 0 {
+		limit = xhsVideoLimit
+	}
+	body, contentLength, err := opener(ctx, rawURL)
+	if err != nil {
+		return "", 0, err
+	}
+	if body == nil {
+		return "", 0, errors.New("rconsole: Xiaohongshu video body is empty")
+	}
+	defer body.Close()
+	if contentLength > limit {
+		return "", 0, errors.New("rconsole: Xiaohongshu video content length exceeds limit")
+	}
+	file, err := os.CreateTemp(tempDir, "rconsole-xhs-*.mp4")
+	if err != nil {
+		return "", 0, errors.New("rconsole: create Xiaohongshu temp video")
+	}
+	name := file.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = file.Close()
+			_ = os.Remove(name)
+		}
+	}()
+	written, err := io.Copy(file, io.LimitReader(body, limit+1))
+	if err != nil {
+		return "", 0, errors.New("rconsole: Xiaohongshu video copy failed")
+	}
+	if written > limit {
+		return "", 0, errors.New("rconsole: Xiaohongshu video exceeds limit")
+	}
+	if written == 0 {
+		return "", 0, errors.New("rconsole: Xiaohongshu video is empty")
+	}
+	if err := file.Close(); err != nil {
+		return "", 0, errors.New("rconsole: close Xiaohongshu temp video")
+	}
+	if err := validateMP4(name); err != nil {
+		return "", 0, err
+	}
+	cleanup = false
+	return name, written, nil
+}
+
+func (p *plugin) xhsDownloadVideo(ctx context.Context, rawURL string, limit int64) (string, int64, error) {
+	opener := p.options.XHSVideoOpener
+	if opener == nil && p.xhs != nil {
+		opener = p.xhs.openVideo
+	}
+	return downloadXhsVideoStream(ctx, opener, p.tempDir, rawURL, limit)
+}
+
+type xhsGalleryJob struct {
+	sender   sdk.Sender
+	outgoing sdk.Outgoing
+	title    string
+	urls     []string
+	selfID   int64
+	noteID   string
+}
+
+type xhsVideoJob struct {
+	sender   sdk.Sender
+	outgoing sdk.Outgoing
+	meta     xhsMeta
+	maxBytes int64
+}
+
+// buildXhsGalleryNodes creates one intro card followed by one image card per
+// downloaded frame, mirroring the Heybox gallery shape on the same OneBot
+// forward pipeline.
+func buildXhsGalleryNodes(title string, frames [][]byte, selfID int64, now time.Time) []sdk.ForwardNode {
+	if len(frames) == 0 {
+		return nil
+	}
+	if selfID <= 0 {
+		selfID = 1
+	}
+	displayTitle := cleanXhsText(title)
+	if displayTitle == "" {
+		displayTitle = "小红书图集"
+	}
+	nodes := make([]sdk.ForwardNode, 0, len(frames)+1)
+	nodes = append(nodes, sdk.ForwardNode{
+		Name: "OTONASHI", UserID: selfID, Time: now.Unix(),
+		Content: []sdk.Segment{sdk.Text(fmt.Sprintf("【小红书图集】%s\n共 %d 张", displayTitle, len(frames)))},
+	})
+	for _, frame := range frames {
+		nodes = append(nodes, sdk.ForwardNode{
+			Name: "XIAOHONGSHU · RCONSOLE", UserID: selfID, Time: now.Unix(),
+			Content: []sdk.Segment{sdk.ImageJPEG(frame)},
+		})
+	}
+	return nodes
+}
+
+func (p *plugin) enqueueXhsGallery(job xhsGalleryJob) bool {
+	p.startMu.Lock()
+	ctx := p.ctx
+	p.startMu.Unlock()
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case p.xhsGalleryJobs <- job:
+		return true
+	case <-ctx.Done():
+		return false
+	default:
+		return false
+	}
+}
+
+func (p *plugin) enqueueXhsVideo(job xhsVideoJob) bool {
+	p.startMu.Lock()
+	ctx := p.ctx
+	p.startMu.Unlock()
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case p.xhsVideoJobs <- job:
+		return true
+	case <-ctx.Done():
+		return false
+	default:
+		return false
+	}
+}
+
+// deliverXhsGallery downloads at most nine images with three workers. A
+// partial failure only drops that frame; an unsupported adapter or a failed
+// forward send is logged and never touches the already-sent main card.
+func (p *plugin) deliverXhsGallery(parent context.Context, job xhsGalleryJob) {
+	if len(job.urls) == 0 {
+		return
+	}
+	frames := make([][]byte, len(job.urls))
+	semaphore := make(chan struct{}, xhsGalleryWorkers)
+	var wait sync.WaitGroup
+	for index, rawURL := range job.urls {
+		wait.Add(1)
+		go func(index int, rawURL string) {
+			defer wait.Done()
+			select {
+			case semaphore <- struct{}{}:
+				defer func() { <-semaphore }()
+			case <-parent.Done():
+				return
+			}
+			imageCtx, cancel := context.WithTimeout(parent, xhsImageTimeout)
+			frame, err := p.xhsGalleryFrame(imageCtx, rawURL)
+			cancel()
+			if err != nil {
+				p.logger.Warn("rconsole Xiaohongshu gallery image failed", "account", job.outgoing.AccountID, "note", job.noteID, "error", err)
+				return
+			}
+			frames[index] = frame
+		}(index, rawURL)
+	}
+	wait.Wait()
+	validFrames := make([][]byte, 0, len(frames))
+	for _, frame := range frames {
+		if len(frame) > 0 {
+			validFrames = append(validFrames, frame)
+		}
+	}
+	if len(validFrames) == 0 {
+		p.logger.Warn("rconsole Xiaohongshu gallery has no valid images", "account", job.outgoing.AccountID, "note", job.noteID)
+		return
+	}
+	if len(validFrames) < len(job.urls) {
+		p.logger.Warn("rconsole Xiaohongshu gallery partially downloaded", "account", job.outgoing.AccountID, "note", job.noteID,
+			"valid", len(validFrames), "requested", len(job.urls))
+	}
+	sender, ok := job.sender.(sdk.ForwardSender)
+	if !ok {
+		p.logger.Warn("rconsole Xiaohongshu gallery forward unsupported", "account", job.outgoing.AccountID, "note", job.noteID)
+		return
+	}
+	outgoing := job.outgoing
+	outgoing.Message = []sdk.Segment{sdk.Forward(buildXhsGalleryNodes(job.title, validFrames, job.selfID, p.now())...)}
+	if _, err := sender.SendForwardMessage(parent, outgoing); err != nil {
+		p.logger.Warn("rconsole Xiaohongshu gallery forward failed", "account", job.outgoing.AccountID, "note", job.noteID, "error", err)
+	}
+}
+
+// deliverXhsVideo streams one video to a unique temp file and sends it as an
+// sdk.VideoFile segment. The deferred removal runs after every success or
+// failure path, so the process never accumulates media files.
+func (p *plugin) deliverXhsVideo(parent context.Context, job xhsVideoJob) {
+	if job.sender == nil || job.meta.VideoURL == "" {
+		return
+	}
+	limit := job.maxBytes
+	if limit <= 0 || limit > xhsVideoLimit {
+		limit = xhsVideoLimit
+	}
+	ctx, cancel := context.WithTimeout(parent, xhsVideoTimeout)
+	defer cancel()
+	path, size, err := p.xhsDownloadVideo(ctx, job.meta.VideoURL, limit)
+	if err != nil {
+		if ctx.Err() == nil {
+			p.logger.Warn("rconsole Xiaohongshu video download failed", "account", job.outgoing.AccountID, "note", job.meta.NoteID, "error", err)
+		}
+		p.sendXhsVideoLink(parent, job, "视频下载失败或超过 50 MB 安全上限，已保留原链接")
+		return
+	}
+	defer os.Remove(path)
+	segment, err := sdk.VideoFile(path)
+	if err != nil {
+		p.sendXhsVideoLink(parent, job, "视频文件不可用，已保留原链接")
+		return
+	}
+	outgoing := job.outgoing
+	outgoing.Message = []sdk.Segment{segment}
+	if _, err := job.sender.SendMessage(ctx, outgoing); err != nil {
+		if ctx.Err() == nil {
+			p.logger.Warn("rconsole Xiaohongshu video send failed", "account", job.outgoing.AccountID, "note", job.meta.NoteID, "error", err)
+		}
+		p.sendXhsVideoLink(parent, job, "视频发送失败，已保留原链接")
+		return
+	}
+	p.logger.Info("rconsole Xiaohongshu video sent", "account", job.outgoing.AccountID, "note", job.meta.NoteID, "bytes", size)
+}
+
+func (p *plugin) sendXhsVideoLink(ctx context.Context, job xhsVideoJob, note string) {
+	outgoing := job.outgoing
+	outgoing.Message = []sdk.Segment{sdk.Text(note + "\n" + job.meta.URL)}
+	if _, err := job.sender.SendMessage(ctx, outgoing); err != nil && ctx.Err() == nil {
+		p.logger.Warn("rconsole Xiaohongshu link fallback failed", "account", job.outgoing.AccountID, "note", job.meta.NoteID)
+	}
+}
+
+// handleXiaohongshuMessage is the single entry for text links and QQ json
+// cards. Metadata failures return a friendly link-preserving reply and never
+// write a cache entry.
+func (p *plugin) handleXiaohongshuMessage(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil || c.Sender == nil || p.xhs == nil {
+		return sdk.Next, nil
+	}
+	event := c.Event
+	if event.PostType != "message" || (event.MessageType != "group" && event.MessageType != "private") {
+		return sdk.Next, nil
+	}
+	if event.UserID <= 0 || event.SelfID <= 0 || event.UserID == event.SelfID {
+		return sdk.Next, nil
+	}
+	if event.MessageType == "group" && event.GroupID <= 0 {
+		return sdk.Next, nil
+	}
+	config := readSettings(c.Config)
+	if !config.Enabled {
+		return sdk.Next, nil
+	}
+	refs := parseXhsRefsFromSegments(event.Message)
+	if len(refs) == 0 {
+		return sdk.Next, nil
+	}
+	if !p.allowCooldown(cooldownKey(c) + ":xhs") {
+		return sdk.Stop, nil
+	}
+	ref := refs[0]
+	account := accountID(c)
+	p.xhs.bindStore(c.Store)
+	if ref.isShort() {
+		resolveCtx, resolveCancel := context.WithTimeout(ctx, xhsRequestTimeout)
+		resolved, err := p.xhs.resolveShort(resolveCtx, ref)
+		resolveCancel()
+		if err != nil {
+			p.logger.Warn("rconsole Xiaohongshu short link failed", "account", account, "error", err)
+			if _, sendErr := c.Reply(ctx, sdk.Text("小红书短链解析失败，请直接发送笔记完整链接或分享卡片。")); sendErr != nil {
+				return sdk.Stop, sendErr
+			}
+			return sdk.Stop, nil
+		}
+		ref = resolved
+	}
+	metadataCtx, cancel := context.WithTimeout(ctx, xhsRequestTimeout)
+	meta, err := p.xhs.metadata(metadataCtx, account, ref)
+	cancel()
+	if err != nil {
+		p.logger.Warn("rconsole Xiaohongshu metadata failed", "account", account, "note", ref.ID, "error", err)
+		if _, sendErr := c.Reply(ctx, sdk.Text(xhsFailureText(ref, err))); sendErr != nil {
+			return sdk.Stop, sendErr
+		}
+		return sdk.Stop, nil
+	}
+	fallback := xhsFallback(meta)
+	result := p.renderXhsCard(ctx, c.Store, c.Render, account, meta, fallback)
+	var segments []sdk.Segment
+	if result.Image {
+		segments = append(segments, result.Segment)
+	} else {
+		text := result.Text
+		if text == "" {
+			text = fallback
+		}
+		segments = append(segments, sdk.Text(text))
+	}
+	if _, err := c.Reply(ctx, segments...); err != nil {
+		return sdk.Stop, fmt.Errorf("rconsole: send Xiaohongshu card: %w", err)
+	}
+	if meta.NoteType != "video" && len(meta.Images) > 1 {
+		urls := meta.Images
+		if len(urls) > xhsGalleryMaxImages {
+			urls = urls[:xhsGalleryMaxImages]
+		}
+		job := xhsGalleryJob{
+			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
+			title: meta.Title, urls: urls, selfID: event.SelfID, noteID: meta.NoteID,
+		}
+		if !p.enqueueXhsGallery(job) {
+			p.logger.Warn("rconsole Xiaohongshu gallery queue full or stopped", "account", account, "note", meta.NoteID)
+		}
+	}
+	if meta.NoteType == "video" && meta.VideoURL != "" && config.SendVideo {
+		maxBytes := int64(xhsVideoLimit)
+		if configured := config.MaxVideoMB << 20; configured > 0 && configured < maxBytes {
+			maxBytes = configured
+		}
+		job := xhsVideoJob{
+			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
+			meta: meta, maxBytes: maxBytes,
+		}
+		if !p.enqueueXhsVideo(job) {
+			p.logger.Warn("rconsole Xiaohongshu video queue full or stopped", "account", account, "note", meta.NoteID)
+		}
+	}
+	return sdk.Stop, nil
+}
+
+func xhsFailureText(ref xhsRef, err error) string {
+	link := ref.URL
+	if link == "" {
+		link = canonicalXhsURL(ref.ID, ref.XSecToken, ref.XSecSource)
+	}
+	switch {
+	case errors.Is(err, errXhsBlocked):
+		return "小红书笔记触发了登录验证或风控，暂时无法解析，已保留原链接：\n" + link
+	case errors.Is(err, context.DeadlineExceeded):
+		return "小红书笔记解析超时，已保留原链接：\n" + link
+	default:
+		return "小红书笔记解析失败，已保留原链接：\n" + link
+	}
+}
+
+func xhsTypeLabel(meta xhsMeta) string {
+	if meta.NoteType == "video" {
+		if meta.VideoDuration > 0 {
+			return "视频 · " + formatDuration(meta.VideoDuration)
+		}
+		return "视频"
+	}
+	if len(meta.Images) > 0 {
+		return fmt.Sprintf("图文 · %d张", len(meta.Images))
+	}
+	return "图文"
+}
+
+func xhsFallback(meta xhsMeta) string {
+	return fmt.Sprintf("【小红书】%s\n作者：%s · %s\n点赞 %s · 收藏 %s · 评论 %s · 分享 %s\n%s\n链接：%s",
+		meta.Title, meta.Author, xhsTypeLabel(meta),
+		formatCount(meta.Stats.Likes), formatCount(meta.Stats.Favorites),
+		formatCount(meta.Stats.Comments), formatCount(meta.Stats.Shares),
+		meta.Desc, meta.URL)
+}
+
+// The following geometry constants are duplicated from xiaohongshu_card.html
+// deliberately: the viewport height must be derived from the same numbers the
+// CSS uses, otherwise the footer is clipped on long titles or wrapped pills.
+const (
+	xhsCardWidth          = pluginkit.DefaultCardWidth
+	xhsCardPadding        = 14.0
+	xhsPaperPaddingX      = 22.0
+	xhsPaperPaddingTop    = 20.0
+	xhsPaperPaddingBottom = 20.0
+	xhsContentWidth       = 628.0
+	xhsHeroHeight         = 300.0
+	xhsHeroMarginBottom   = 16.0
+	xhsTitleFontSize      = 25.0
+	xhsTitleLineHeight    = 33.0
+	xhsTitleMaxLines      = 2
+	xhsTitleMarginBottom  = 12.0
+	xhsMetaFontSize       = 11.5
+	xhsMetaPillHeight     = 28.0
+	xhsMetaPillPadding    = 24.0
+	xhsMetaGap            = 8.0
+	xhsMetaMarginBottom   = 13.0
+	xhsSummaryFontSize    = 13.5
+	xhsSummaryLineHeight  = 22.3
+	xhsSummaryMaxLines    = 4
+	xhsSummaryPaddingX    = 16.0
+	xhsSummaryPaddingY    = 30.0
+	xhsSummaryBorder      = 2.0
+	xhsStatsMarginTop     = 14.0
+	xhsStatHeight         = 56.0
+	xhsStatsGap           = 10.0
+	xhsStatsHeight        = 2*xhsStatHeight + xhsStatsGap
+	xhsFooterMarginTop    = 16.0
+	xhsFooterHeight       = 24.0
+)
+
+type xhsCardData struct {
+	Title      string
+	Author     string
+	TypeLabel  string
+	Published  string
+	Summary    string
+	URL        string
+	NoteID     string
+	Cover      template.URL
+	Likes      string
+	Favorites  string
+	Comments   string
+	Shares     string
+	ThemeClass string
+	DesignCSS  template.CSS
+}
+
+func buildXhsCardData(meta xhsMeta) xhsCardData {
+	title := cleanXhsText(meta.Title)
+	if title == "" {
+		title = "小红书笔记"
+	}
+	summary := cleanXhsText(meta.Desc)
+	if summary == "" {
+		summary = "（暂无正文）"
+	}
+	return xhsCardData{
+		Title: title, Author: cleanXhsText(meta.Author), TypeLabel: xhsTypeLabel(meta),
+		Published: meta.PublishTime, Summary: summary, URL: meta.URL, NoteID: meta.NoteID,
+		Cover: template.URL(meta.Cover),
+		Likes: formatCount(meta.Stats.Likes), Favorites: formatCount(meta.Stats.Favorites),
+		Comments: formatCount(meta.Stats.Comments), Shares: formatCount(meta.Stats.Shares),
+		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
+		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+	}
+}
+
+// xhsCardHeight measures the exact viewport. Cover height, two title lines,
+// every wrapped meta row (a long author pushes the date pill to a second row),
+// four summary lines, the 2x2 stat grid and a 24 px footer all contribute. The
+// paper keeps 20 px below the footer so nothing is clipped.
+func xhsCardHeight(data xhsCardData, hasCover bool) int {
+	titleLines := xhsWrappedLines(data.Title, xhsTitleFontSize, xhsContentWidth, xhsTitleMaxLines)
+	if titleLines <= 0 {
+		titleLines = 1
+	}
+	summaryLines := xhsWrappedLines(data.Summary, xhsSummaryFontSize,
+		xhsContentWidth-2*xhsSummaryPaddingX-xhsSummaryBorder, xhsSummaryMaxLines)
+	if summaryLines <= 0 {
+		summaryLines = 1
+	}
+	metaRows := xhsMetaRowCount(data)
+	height := 2*xhsCardPadding + xhsPaperPaddingTop + xhsPaperPaddingBottom
+	if hasCover {
+		height += xhsHeroHeight + xhsHeroMarginBottom
+	}
+	height += float64(titleLines)*xhsTitleLineHeight + xhsTitleMarginBottom
+	height += float64(metaRows)*xhsMetaPillHeight + float64(metaRows-1)*xhsMetaGap + xhsMetaMarginBottom
+	height += float64(summaryLines)*xhsSummaryLineHeight + xhsSummaryPaddingY + xhsSummaryBorder
+	height += xhsStatsMarginTop + xhsStatsHeight
+	height += xhsFooterMarginTop + xhsFooterHeight
+	return int(math.Ceil(height))
+}
+
+func xhsMetaRowCount(data xhsCardData) int {
+	pills := []string{"作者 · " + data.Author, data.TypeLabel}
+	if strings.TrimSpace(data.Published) != "" {
+		pills = append(pills, data.Published+" 发布")
+	}
+	rows, used := 1, 0.0
+	for _, text := range pills {
+		width := math.Min(xhsContentWidth, xhsTextWidth(text, xhsMetaFontSize)+xhsMetaPillPadding)
+		if used == 0 {
+			used = width
+			continue
+		}
+		if used+xhsMetaGap+width <= xhsContentWidth {
+			used += xhsMetaGap + width
+			continue
+		}
+		rows++
+		used = width
+	}
+	return rows
+}
+
+// xhsTextWidth approximates one rendered text run: CJK glyphs are one em,
+// ASCII letters/digits about 0.55 em, and spaces about 0.24 em. It is used only
+// to decide where the flex meta pills wrap, never to truncate text.
+func xhsTextWidth(value string, fontSize float64) float64 {
+	width := 0.0
+	for _, character := range value {
+		switch {
+		case character == ' ' || character == '\t' || character == '\n':
+			width += fontSize * 0.24
+		case character < 128:
+			width += fontSize * 0.55
+		default:
+			width += fontSize
+		}
+	}
+	return width
+}
+
+// xhsWrappedLines counts greedy line wraps for a title/summary block. ASCII
+// words stay together, CJK can break between characters, and the count is
+// clamped to the CSS line clamp.
+func xhsWrappedLines(value string, fontSize, maxWidth float64, maxLines int) int {
+	if value == "" || fontSize <= 0 || maxWidth <= 0 || maxLines <= 0 {
+		return 1
+	}
+	lines, used := 1, 0.0
+	for index := 0; index < len(value); {
+		character, size := utf8.DecodeRuneInString(value[index:])
+		if character == '\n' {
+			lines++
+			used = 0
+			index += size
+			if lines >= maxLines {
+				return maxLines
+			}
+			continue
+		}
+		if character == ' ' || character == '\t' {
+			if used > 0 {
+				used += fontSize * 0.24
+			}
+			index += size
+			continue
+		}
+		tokenWidth := 0.0
+		if character < 128 {
+			for index < len(value) {
+				next, nextSize := utf8.DecodeRuneInString(value[index:])
+				if next >= 128 || next == ' ' || next == '\t' || next == '\n' {
+					break
+				}
+				tokenWidth += fontSize * 0.55
+				index += nextSize
+			}
+		} else {
+			tokenWidth = fontSize
+			index += size
+		}
+		if used > 0 && used+tokenWidth > maxWidth {
+			lines++
+			used = 0
+			if lines >= maxLines {
+				return maxLines
+			}
+		}
+		used += tokenWidth
+	}
+	return lines
+}
+
+func (p *plugin) xhsCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
+	if renderer == nil {
+		return nil, sdk.ErrRenderUnavailable
+	}
+	if p.xhsTemplate == nil {
+		return nil, errors.New("rconsole: Xiaohongshu card template is unavailable")
+	}
+	if height <= 0 {
+		height = int(math.Ceil(2*xhsCardPadding + xhsPaperPaddingTop + xhsPaperPaddingBottom +
+			float64(xhsTitleMaxLines)*xhsTitleLineHeight + xhsTitleMarginBottom +
+			2*xhsMetaPillHeight + xhsMetaGap + xhsMetaMarginBottom +
+			float64(xhsSummaryMaxLines)*xhsSummaryLineHeight + xhsSummaryPaddingY + xhsSummaryBorder +
+			xhsStatsMarginTop + xhsStatsHeight + xhsFooterMarginTop + xhsFooterHeight))
+	}
+	return pluginkit.NewCardRendererFromTemplate(renderer, p.xhsTemplate, pluginkit.CardOptions{
+		Width: pluginkit.DefaultCardWidth, Height: height,
+		Timeout: 12 * time.Second, WaitUntil: "dom_content_loaded",
+	})
+}
+
+func (p *plugin) renderXhsCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta xhsMeta, fallback string) pluginkit.CardResult {
+	if renderer == nil {
+		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}
+	}
+	data := buildXhsCardData(meta)
+	p.bindCardCache(store)
+	cacheKey := fmt.Sprintf("rconsole:xhs:card:v1:%d:%s", account, meta.NoteID)
+	coverFailed := false
+	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
+		hasCover := data.Cover != ""
+		if hasCover {
+			coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
+			uri, coverErr := p.xhsCoverDataURI(coverCtx, string(data.Cover))
+			coverCancel()
+			if coverErr != nil {
+				coverFailed = true
+				hasCover = false
+				data.Cover = ""
+				p.logger.Warn("rconsole Xiaohongshu cover failed", "account", account, "note", meta.NoteID, "error", coverErr)
+			} else {
+				data.Cover = template.URL(uri)
+			}
+		}
+		data.Likes = formatCount(meta.Stats.Likes)
+		data.Favorites = formatCount(meta.Stats.Favorites)
+		data.Comments = formatCount(meta.Stats.Comments)
+		data.Shares = formatCount(meta.Stats.Shares)
+		card, cardErr := p.xhsCardRenderer(renderer, xhsCardHeight(data, hasCover))
+		if cardErr != nil {
+			return nil, cardErr
+		}
+		rendered, renderErr := p.renderXhsCardPayload(loadCtx, card, data, fallback)
+		if renderErr == nil {
+			cacheRenderedCard(loadCtx, store, cacheKey, rendered, !coverFailed)
+		}
+		return rendered, renderErr
+	}, func([]byte) bool {
+		return !coverFailed
+	})
+	if err != nil {
+		return pluginkit.CardResult{Text: fallback, Err: err}
+	}
+	return decodeCardPayload(payload, fallback)
+}
+
+func (p *plugin) renderXhsCardPayload(ctx context.Context, card *pluginkit.CardRenderer, data xhsCardData, fallback string) ([]byte, error) {
+	result := card.Render(ctx, data, fallback)
+	if !result.Image {
+		if result.Err != nil {
+			return nil, result.Err
+		}
+		return nil, errors.New("rconsole: Xiaohongshu card renderer returned text")
+	}
+	decoded, format, err := pluginkit.DecodeCardBytes(result.Segment)
+	if err != nil {
+		return nil, err
+	}
+	if len(decoded) > pluginkit.MaxCardBytes {
+		return nil, errors.New("rconsole: rendered Xiaohongshu card exceeds the OneBot image budget")
+	}
+	return json.Marshal(cachedCard{Format: format, Data: decoded})
+}
