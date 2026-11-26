@@ -206,11 +206,44 @@ func TestNeteaseSubtitleFiltersEmptyFields(t *testing.T) {
 	data := buildNeteaseCardData("枯萎的花", []neteaseTrack{{
 		Name: "枯萎的花", Artists: "\u3164", Album: "枯萎的花", Duration: "04:30",
 	}})
-	if len(data.Tracks) != 1 || data.Tracks[0].Subtitle != "枯萎的花" {
-		t.Fatalf("card subtitle = %#v", data.Tracks)
+	if len(data.Songs) != 1 || data.Songs[0].Subtitle != "枯萎的花" {
+		t.Fatalf("card subtitle = %#v", data.Songs)
 	}
-	if strings.HasPrefix(data.Tracks[0].Subtitle, "·") || strings.Contains(data.Tracks[0].Subtitle, " · ") {
-		t.Fatalf("card subtitle has a stray separator: %q", data.Tracks[0].Subtitle)
+	if strings.HasPrefix(data.Songs[0].Subtitle, "·") || strings.Contains(data.Songs[0].Subtitle, " · ") {
+		t.Fatalf("card subtitle has a stray separator: %q", data.Songs[0].Subtitle)
+	}
+}
+
+func TestNeteaseCardHeaderRendersQueryAndVinyl(t *testing.T) {
+	data := buildNeteaseCardData("枯萎的花", []neteaseTrack{
+		{Name: "枯萎的花", Artists: "\u3164", Album: "枯萎的花", Duration: "04:30"},
+		{Name: "另一首", Artists: "歌手", Album: "专辑", Duration: "03:20"},
+	})
+	parsed, err := sdk.ParseHTMLTemplate("rconsole.netease.header.test", string(neteaseCardHTML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	markup, err := parsed.Render(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`class="nt-badge"`,
+		`class="nt-vinyl"`,
+		`class="nt-art"`,
+		`<h1 class="nt-title" title="枯萎的花">「枯萎的花」</h1>`,
+		`class="nt-status"`,
+		`已匹配以下候选曲目`,
+		`发送 #听1 ~ #听2`,
+	} {
+		if !strings.Contains(markup, want) {
+			t.Fatalf("header markup missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"今晚，听点什么", "关键词 ·", `class="pill pill--accent nt-query"`} {
+		if strings.Contains(markup, unwanted) {
+			t.Fatalf("header markup still contains %q", unwanted)
+		}
 	}
 }
 
@@ -275,8 +308,8 @@ func TestNeteaseSearchDropsInvisibleArtistFillers(t *testing.T) {
 		t.Fatalf("cleaned track = %+v", tracks)
 	}
 	data := buildNeteaseCardData("枯萎的花", tracks)
-	if len(data.Tracks) != 1 || data.Tracks[0].Subtitle != "枯萎的花" {
-		t.Fatalf("card subtitle = %#v", data.Tracks)
+	if len(data.Songs) != 1 || data.Songs[0].Subtitle != "枯萎的花" {
+		t.Fatalf("card subtitle = %#v", data.Songs)
 	}
 }
 
@@ -383,14 +416,12 @@ func TestNeteasePickCachesSearchPerAccountAndStoresSelectionForFiveMinutes(t *te
 	}
 }
 
-func TestNeteaseCacheKeysUseV2(t *testing.T) {
-	for name, got := range map[string]string{
-		"search": neteaseSearchCacheKey(10001, "晴天"),
-		"card":   neteaseCardCacheKey(10001, "晴天"),
-	} {
-		if !strings.HasPrefix(got, "rconsole:netease:"+name+":v2:") {
-			t.Fatalf("%s cache key = %q, want v2 prefix", name, got)
-		}
+func TestNeteaseCacheKeysUseExpectedVersions(t *testing.T) {
+	if got := neteaseSearchCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:search:v2:") {
+		t.Fatalf("search cache key = %q, want v2 prefix", got)
+	}
+	if got := neteaseCardCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:card:v3:") {
+		t.Fatalf("card cache key = %q, want v3 prefix", got)
 	}
 }
 
@@ -854,7 +885,7 @@ func TestNeteaseLiveCardRender(t *testing.T) {
 	if data.Cover == "" {
 		t.Fatal("live tracks produced no usable cover")
 	}
-	card, err := instance.neteaseCardRenderer(renderer, neteaseCardHeight(len(data.Tracks)))
+	card, err := instance.neteaseCardRenderer(renderer, neteaseCardHeight(len(data.Songs)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -919,7 +950,7 @@ func TestNeteaseCardLiveRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	data.Cover = template.URL(uri)
-	height := neteaseCardHeight(len(data.Tracks))
+	height := neteaseCardHeight(len(data.Songs))
 	card, err := instance.neteaseCardRenderer(renderer, height)
 	if err != nil {
 		t.Fatal(err)

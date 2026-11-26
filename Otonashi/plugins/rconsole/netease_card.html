@@ -15,26 +15,38 @@ body{width:700px;min-height:100vh}
 .nt-star--tr{right:16px;transform:scaleX(-1)}
 .nt-stack{position:relative;z-index:1;display:flex;flex-direction:column;flex:1;min-height:0}
 .nt-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
-.nt-headline{display:flex;align-items:center;gap:14px;min-width:0}
-.nt-art{display:grid;place-items:center;width:56px;height:56px;border-radius:18px;overflow:hidden;flex:0 0 auto;
-background:var(--hero-bg);border:1px solid var(--line-strong);box-shadow:var(--hero-shadow);color:var(--accent-ink)}
+.nt-headline{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
+.nt-badge{position:relative;width:92px;height:64px;flex:0 0 auto}
+.nt-vinyl{position:absolute;left:28px;top:0;width:64px;height:64px;border-radius:50%;overflow:hidden;z-index:1;
+background:radial-gradient(circle at 36% 28%,rgba(255,255,255,.14),transparent 34%),
+repeating-radial-gradient(circle at 50% 50%,#101817 0 1.2px,#26312f 1.2px 2.4px,#0e1514 2.4px 3.2px),#0b1211;
+box-shadow:0 7px 16px rgba(23,49,43,.16),0 0 0 1px rgba(15,29,26,.25)}
+.nt-vinyl::before{content:"";position:absolute;left:50%;top:50%;width:24px;height:24px;border-radius:50%;transform:translate(-50%,-50%);
+background:radial-gradient(circle at 50% 50%,#08100f 0 1.8px,transparent 2.2px),
+radial-gradient(circle at 35% 28%,#f7fbf8 0,#b7e0d1 20%,#6aa896 50%,#2f5d52 100%);
+box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),0 0 0 4px rgba(6,12,11,.72),0 0 0 5px rgba(255,255,255,.08)}
+.nt-vinyl::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;
+background:linear-gradient(128deg,rgba(255,255,255,.20) 0 8%,transparent 38% 72%,rgba(0,0,0,.24) 100%)}
+.nt-art{display:grid;place-items:center;position:absolute;left:0;top:4px;z-index:2;width:56px;height:56px;border-radius:18px;overflow:hidden;flex:0 0 auto;
+background:var(--hero-bg);border:1px solid var(--line-strong);box-shadow:0 6px 14px rgba(30,76,64,.18),var(--hero-shadow);color:var(--accent-ink)}
 .nt-art img{display:block;width:100%;height:100%;object-fit:cover}
 .nt-art svg{width:25px;height:25px;opacity:.86}
-.nt-headcopy{min-width:0}
+.nt-headcopy{min-width:0;flex:1}
 .nt-kicker{display:inline-flex;align-items:center;gap:8px;font-size:10px;line-height:1;font-weight:750;letter-spacing:.16em;color:var(--accent-ink)}
 .nt-eq{display:inline-flex;align-items:flex-end;gap:2px;height:11px}
 .nt-eq i{display:block;width:2px;border-radius:2px;background:var(--accent);opacity:.85}
 .nt-eq i:nth-child(1){height:5px}.nt-eq i:nth-child(2){height:10px}.nt-eq i:nth-child(3){height:7px}.nt-eq i:nth-child(4){height:11px}
-.nt-title{margin-top:7px;font-size:25px;line-height:1.18;font-weight:820;letter-spacing:-.015em;color:var(--ink);white-space:nowrap}
+.nt-title{margin-top:7px;font-size:25px;line-height:1.18;font-weight:820;letter-spacing:-.015em;color:var(--ink);
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .nt-count{display:flex;align-items:flex-end;gap:7px;flex:0 0 auto;padding:7px 12px 6px;border-radius:15px;
 background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent-ink)}
 .nt-count strong{font-size:29px;line-height:.9;font-weight:840;letter-spacing:-.03em}
 .nt-count span{font-size:10px;line-height:1.1;font-weight:700;letter-spacing:.08em;opacity:.85;padding-bottom:1px}
 .nt-query-row{display:flex;align-items:center;gap:10px;margin-bottom:14px;min-width:0}
 .nt-query-row>.pill{height:29px;padding:0 13px;border-radius:999px;font-size:11.5px;line-height:1}
-.nt-query{max-width:440px;font-weight:650;letter-spacing:.02em;
-overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nt-query em{font-style:normal;color:var(--muted);font-weight:600;letter-spacing:.04em}
+.nt-status{display:inline-flex;align-items:center;gap:7px;height:29px;min-width:0;flex:1;font-size:11px;font-weight:620;
+letter-spacing:.03em;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-status-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--dot-glow);flex:0 0 auto}
 .nt-command{margin-left:auto;flex:0 0 auto;font-weight:650;letter-spacing:.02em;color:var(--muted);white-space:nowrap}
 .nt-list{display:flex;flex-direction:column;gap:8px}
 .nt-track{display:flex;align-items:center;gap:12px;min-height:58px;padding:8px 12px 8px 10px;border-radius:var(--nt-radius);
@@ -66,22 +78,25 @@ font-size:9.5px;font-weight:700;letter-spacing:.12em;white-space:nowrap}
     <div class="nt-stack">
       <header class="nt-header">
         <div class="nt-headline">
-          <figure class="nt-art">
-            {{if .Cover}}<img src="{{.Cover}}" alt="">{{else}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>{{end}}
-          </figure>
+          <div class="nt-badge">
+            <span class="nt-vinyl" aria-hidden="true"></span>
+            <figure class="nt-art">
+              {{if .Cover}}<img src="{{.Cover}}" alt="">{{else}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>{{end}}
+            </figure>
+          </div>
           <div class="nt-headcopy">
             <span class="nt-kicker"><span class="nt-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>NETEASE CLOUD MUSIC</span>
-            <h1 class="nt-title">今晚，听点什么</h1>
+            <h1 class="nt-title" title="{{.Query}}">「{{.Query}}」</h1>
           </div>
         </div>
-        <div class="nt-count"><strong>{{.Count}}</strong><span>首候选</span></div>
+        <div class="nt-count"><strong>{{len .Songs}}</strong><span>首候选</span></div>
       </header>
       <div class="nt-query-row">
-        <span class="pill pill--accent nt-query"><em>关键词 ·</em>&nbsp;{{.Keyword}}</span>
-        <span class="pill nt-command">发送 #听1 ~ #听{{.Count}}</span>
+        <span class="nt-status"><span class="nt-status-dot"></span>已匹配以下候选曲目</span>
+        <span class="pill nt-command">发送 #听1 ~ #听{{len .Songs}}</span>
       </div>
       <section class="nt-list">
-        {{range .Tracks}}
+        {{range .Songs}}
         <article class="nt-track">
           <span class="nt-index">{{.Index}}</span>
           <div class="nt-copy">

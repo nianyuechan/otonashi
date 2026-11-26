@@ -33,10 +33,9 @@ type neteaseSelection struct {
 }
 
 type neteaseCardData struct {
-	Keyword    string
-	Count      int
+	Query      string
+	Songs      []neteaseCardTrack
 	Cover      template.URL
-	Tracks     []neteaseCardTrack
 	ThemeClass string
 	DesignCSS  template.CSS
 }
@@ -371,7 +370,7 @@ func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, rende
 				}
 			}
 		}
-		card, cardErr := p.neteaseCardRenderer(renderer, neteaseCardHeight(len(data.Tracks)))
+		card, cardErr := p.neteaseCardRenderer(renderer, neteaseCardHeight(len(data.Songs)))
 		if cardErr != nil {
 			return nil, cardErr
 		}
@@ -438,7 +437,7 @@ func buildNeteaseCardData(query string, tracks []neteaseTrack) neteaseCardData {
 		keyword = string(runes[:40]) + "…"
 	}
 	data := neteaseCardData{
-		Keyword: keyword, Count: len(tracks),
+		Query:      keyword,
 		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeFreshLight),
 		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeFreshLight)),
 	}
@@ -446,7 +445,7 @@ func buildNeteaseCardData(query string, tracks []neteaseTrack) neteaseCardData {
 		if data.Cover == "" && track.CoverURL != "" {
 			data.Cover = template.URL(track.CoverURL)
 		}
-		data.Tracks = append(data.Tracks, neteaseCardTrack{
+		data.Songs = append(data.Songs, neteaseCardTrack{
 			Index: fmt.Sprintf("%02d", index+1), Name: track.Name,
 			Subtitle: neteaseSubtitle(track.Artists, track.Album), Duration: track.Duration,
 		})
@@ -508,7 +507,7 @@ func neteaseSearchCacheKey(account int64, query string) string {
 }
 
 func neteaseCardCacheKey(account int64, query string) string {
-	return fmt.Sprintf("rconsole:netease:card:v2:%d:%s", account, neteaseQueryHash(query))
+	return fmt.Sprintf("rconsole:netease:card:v3:%d:%s", account, neteaseQueryHash(query))
 }
 
 func neteaseSelectionKey(account int64, scope string) string {
