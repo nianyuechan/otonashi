@@ -612,7 +612,7 @@ func TestRConsoleCardEmbedsRealCoverInsteadOfPlaceholder(t *testing.T) {
 	if strings.Contains(html, `<div class="placeholder">BILIBILI</div>`) {
 		t.Fatal("card still rendered the BILIBILI placeholder")
 	}
-	cacheKey := fmt.Sprintf("rconsole:card:v9:%d:%s:%d", 10001, meta.BVID, meta.Page)
+	cacheKey := fmt.Sprintf("rconsole:card:v10:%d:%s:%d", 10001, meta.BVID, meta.Page)
 	if _, err := store.Get(context.Background(), cacheKey); err != nil {
 		t.Fatalf("successful cover card was not cached: %v", err)
 	}
@@ -641,7 +641,7 @@ func TestRConsoleCoverFailureIsNotCached(t *testing.T) {
 			t.Fatalf("attempt %d did not render the placeholder fallback", attempt)
 		}
 	}
-	cacheKey := fmt.Sprintf("rconsole:card:v9:%d:%s:%d", 10001, meta.BVID, meta.Page)
+	cacheKey := fmt.Sprintf("rconsole:card:v10:%d:%s:%d", 10001, meta.BVID, meta.Page)
 	if _, err := store.Get(context.Background(), cacheKey); !errors.Is(err, sdk.ErrKeyNotFound) {
 		t.Fatalf("cover failure was cached: %v", err)
 	}

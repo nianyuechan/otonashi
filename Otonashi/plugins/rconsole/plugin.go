@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -52,7 +53,175 @@ const (
 	xhhTitleLineHeight     = 33
 	xhhSummaryLineHeight   = 23
 	xhhSummaryUnitsPerLine = 42
+
+	// Bilibili card geometry. The viewport is measured per video instead of a
+	// fixed 730 px: a long UP name wraps the online pill onto a second row, and
+	// a fixed capture clipped the footer. Values mirror card.html (700 px outer
+	// width, 14 px card padding, 22 px paper padding, 352 px cover, 20 px
+	// bottom padding below the footer).
+	biliCardWidth          = pluginkit.DefaultCardWidth
+	biliCardPadding        = 14.0
+	biliPaperPaddingX      = 22.0
+	biliPaperPaddingTop    = 22.0
+	biliPaperPaddingBottom = 20.0
+	biliContentWidth       = float64(biliCardWidth) - 2*biliCardPadding - 2*biliPaperPaddingX
+	biliHeroHeight         = 352.0
+	biliTitleMarginTop     = 16.0
+	biliTitleFontSize      = 25.0
+	// Chromium rounds the 1.3 line box of the 25 px title to 32 device pixels.
+	biliTitleLineHeight = 32.0
+	biliTitleMaxLines   = 2
+	biliMetaMarginTop   = 10.0
+	biliMetaFontSize    = 10.5
+	// One pill occupies 25 px after line-box and border rounding, and a wrapped
+	// meta row adds the 8 px flex gap on top of it.
+	biliMetaPillHeight    = 25.0
+	biliMetaRowGap        = 8.0
+	biliMetaPillPadding   = 20.0
+	biliOwnerPillMaxWidth = 330.0
+	biliDescMarginTop     = 10.0
+	biliDescFontSize      = 12.5
+	biliDescLineHeight    = 19.375
+	biliDescMinHeight     = 38.0
+	biliDescMaxLines      = 2
+	biliStatsMarginTop    = 14.0
+	biliStatCardHeight    = 54.28
+	biliStatsRowGap       = 8.0
+	biliFooterHeight      = 59.0
 )
+
+// biliCardHeight measures the exact portrait viewport for one Bilibili card.
+// The 730 px capture used to clip the footer when a long UP name pushed the
+// online pill onto a second meta row, so the height now follows the real
+// content: title lines, wrapped or single meta row, description lines and a
+// symmetric 20 px paper padding below the footer.
+func biliCardHeight(data cardData) int {
+	titleLines := biliWrappedLines(data.Title, biliTitleFontSize, biliContentWidth, biliTitleMaxLines)
+	descLines := biliWrappedLines(data.Desc, biliDescFontSize, biliContentWidth, biliDescMaxLines)
+	descHeight := math.Max(biliDescMinHeight, float64(descLines)*biliDescLineHeight)
+	metaRows := biliMetaRowCount(data)
+	height := 2*biliCardPadding + biliPaperPaddingTop + biliPaperPaddingBottom + biliHeroHeight +
+		biliTitleMarginTop + float64(titleLines)*biliTitleLineHeight +
+		biliMetaMarginTop + float64(metaRows)*biliMetaPillHeight +
+		float64(metaRows-1)*biliMetaRowGap +
+		biliDescMarginTop + descHeight +
+		biliStatsMarginTop + 2*biliStatCardHeight + biliStatsRowGap +
+		biliFooterHeight
+	return int(math.Ceil(height))
+}
+
+func biliMetaRowCount(data cardData) int {
+	pills := []float64{
+		math.Min(biliOwnerPillMaxWidth, biliMetaPillWidth("UP 主 · "+data.Owner)),
+		biliMetaPillWidth(data.BVID + " · " + data.PageLabel),
+		biliMetaPillWidth(data.Duration),
+		biliMetaPillWidth(biliPublishedLabel(data.Published)),
+	}
+	if data.Online {
+		text := "当前 " + data.OnlineTotal + " 人在看"
+		if data.OnlineCount != "" {
+			text += "（网页端 " + data.OnlineCount + " 人）"
+		}
+		// The online pill also carries a 6 px dot with a 6 px gap.
+		pills = append(pills, biliMetaPillWidth(text)+12)
+	}
+	rows, used := 1, 0.0
+	for _, width := range pills {
+		if used > 0 && used+biliMetaRowGap+width > biliContentWidth {
+			rows++
+			used = width
+			continue
+		}
+		if used > 0 {
+			used += biliMetaRowGap
+		}
+		used += width
+	}
+	return rows
+}
+
+func biliPublishedLabel(published string) string {
+	if published == "日期未公开" {
+		return published
+	}
+	return published + " 发布"
+}
+
+func biliMetaPillWidth(text string) float64 {
+	return biliTextWidth(text, biliMetaFontSize) + biliMetaPillPadding
+}
+
+// biliTextWidth approximates the rendered advance width of one text run. CJK
+// glyphs occupy a full em, ASCII letters and digits about 0.55 em, and spaces
+// about 0.24 em. The values were calibrated against real Chromium captures:
+// seven CJK owner characters still fit one meta row, eight wrap.
+func biliTextWidth(value string, fontSize float64) float64 {
+	width := 0.0
+	for _, character := range value {
+		switch {
+		case character == ' ' || character == '\t' || character == '\n':
+			width += fontSize * 0.24
+		case character < 128:
+			width += fontSize * 0.55
+		default:
+			width += fontSize
+		}
+	}
+	return width
+}
+
+// biliWrappedLines counts the wrapped lines of one block with a greedy word
+// wrap: ASCII words stay together, CJK characters can break anywhere. The
+// result is clamped to maxLines because the template line-clamps the title and
+// description; anything longer simply uses the maximum height.
+func biliWrappedLines(value string, fontSize, maxWidth float64, maxLines int) int {
+	if value == "" || fontSize <= 0 || maxWidth <= 0 || maxLines <= 0 {
+		return 1
+	}
+	lines, used := 1, 0.0
+	for index := 0; index < len(value); {
+		character, size := utf8.DecodeRuneInString(value[index:])
+		if character == '\n' {
+			lines++
+			used = 0
+			index += size
+			if lines >= maxLines {
+				return maxLines
+			}
+			continue
+		}
+		if character == ' ' || character == '\t' {
+			if used > 0 {
+				used += fontSize * 0.24
+			}
+			index += size
+			continue
+		}
+		tokenWidth := 0.0
+		if character < 128 {
+			for index < len(value) {
+				next, nextSize := utf8.DecodeRuneInString(value[index:])
+				if next >= 128 || next == ' ' || next == '\t' || next == '\n' {
+					break
+				}
+				tokenWidth += fontSize * 0.55
+				index += nextSize
+			}
+		} else {
+			tokenWidth = fontSize
+			index += size
+		}
+		if used > 0 && used+tokenWidth > maxWidth {
+			lines++
+			used = 0
+			if lines >= maxLines {
+				return maxLines
+			}
+		}
+		used += tokenWidth
+	}
+	return lines
+}
 
 //go:embed card.html
 var cardHTML []byte
@@ -116,11 +285,7 @@ type plugin struct {
 	now      func() time.Time
 	tempDir  string
 
-	template    *sdk.HTMLTemplate
-	cardOptions pluginkit.CardOptions
-	cardOnce    sync.Once
-	card        *pluginkit.CardRenderer
-	cardErr     error
+	template *sdk.HTMLTemplate
 
 	xhhTemplate     *sdk.HTMLTemplate
 	neteaseTemplate *sdk.HTMLTemplate
@@ -256,12 +421,6 @@ func New(options Options) sdk.Plugin {
 	instance := &plugin{
 		options: options, logger: options.Logger, http: options.HTTPClient,
 		now: options.Now, tempDir: tempDir,
-		cardOptions: pluginkit.CardOptions{Width: pluginkit.DefaultCardWidth, Height: 730, Timeout: 12 * time.Second,
-			// The cover is an inline data URI, so DOMContentLoaded is enough: the
-			// image is decoded from memory and no network asset remains. Waiting for
-			// document "complete" adds 70-100 ms on this 700x730 template without
-			// improving fidelity.
-			WaitUntil: "dom_content_loaded"},
 		jobs:           make(chan videoJob, options.QueueSize),
 		galleryJobs:    make(chan galleryJob, options.QueueSize),
 		douyinJobs:     make(chan douyinJob, options.QueueSize),
@@ -806,11 +965,22 @@ func (p *plugin) enqueue(job videoJob) bool {
 	}
 }
 
-func (p *plugin) cardRenderer(renderer sdk.Renderer) (*pluginkit.CardRenderer, error) {
-	p.cardOnce.Do(func() {
-		p.card, p.cardErr = pluginkit.NewCardRendererFromTemplate(renderer, p.template, p.cardOptions)
+// biliCardRenderer builds one card renderer for the exact content height of
+// the current video. The template itself carries no fixed outer height, so a
+// wrapped meta row grows the viewport instead of pushing the footer outside the
+// screenshot. The cover is an inline data URI, so DOMContentLoaded is enough:
+// the image is decoded from memory and no network asset remains.
+func (p *plugin) biliCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
+	if renderer == nil {
+		return nil, sdk.ErrRenderUnavailable
+	}
+	if height <= 0 {
+		height = int(math.Ceil(biliHeroHeight + 2*biliCardPadding + biliPaperPaddingTop + biliPaperPaddingBottom))
+	}
+	return pluginkit.NewCardRendererFromTemplate(renderer, p.template, pluginkit.CardOptions{
+		Width: biliCardWidth, Height: height,
+		Timeout: 12 * time.Second, WaitUntil: "dom_content_loaded",
 	})
-	return p.card, p.cardErr
 }
 
 func (p *plugin) xhhCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
@@ -848,9 +1018,8 @@ func cacheRenderedCard(ctx context.Context, store sdk.KVStore, key string, paylo
 // render and one JPEG compression. A cover download failure deliberately
 // bypasses the KV cache so a placeholder card cannot be cached for ten minutes.
 func (p *plugin) renderCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, meta videoMeta, fallback string) pluginkit.CardResult {
-	card, err := p.cardRenderer(renderer)
-	if err != nil {
-		return pluginkit.CardResult{Text: fallback, Err: err}
+	if renderer == nil {
+		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}
 	}
 	data := buildCardData(meta)
 	p.bindCardCache(store)
@@ -858,7 +1027,7 @@ func (p *plugin) renderCard(ctx context.Context, store sdk.KVStore, renderer sdk
 	if videoKey == "" {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
-	cacheKey := fmt.Sprintf("rconsole:card:v9:%d:%s:%d", account, videoKey, meta.Page)
+	cacheKey := fmt.Sprintf("rconsole:card:v10:%d:%s:%d", account, videoKey, meta.Page)
 	if meta.Online != nil {
 		cacheKey += fmt.Sprintf(":online:%d:%d", meta.Online.Total, meta.Online.Count)
 	}
@@ -876,6 +1045,10 @@ func (p *plugin) renderCard(ctx context.Context, store sdk.KVStore, renderer sdk
 			} else {
 				data.Cover = template.URL(uri)
 			}
+		}
+		card, cardErr := p.biliCardRenderer(renderer, biliCardHeight(data))
+		if cardErr != nil {
+			return nil, cardErr
 		}
 		payload, renderErr := p.renderCardPayload(loadCtx, card, data, fallback)
 		if renderErr == nil {

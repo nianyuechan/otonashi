@@ -37,6 +37,7 @@ func TestRConsoleCardLiveRender(t *testing.T) {
 	}
 	data := buildCardData(meta)
 	data.Cover = template.URL(cover)
+	height := biliCardHeight(data)
 
 	template, err := newCardTemplate(t).Render(data)
 	if err != nil {
@@ -50,7 +51,7 @@ func TestRConsoleCardLiveRender(t *testing.T) {
 	image, err := client.Render(context.Background(), renderclient.Request{
 		HTML: template,
 		Options: renderclient.RenderOptions{
-			Width: 700, Height: 730, DeviceScaleFactor: 1,
+			Width: 700, Height: height, DeviceScaleFactor: 1,
 			WaitUntil: "document_stable", WaitSelector: "#ready",
 		},
 	})
@@ -58,7 +59,7 @@ func TestRConsoleCardLiveRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	renderMS := time.Since(start).Milliseconds()
-	if image.Width != 700 || image.Height != 730 {
+	if image.Width != 700 || image.Height != height {
 		t.Fatalf("render size = %dx%d", image.Width, image.Height)
 	}
 	rawBytes, outBytes, format := writeLiveCard(t, "rconsole", image.Data)
@@ -109,6 +110,7 @@ func TestRConsoleRealBilibiliCoverLiveRender(t *testing.T) {
 	coverMS := time.Since(coverStart).Milliseconds()
 	data := buildCardData(meta)
 	data.Cover = template.URL(cover)
+	height := biliCardHeight(data)
 	html, err := newCardTemplate(t).Render(data)
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +123,7 @@ func TestRConsoleRealBilibiliCoverLiveRender(t *testing.T) {
 	image, err := client.Render(context.Background(), renderclient.Request{
 		HTML: html,
 		Options: renderclient.RenderOptions{
-			Width: 700, Height: 730, DeviceScaleFactor: 1,
+			Width: 700, Height: height, DeviceScaleFactor: 1,
 			WaitUntil: "dom_content_loaded", WaitSelector: "#ready",
 		},
 	})
