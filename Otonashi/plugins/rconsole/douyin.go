@@ -9,6 +9,7 @@ import (
 	"html"
 	"html/template"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -25,7 +26,9 @@ import (
 )
 
 const (
-	douyinPageTimeout     = 8 * time.Second
+	douyinPageTimeout     = 3500 * time.Millisecond
+	douyinCoverTimeout    = 3 * time.Second
+	douyinVideoTimeout    = 5 * time.Minute
 	douyinMetadataTimeout = 20 * time.Second
 	douyinMetadataTTL     = 30 * time.Minute
 	douyinPageBytes       = 2 << 20
@@ -43,6 +46,7 @@ const douyinReferer = "https://www.douyin.com/"
 
 var (
 	errDouyinVideoTooLarge = errors.New("douyin: video exceeds 50 MiB")
+	errDouyinVideoNoURL    = errors.New("douyin: watermark-free video URL is unavailable")
 	douyinRouterPattern    = regexp.MustCompile(`(?s)window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*</script>`)
 	douyinUserAgent        = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
 		"(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -119,7 +123,7 @@ func newDouyinClient(base *http.Client, pageBase string, now func() time.Time) (
 		}
 		base = &clientCopy
 	} else {
-		base = pluginkit.NewHTTPClient(pluginkit.DefaultMaxRedirects)
+		base = newDouyinHTTPClient()
 		jar, _ := cookiejar.New(nil)
 		base.Jar = jar
 		base.CheckRedirect = douyinCheckRedirect
@@ -131,6 +135,25 @@ func newDouyinClient(base *http.Client, pageBase string, now func() time.Time) (
 		}
 	}
 	return &douyinClient{http: base, pageBase: parsedBase, now: now, testMode: testMode}, nil
+}
+
+// newDouyinHTTPClient keeps the short-link, share-page, cover and media CDN
+// requests on one HTTP/2-capable idle pool. The pool is deliberately separate
+// from plugin-wide clients so a burst of Douyin media cannot evict other APIs.
+func newDouyinHTTPClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}}
 }
 
 func (d *douyinClient) bindStore(store sdk.KVStore) {
@@ -246,48 +269,34 @@ func (d *douyinClient) fetchMetadata(ctx context.Context, ref douyinRef) (douyin
 	if err != nil {
 		return douyinMeta{}, err
 	}
+	if len(pages) == 1 {
+		return d.fetchMetadataPage(ctx, ref, pages[0])
+	}
+
+	// Race the lightweight share endpoints instead of walking them serially.
+	// The first valid item wins; the slower request is cancelled immediately so
+	// a rate-limited host cannot add its full timeout to every parse.
+	raceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan douyinPageResult, len(pages))
+	for _, pageURL := range pages {
+		go func(pageURL string) {
+			meta, pageErr := d.fetchMetadataPage(raceCtx, ref, pageURL)
+			results <- douyinPageResult{meta: meta, err: pageErr}
+		}(pageURL)
+	}
 	var lastErr error
-	for pageIndex, pageURL := range pages {
-		attempts := 2
-		if pageIndex > 0 {
-			attempts = 3
-		}
-		for attempt := 0; attempt < attempts; attempt++ {
-			requestCtx, cancel := context.WithTimeout(ctx, douyinPageTimeout)
-			response, requestErr := d.request(requestCtx, http.MethodGet, pageURL, "text/html,application/xhtml+xml")
-			if requestErr != nil {
+	for range pages {
+		select {
+		case result := <-results:
+			if result.err == nil {
 				cancel()
-				lastErr = requestErr
-				continue
+				return result.meta, nil
 			}
-			if response.ContentLength > douyinPageBytes {
-				response.Body.Close()
-				cancel()
-				lastErr = errors.New("rconsole: Douyin page exceeds 2 MiB")
-				continue
-			}
-			body, readErr := io.ReadAll(io.LimitReader(response.Body, douyinPageBytes+1))
-			response.Body.Close()
+			lastErr = result.err
+		case <-ctx.Done():
 			cancel()
-			if readErr != nil {
-				lastErr = errors.New("rconsole: Douyin page read failed")
-				continue
-			}
-			if len(body) > douyinPageBytes {
-				lastErr = errors.New("rconsole: Douyin page exceeds 2 MiB")
-				continue
-			}
-			statusCode := response.StatusCode
-			if statusCode < 200 || statusCode >= 400 {
-				lastErr = fmt.Errorf("rconsole: Douyin page status %d", statusCode)
-				continue
-			}
-			item, parseErr := parseDouyinPage(body)
-			if parseErr != nil {
-				lastErr = parseErr
-				continue
-			}
-			return buildDouyinMeta(item, ref)
+			return douyinMeta{}, ctx.Err()
 		}
 	}
 	if lastErr == nil {
@@ -296,24 +305,57 @@ func (d *douyinClient) fetchMetadata(ctx context.Context, ref douyinRef) (douyin
 	return douyinMeta{}, lastErr
 }
 
+type douyinPageResult struct {
+	meta douyinMeta
+	err  error
+}
+
+func (d *douyinClient) fetchMetadataPage(ctx context.Context, ref douyinRef, pageURL string) (douyinMeta, error) {
+	requestCtx, cancel := context.WithTimeout(ctx, douyinPageTimeout)
+	defer cancel()
+	response, err := d.request(requestCtx, http.MethodGet, pageURL, "text/html,application/xhtml+xml")
+	if err != nil {
+		return douyinMeta{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 400 {
+		return douyinMeta{}, fmt.Errorf("rconsole: Douyin page status %d", response.StatusCode)
+	}
+	if response.ContentLength > douyinPageBytes {
+		return douyinMeta{}, errors.New("rconsole: Douyin page exceeds 2 MiB")
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, douyinPageBytes+1))
+	if err != nil {
+		return douyinMeta{}, errors.New("rconsole: Douyin page read failed")
+	}
+	if len(body) > douyinPageBytes {
+		return douyinMeta{}, errors.New("rconsole: Douyin page exceeds 2 MiB")
+	}
+	item, err := parseDouyinPage(body)
+	if err != nil {
+		return douyinMeta{}, err
+	}
+	return buildDouyinMeta(item, ref)
+}
+
 func (d *douyinClient) pageCandidates(ref douyinRef) ([]string, error) {
-	primary, err := d.pageURL(ref)
+	mobile, err := d.pageURL(ref)
 	if err != nil {
 		return nil, err
 	}
-	pages := []string{primary}
 	if d.testMode {
-		return pages, nil
+		return []string{mobile}, nil
 	}
-	// The mobile share page occasionally serves a challenge shell for video
-	// works while the www.iesdouyin share page serves the SSR item after the
-	// ttwid cookie is established. Keep both official hosts in the fallback.
+	kind := "video"
 	if ref.MediaHint == "note" {
-		pages = append(pages, "https://www.iesdouyin.com/share/note/"+url.PathEscape(ref.ID)+"/")
-	} else {
-		pages = append(pages, "https://www.iesdouyin.com/share/video/"+url.PathEscape(ref.ID)+"/")
+		kind = "note"
 	}
-	return pages, nil
+	// Prefer the lightweight www.iesdouyin share page: it usually returns the
+	// SSR item directly, while m.douyin.com can serve a challenge shell that
+	// only resolves after extra cookie traffic. Keep the mobile page as a
+	// concurrent fallback rather than a serial second attempt.
+	official := "https://www.iesdouyin.com/share/" + kind + "/" + url.PathEscape(ref.ID) + "/"
+	return []string{official, mobile}, nil
 }
 
 func (d *douyinClient) pageURL(ref douyinRef) (string, error) {
@@ -523,7 +565,9 @@ func douyinCoverURL(item, video map[string]any, images []string) string {
 	if len(images) > 0 {
 		return images[0]
 	}
-	for _, key := range []string{"origin_cover", "cover", "dynamic_cover"} {
+	// Prefer the normal cover over origin_cover: origin_cover is the full-size
+	// source image and costs materially more transfer time before go-render.
+	for _, key := range []string{"cover", "dynamic_cover", "origin_cover"} {
 		if normalized := firstDouyinURL(mapValue(video, key)["url_list"]); normalized != "" {
 			return normalized
 		}
@@ -719,7 +763,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
 		hasCover := data.HasCover
 		if hasCover {
-			coverCtx, cancel := context.WithTimeout(loadCtx, coverTimeout)
+			coverCtx, cancel := context.WithTimeout(loadCtx, douyinCoverTimeout)
 			uri, coverErr := p.douyinImageDataURI(coverCtx, string(data.Cover), pluginkit.DefaultCoverMaxWidth)
 			cancel()
 			if coverErr != nil {
@@ -805,7 +849,7 @@ func (p *plugin) downloadDouyinVideo(ctx context.Context, rawURL string) (path s
 	if p == nil || p.douyin == nil {
 		return "", 0, errors.New("rconsole: Douyin client is unavailable")
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	requestCtx, cancel := context.WithTimeout(ctx, douyinVideoTimeout)
 	defer cancel()
 	response, err := p.douyin.request(requestCtx, http.MethodGet, rawURL, "video/mp4,video/*;q=0.8")
 	if err != nil {
@@ -847,12 +891,43 @@ func (p *plugin) downloadDouyinVideo(ctx context.Context, rawURL string) (path s
 
 func (p *plugin) deliverDouyin(parent context.Context, job douyinJob) {
 	if parent == nil || parent.Err() != nil {
+		if job.prefetch != nil {
+			job.prefetch.abort()
+		}
 		return
 	}
 	if job.meta.MediaType == "note" && len(job.meta.Images) > 1 {
+		if job.prefetch != nil {
+			result, err := job.prefetch.wait(parent)
+			if err != nil {
+				job.prefetch.abort()
+				p.logDouyinTiming(job, "gallery", err)
+				return
+			}
+			p.deliverDouyinGalleryImages(parent, job, result.images)
+			p.logDouyinTiming(job, "gallery", nil)
+			return
+		}
 		p.deliverDouyinGallery(parent, job)
+		return
 	}
 	if job.meta.MediaType == "video" {
+		if job.prefetch != nil {
+			result, err := job.prefetch.wait(parent)
+			if err != nil {
+				job.prefetch.abort()
+				p.logDouyinTiming(job, "video", err)
+				return
+			}
+			if result.err != nil {
+				p.douyinVideoFailure(parent, job, result.videoSize, result.err)
+				p.logDouyinTiming(job, "video", result.err)
+				return
+			}
+			p.deliverDouyinVideoFile(parent, job, result.videoPath, result.videoSize)
+			p.logDouyinTiming(job, "video", nil)
+			return
+		}
 		if strings.TrimSpace(job.meta.VideoURL) == "" {
 			p.douyinNotice(parent, job, "未取得无水印直链，已保留简介卡。")
 			return
@@ -861,17 +936,117 @@ func (p *plugin) deliverDouyin(parent context.Context, job douyinJob) {
 	}
 }
 
+// douyinMediaResult is published by the prefetch goroutine and consumed only
+// after done is closed, so images and the temp path need no extra locking.
+type douyinMediaResult struct {
+	images    [][]byte
+	videoPath string
+	videoSize int64
+	err       error
+}
+
+type douyinPrefetch struct {
+	done        chan struct{}
+	cancel      context.CancelFunc
+	cleanupOnce sync.Once
+	result      douyinMediaResult
+}
+
+// startDouyinPrefetch begins branch B before the card is rendered. It deliberately
+// derives from the plugin context, not the event handler context: the handler
+// returns as soon as the card is sent, while media must keep downloading.
+func (p *plugin) startDouyinPrefetch(parent context.Context, meta douyinMeta) *douyinPrefetch {
+	base := parent
+	p.startMu.Lock()
+	pluginCtx := p.ctx
+	p.startMu.Unlock()
+	if pluginCtx != nil {
+		base = pluginCtx
+	} else if parent != nil {
+		base = context.WithoutCancel(parent)
+	} else {
+		base = context.Background()
+	}
+	prefetchCtx, cancel := context.WithTimeout(base, douyinVideoTimeout)
+	prefetch := &douyinPrefetch{done: make(chan struct{}), cancel: cancel}
+	p.workers.Add(1)
+	go func() {
+		defer p.workers.Done()
+		defer cancel()
+		defer close(prefetch.done)
+		if p.douyin == nil {
+			prefetch.result.err = errors.New("rconsole: Douyin client is unavailable")
+			return
+		}
+		if meta.MediaType == "note" {
+			urls := meta.Images
+			if len(urls) > douyinGalleryMax {
+				urls = urls[:douyinGalleryMax]
+			}
+			prefetch.result.images = p.douyinGalleryImages(prefetchCtx, urls)
+			return
+		}
+		if strings.TrimSpace(meta.VideoURL) == "" {
+			prefetch.result.err = errDouyinVideoNoURL
+			return
+		}
+		path, size, err := p.downloadDouyinVideo(prefetchCtx, meta.VideoURL)
+		prefetch.result.videoPath = path
+		prefetch.result.videoSize = size
+		prefetch.result.err = err
+	}()
+	return prefetch
+}
+
+func (p *douyinPrefetch) wait(ctx context.Context) (douyinMediaResult, error) {
+	if p == nil {
+		return douyinMediaResult{}, errors.New("rconsole: Douyin prefetch is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case <-p.done:
+		return p.result, nil
+	case <-ctx.Done():
+		return douyinMediaResult{}, ctx.Err()
+	}
+}
+
+func (p *douyinPrefetch) abort() {
+	if p == nil {
+		return
+	}
+	p.cancel()
+	<-p.done
+	p.cleanup()
+}
+
+func (p *douyinPrefetch) cleanup() {
+	if p == nil {
+		return
+	}
+	p.cleanupOnce.Do(func() {
+		if p.result.videoPath != "" {
+			_ = os.Remove(p.result.videoPath)
+		}
+	})
+}
+
 func (p *plugin) deliverDouyinGallery(ctx context.Context, job douyinJob) {
+	urls := job.meta.Images
+	if len(urls) > douyinGalleryMax {
+		urls = urls[:douyinGalleryMax]
+	}
+	p.deliverDouyinGalleryImages(ctx, job, p.douyinGalleryImages(ctx, urls))
+}
+
+func (p *plugin) deliverDouyinGalleryImages(ctx context.Context, job douyinJob, images [][]byte) {
 	forwarder, ok := job.sender.(sdk.ForwardSender)
 	if !ok {
 		p.logger.Warn("rconsole Douyin gallery sender lacks forward support", "account", job.outgoing.AccountID, "aweme", job.meta.AwemeID)
 		return
 	}
-	urls := job.meta.Images
-	if len(urls) > douyinGalleryMax {
-		urls = urls[:douyinGalleryMax]
-	}
-	images := p.douyinGalleryImages(ctx, urls)
 	if len(images) == 0 {
 		p.logger.Warn("rconsole Douyin gallery has no downloadable images", "account", job.outgoing.AccountID, "aweme", job.meta.AwemeID)
 		return
@@ -945,22 +1120,27 @@ func decodeDouyinJPEGURI(uri string) ([]byte, error) {
 }
 
 func (p *plugin) deliverDouyinVideo(ctx context.Context, job douyinJob) {
-	rawURL := strings.TrimSpace(job.meta.VideoURL)
-	if rawURL == "" {
-		p.douyinNotice(ctx, job, "未取得无水印直链，已保留简介卡。")
-		return
-	}
-	path, size, err := p.downloadDouyinVideo(ctx, rawURL)
+	path, size, err := p.downloadDouyinVideo(ctx, strings.TrimSpace(job.meta.VideoURL))
 	if err != nil {
-		switch {
-		case errors.Is(err, errDouyinVideoTooLarge):
-			p.douyinNotice(ctx, job, "视频超过 50 MiB，已保留简介卡与原链接。")
-		default:
-			p.douyinNotice(ctx, job, "视频下载失败，已保留简介卡。")
-		}
-		p.logger.Warn("rconsole Douyin video download failed", "account", job.outgoing.AccountID, "aweme", job.meta.AwemeID, "bytes", size, "error", err)
+		p.douyinVideoFailure(ctx, job, size, err)
 		return
 	}
+	p.deliverDouyinVideoFile(ctx, job, path, size)
+}
+
+func (p *plugin) douyinVideoFailure(ctx context.Context, job douyinJob, size int64, err error) {
+	switch {
+	case errors.Is(err, errDouyinVideoNoURL):
+		p.douyinNotice(ctx, job, "未取得无水印直链，已保留简介卡。")
+	case errors.Is(err, errDouyinVideoTooLarge):
+		p.douyinNotice(ctx, job, "视频超过 50 MiB，已保留简介卡与原链接。")
+	default:
+		p.douyinNotice(ctx, job, "视频下载失败，已保留简介卡。")
+	}
+	p.logger.Warn("rconsole Douyin video download failed", "account", job.outgoing.AccountID, "aweme", job.meta.AwemeID, "bytes", size, "error", err)
+}
+
+func (p *plugin) deliverDouyinVideoFile(ctx context.Context, job douyinJob, path string, size int64) {
 	// The file is owned by this short-lived delivery scope. Removing it here
 	// guarantees cleanup after success, protocol failure and context cancellation.
 	defer os.Remove(path)

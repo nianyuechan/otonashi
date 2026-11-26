@@ -336,17 +336,123 @@ func TestDouyinPageCandidatesIncludeFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pages) != 2 || pages[0] != "https://m.douyin.com/share/video/7388149561765760266" ||
-		pages[1] != "https://www.iesdouyin.com/share/video/7388149561765760266/" {
+	if len(pages) != 2 || pages[0] != "https://www.iesdouyin.com/share/video/7388149561765760266/" ||
+		pages[1] != "https://m.douyin.com/share/video/7388149561765760266" {
 		t.Fatalf("video page candidates = %#v", pages)
 	}
 	pages, err = client.pageCandidates(douyinRef{ID: "7643104807914401929", MediaHint: "note"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pages) != 2 || pages[0] != "https://m.douyin.com/share/note/7643104807914401929" ||
-		pages[1] != "https://www.iesdouyin.com/share/note/7643104807914401929/" {
+	if len(pages) != 2 || pages[0] != "https://www.iesdouyin.com/share/note/7643104807914401929/" ||
+		pages[1] != "https://m.douyin.com/share/note/7643104807914401929" {
 		t.Fatalf("note page candidates = %#v", pages)
+	}
+}
+
+func TestDouyinHTTPClientPoolSettings(t *testing.T) {
+	client := newDouyinHTTPClient()
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Douyin transport = %T", client.Transport)
+	}
+	if transport.MaxIdleConns != 64 || transport.MaxIdleConnsPerHost != 16 ||
+		transport.IdleConnTimeout != 60*time.Second || !transport.ForceAttemptHTTP2 {
+		t.Fatalf("Douyin pool settings = max=%d perHost=%d idle=%s h2=%v",
+			transport.MaxIdleConns, transport.MaxIdleConnsPerHost,
+			transport.IdleConnTimeout, transport.ForceAttemptHTTP2)
+	}
+}
+
+func TestDouyinCoverPrefersLightweightVariant(t *testing.T) {
+	video := map[string]any{
+		"cover":        map[string]any{"url_list": []any{"https://p9-sign.douyinpic.com/tos-cn-i-dy/cover.webp"}},
+		"origin_cover": map[string]any{"url_list": []any{"https://p9-sign.douyinpic.com/tos-cn-i-dy/origin.webp"}},
+	}
+	if got := douyinCoverURL(nil, video, nil); !strings.Contains(got, "/cover.webp") {
+		t.Fatalf("video cover = %q, want normal cover before origin cover", got)
+	}
+}
+
+func TestDouyinPrefetchGalleryDoesNotRefetch(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		calls.Add(1)
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(testCardPNG(t))
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	urls := make([]string, 0, douyinGalleryMax)
+	for index := 0; index < douyinGalleryMax; index++ {
+		urls = append(urls, server.URL+"/image"+strconv.Itoa(index)+".png")
+	}
+	meta := douyinTestMetaForMedia(urls)
+	prefetch := plugin.startDouyinPrefetch(context.Background(), meta)
+	result, err := prefetch.wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.images) != douyinGalleryMax {
+		t.Fatalf("prefetched images = %d, want %d", len(result.images), douyinGalleryMax)
+	}
+	if calls.Load() != douyinGalleryMax {
+		t.Fatalf("prefetch calls = %d, want %d", calls.Load(), douyinGalleryMax)
+	}
+	sender := newCaptureSender()
+	job := douyinJob{
+		sender: sender, outgoing: outgoingFor(testEvent(), 10001, nil),
+		selfID: 10001, meta: meta, prefetch: prefetch,
+	}
+	plugin.deliverDouyin(context.Background(), job)
+	if calls.Load() != douyinGalleryMax {
+		t.Fatalf("delivery refetched images: calls = %d", calls.Load())
+	}
+	outgoing := sender.nextForward(t)
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "forward" {
+		t.Fatalf("gallery outgoing = %#v", outgoing.Message)
+	}
+}
+
+func TestDouyinPrefetchVideoSendAndCleanup(t *testing.T) {
+	tempDir := t.TempDir()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "video/mp4")
+		_, _ = writer.Write(testMP4Header())
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, tempDir)
+	meta := douyinMeta{
+		AwemeID: "7388149561765760266", MediaType: "video", Title: "预取视频",
+		VideoURL: server.URL + "/video.mp4", URL: canonicalDouyinURL("7388149561765760266", "video"),
+	}
+	prefetch := plugin.startDouyinPrefetch(context.Background(), meta)
+	result, err := prefetch.wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.err != nil || result.videoPath == "" || result.videoSize == 0 {
+		t.Fatalf("prefetch result = %#v", result)
+	}
+	sender := newCaptureSender()
+	job := douyinJob{
+		sender: sender, outgoing: outgoingFor(testEvent(), 10001, nil),
+		selfID: 10001, meta: meta, prefetch: prefetch,
+	}
+	plugin.deliverDouyin(context.Background(), job)
+	outgoing := sender.next(t)
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "video" {
+		t.Fatalf("video outgoing = %#v", outgoing.Message)
+	}
+	if len(sender.videoOK) != 1 || !sender.videoOK[0] {
+		t.Fatalf("prefetched video path was missing when protocol send ran: %v", sender.videoOK)
+	}
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("prefetched Douyin video was not removed: %v", entries)
 	}
 }
 

@@ -380,6 +380,43 @@ type douyinJob struct {
 	outgoing sdk.Outgoing
 	meta     douyinMeta
 	selfID   int64
+	prefetch *douyinPrefetch
+	timing   douyinTiming
+}
+
+// douyinTiming carries the segment clocks measured by the event handler and
+// completed by the delivery worker once media has been sent.
+type douyinTiming struct {
+	started    time.Time
+	redirectMS int64
+	metaMS     int64
+	renderMS   int64
+	mediaStart time.Time
+}
+
+func (p *plugin) logDouyinTiming(job douyinJob, media string, mediaErr error) {
+	if job.timing.started.IsZero() {
+		return
+	}
+	mediaMS := int64(0)
+	if !job.timing.mediaStart.IsZero() {
+		mediaMS = time.Since(job.timing.mediaStart).Milliseconds()
+	}
+	args := []any{
+		"account", job.outgoing.AccountID,
+		"aweme", job.meta.AwemeID,
+		"redirect_ms", job.timing.redirectMS,
+		"meta_ms", job.timing.metaMS,
+		"render_ms", job.timing.renderMS,
+		"media_ms", mediaMS,
+		"total_ms", time.Since(job.timing.started).Milliseconds(),
+		"media", media,
+	}
+	if mediaErr != nil {
+		p.logger.Warn("rconsole Douyin timing", append(args, "error", mediaErr)...)
+		return
+	}
+	p.logger.Info("rconsole Douyin timing", args...)
 }
 
 // cachedCard keeps the already-compressed bytes, not the HTML or the render
@@ -633,7 +670,10 @@ func (p *plugin) drainJobs() {
 		select {
 		case <-p.jobs:
 		case <-p.galleryJobs:
-		case <-p.douyinJobs:
+		case job := <-p.douyinJobs:
+			if job.prefetch != nil {
+				job.prefetch.abort()
+			}
 		case <-p.xhsGalleryJobs:
 		case <-p.xhsVideoJobs:
 		default:
@@ -791,8 +831,12 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 		return sdk.Stop, nil
 	}
 	ref := refs[0]
+	started := time.Now()
+	timing := douyinTiming{started: started}
 	if ref.isShort() {
+		redirectStarted := time.Now()
 		resolved, err := p.douyin.resolveShort(ctx, ref)
+		timing.redirectMS = time.Since(redirectStarted).Milliseconds()
 		if err != nil {
 			p.logger.Warn("rconsole Douyin short link failed", "account", accountID(c), "error", err)
 			if _, sendErr := c.Reply(ctx, sdk.Text("抖音分享链接解析失败，请直接发送作品完整链接。")); sendErr != nil {
@@ -803,11 +847,19 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 		ref = resolved
 	}
 	account := accountID(c)
+	job := douyinJob{
+		sender: c.Sender, outgoing: outgoingFor(event, account, nil),
+		meta: douyinMeta{AwemeID: ref.ID}, selfID: event.SelfID, timing: timing,
+	}
 	p.douyin.bindStore(c.Store)
+	metaStarted := time.Now()
 	metadataCtx, cancel := context.WithTimeout(ctx, douyinMetadataTimeout)
 	meta, err := p.douyin.metadata(metadataCtx, account, ref)
 	cancel()
+	timing.metaMS = time.Since(metaStarted).Milliseconds()
+	job.timing = timing
 	if err != nil {
+		p.logDouyinTiming(job, "none", err)
 		p.logger.Warn("rconsole Douyin metadata failed", "account", account, "aweme", ref.ID, "error", err)
 		fallback := "抖音作品解析失败，已保留原链接：\n" + ref.URL
 		if _, sendErr := c.Reply(ctx, sdk.Text(fallback)); sendErr != nil {
@@ -815,7 +867,16 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 		}
 		return sdk.Stop, nil
 	}
+	job.meta = meta
 	fallback := douyinFallback(meta)
+	needsMedia := (meta.MediaType == "note" && len(meta.Images) > 1) ||
+		(meta.MediaType == "video" && config.SendVideo)
+	var prefetch *douyinPrefetch
+	if needsMedia {
+		timing.mediaStart = time.Now()
+		prefetch = p.startDouyinPrefetch(ctx, meta)
+	}
+	renderStarted := time.Now()
 	result := p.renderDouyinCard(ctx, c.Store, c.Render, account, meta, fallback)
 	var segments []sdk.Segment
 	if result.Image {
@@ -827,20 +888,32 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 		}
 		segments = append(segments, sdk.Text(text))
 	}
+	var replyErr error
 	if _, err := c.Reply(ctx, segments...); err != nil {
-		return sdk.Stop, fmt.Errorf("rconsole: send Douyin card: %w", err)
+		replyErr = fmt.Errorf("rconsole: send Douyin card: %w", err)
 	}
-	needsMedia := (meta.MediaType == "note" && len(meta.Images) > 1) ||
-		(meta.MediaType == "video" && config.SendVideo)
-	if needsMedia {
-		job := douyinJob{
-			sender: c.Sender, outgoing: outgoingFor(event, account, nil),
-			meta: meta, selfID: event.SelfID,
+	timing.renderMS = time.Since(renderStarted).Milliseconds()
+	job.timing = timing
+	job.prefetch = prefetch
+	if replyErr != nil {
+		if prefetch != nil {
+			prefetch.abort()
 		}
+		p.logDouyinTiming(job, "none", replyErr)
+		return sdk.Stop, replyErr
+	}
+	if needsMedia {
 		if !p.enqueueDouyin(job) {
+			if prefetch != nil {
+				prefetch.abort()
+			}
+			queueErr := errors.New("rconsole: Douyin media queue full or stopped")
+			p.logDouyinTiming(job, "queue_full", queueErr)
 			p.logger.Warn("rconsole Douyin media queue full or stopped", "account", account, "aweme", meta.AwemeID)
 		}
+		return sdk.Stop, nil
 	}
+	p.logDouyinTiming(job, "none", nil)
 	return sdk.Stop, nil
 }
 
