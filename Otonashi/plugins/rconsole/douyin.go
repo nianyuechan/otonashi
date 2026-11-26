@@ -1,6 +1,7 @@
 package rconsole
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,7 +9,12 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -24,6 +30,7 @@ import (
 
 	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+	_ "golang.org/x/image/webp"
 )
 
 const (
@@ -42,8 +49,12 @@ const (
 	douyinGalleryMax      = 9
 	douyinGalleryWorkers  = 3
 	douyinCardWidth       = pluginkit.DefaultCardWidth
+	douyinCoverWidth      = 652
+	douyinCoverDefault    = 366
+	douyinCoverMinHeight  = 260
+	douyinCoverMaxHeight  = 520
+	douyinCoverGap        = 16
 	douyinCardBase        = 324
-	douyinCoverExtra      = 298
 	douyinTitleLineHeight = 33
 )
 
@@ -761,19 +772,20 @@ func cleanDouyinText(value string) string {
 }
 
 type douyinCardData struct {
-	Title      string
-	Author     string
-	Media      string
-	Music      string
-	Published  string
-	Cover      template.URL
-	Likes      string
-	Comments   string
-	Favorites  string
-	Shares     string
-	ThemeClass string
-	DesignCSS  template.CSS
-	HasCover   bool
+	Title       string
+	Author      string
+	Media       string
+	Music       string
+	Published   string
+	Cover       template.URL
+	CoverHeight int
+	Likes       string
+	Comments    string
+	Favorites   string
+	Shares      string
+	ThemeClass  string
+	DesignCSS   template.CSS
+	HasCover    bool
 }
 
 func buildDouyinCardData(meta douyinMeta) douyinCardData {
@@ -791,12 +803,27 @@ func buildDouyinCardData(meta douyinMeta) douyinCardData {
 	}
 	return douyinCardData{
 		Title: title, Author: author, Media: meta.DurationLabel(), Music: meta.MusicTitle,
-		Published: published, Cover: template.URL(meta.CoverURL), HasCover: meta.CoverURL != "",
-		Likes: formatCount(meta.Stats.Likes), Comments: formatCount(meta.Stats.Comments),
+		Published: published, Cover: template.URL(meta.CoverURL), CoverHeight: douyinCoverDefault,
+		HasCover: meta.CoverURL != "",
+		Likes:    formatCount(meta.Stats.Likes), Comments: formatCount(meta.Stats.Comments),
 		Favorites: formatCount(meta.Stats.Favorites), Shares: formatCount(meta.Stats.Shares),
 		ThemeClass: pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
 		DesignCSS:  template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
 	}
+}
+
+func coverRenderHeight(imgW, imgH int) int {
+	if imgW <= 0 || imgH <= 0 {
+		return douyinCoverDefault
+	}
+	height := int(math.Round(float64(douyinCoverWidth) * float64(imgH) / float64(imgW)))
+	if height < douyinCoverMinHeight {
+		return douyinCoverMinHeight
+	}
+	if height > douyinCoverMaxHeight {
+		return douyinCoverMaxHeight
+	}
+	return height
 }
 
 func douyinCardHeight(data douyinCardData, cover bool) int {
@@ -809,7 +836,11 @@ func douyinCardHeight(data douyinCardData, cover bool) int {
 	}
 	height := douyinCardBase + (lines-1)*douyinTitleLineHeight
 	if cover {
-		height += douyinCoverExtra
+		coverHeight := data.CoverHeight
+		if coverHeight <= 0 {
+			coverHeight = douyinCoverDefault
+		}
+		height += coverHeight + douyinCoverGap
 	}
 	return height
 }
@@ -833,7 +864,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
-	key := fmt.Sprintf("rconsole:douyin:card:v1:%d:%s", account, meta.AwemeID)
+	key := fmt.Sprintf("rconsole:douyin:card:v2:%d:%s", account, meta.AwemeID)
 	coverFailed := false
 	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
@@ -841,7 +872,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 		hasCover := data.HasCover
 		if hasCover {
 			coverCtx, cancel := context.WithTimeout(loadCtx, douyinCoverTimeout)
-			uri, coverErr := p.douyinImageDataURI(coverCtx, string(data.Cover), pluginkit.DefaultCoverMaxWidth)
+			uri, imageWidth, imageHeight, coverErr := p.douyinCoverDataURI(coverCtx, string(data.Cover), douyinCardWidth)
 			cancel()
 			if coverErr != nil {
 				coverFailed = true
@@ -851,6 +882,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 				p.logger.Warn("rconsole Douyin cover failed", "account", account, "aweme", meta.AwemeID, "error", coverErr)
 			} else {
 				data.Cover = template.URL(uri)
+				data.CoverHeight = coverRenderHeight(imageWidth, imageHeight)
 			}
 		}
 		card, cardErr := p.douyinCardRenderer(renderer, douyinCardHeight(data, hasCover))
@@ -894,6 +926,21 @@ func (p *plugin) douyinImageDataURI(ctx context.Context, rawURL string, maxWidth
 		return "", err
 	}
 	return pluginkit.ImageDataURI(bytes, maxWidth)
+}
+
+// douyinCoverDataURI keeps the source dimensions so the card can size the
+// cover to the real aspect ratio instead of cropping 4:3 and square images.
+func (p *plugin) douyinCoverDataURI(ctx context.Context, rawURL string, maxWidth int) (string, int, int, error) {
+	data, err := p.douyinImageBytes(ctx, rawURL)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", 0, 0, errors.New("rconsole: Douyin cover dimensions are unavailable")
+	}
+	uri, err := pluginkit.ImageDataURI(data, maxWidth)
+	return uri, config.Width, config.Height, err
 }
 
 func (p *plugin) douyinImageBytes(ctx context.Context, rawURL string) ([]byte, error) {

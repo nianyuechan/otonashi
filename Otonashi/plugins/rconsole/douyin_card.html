@@ -32,11 +32,11 @@ body{
 .dy-star path{fill:var(--star-fill,#82c9ff);opacity:.78}
 .dy-stack{position:relative;z-index:2;min-width:0}
 .dy-hero{
-  height:282px;margin:0 0 16px;border-radius:14px;overflow:hidden;
+  height:366px;margin:0 0 16px;border-radius:14px;overflow:hidden;
   background:#eaf5ff;border:1px solid rgba(255,255,255,.84);
   box-shadow:0 12px 28px rgba(38,102,166,.13);
 }
-.dy-hero img{display:block;width:100%;height:100%;object-fit:cover}
+.dy-hero img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 25%}
 .dy-title{
   margin:0 0 12px;color:#142536;font-size:25px;line-height:1.32;font-weight:800;
   letter-spacing:.01em;word-break:break-word;overflow:hidden;
@@ -48,19 +48,20 @@ body{
   margin:0 0 14px;
 }
 .dy-pill{
-  display:inline-flex;align-items:center;height:29px;max-width:100%;
+  display:inline-flex;align-items:center;height:29px;max-width:280px;
   padding:0 11px;border-radius:999px;
   font-size:12px;line-height:1;font-weight:650;letter-spacing:.01em;
   color:#45647f;background:rgba(255,255,255,.62);
   border:1px solid rgba(148,191,223,.27);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
+.dy-pill-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dy-pill--author{
   color:#1f587f;background:rgba(226,244,255,.82);
   border-color:rgba(114,185,233,.32);
 }
 .dy-pill--music{max-width:280px}
-.dy-pill--music .dy-note{color:#77a7c9;margin-right:5px}
+.dy-pill--music .dy-note{color:#77a7c9;margin-right:5px;flex:0 0 auto}
 .dy-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .dy-stat{
   min-height:58px;display:flex;align-items:center;justify-content:space-between;
@@ -103,13 +104,13 @@ body{
       <svg class="dy-star dy-star--left" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0l1.35 5.25L15 2.4l-3.3 5.1L18 9l-6.3 1.5L15 15.6l-4.65-3.45L9 18l-1.35-5.85L3 15.6l3.3-5.1L0 9l5.7-1.5L3 2.4l4.65 2.85z"/></svg>
       <svg class="dy-star dy-star--right" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0l1.35 5.25L15 2.4l-3.3 5.1L18 9l-6.3 1.5L15 15.6l-4.65-3.45L9 18l-1.35-5.85L3 15.6l3.3-5.1L0 9l5.7-1.5L3 2.4l4.65 2.85z"/></svg>
       <div class="dy-stack" id="ready">
-        {{if .HasCover}}<figure class="dy-hero"><img src="{{.Cover}}" alt=""></figure>{{end}}
+        {{if .HasCover}}<figure class="dy-hero" style="height:{{.CoverHeight}}px"><img src="{{.Cover}}" alt=""></figure>{{end}}
         <h1 class="dy-title" title="{{.Title}}">{{.Title}}</h1>
         <div class="dy-meta">
-          <span class="dy-pill dy-pill--author">{{.Author}}</span>
-          <span class="dy-pill">{{.Media}}</span>
-          {{if .Music}}<span class="dy-pill dy-pill--music"><span class="dy-note">♪</span>{{.Music}}</span>{{end}}
-          {{if .Published}}<span class="dy-pill">{{.Published}}</span>{{end}}
+          <span class="dy-pill dy-pill--author"><span class="dy-pill-text">{{.Author}}</span></span>
+          <span class="dy-pill"><span class="dy-pill-text">{{.Media}}</span></span>
+          {{if .Music}}<span class="dy-pill dy-pill--music"><span class="dy-note">♪</span><span class="dy-pill-text">{{.Music}}</span></span>{{end}}
+          {{if .Published}}<span class="dy-pill"><span class="dy-pill-text">{{.Published}}</span></span>{{end}}
         </div>
         <section class="dy-stats" aria-label="互动数据">
           <article class="dy-stat">

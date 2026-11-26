@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -345,6 +348,7 @@ func TestDouyinCardTemplateHeaderAndStats(t *testing.T) {
 	}
 	data := buildDouyinCardData(meta)
 	data.Cover = template.URL(liveCover(t))
+	data.CoverHeight = 489
 	data.HasCover = true
 	html, err := plugin.douyinTemplate.Render(data)
 	if err != nil {
@@ -352,12 +356,17 @@ func TestDouyinCardTemplateHeaderAndStats(t *testing.T) {
 	}
 	for _, want := range []string{
 		`class="dy-card theme-media-light dy-with-cover"`, `class="dy-hero"`,
-		`class="dy-title"`, `class="dy-meta"`, `class="dy-stat"`, `viewBox="0 0 24 24"`,
+		`style="height:489px"`, `object-position:center 25%`,
+		`class="dy-title"`, `class="dy-meta"`, `class="dy-pill-text"`,
+		`class="dy-stat"`, `viewBox="0 0 24 24"`,
 		`OTONASHI`, `DOUYIN · RCONSOLE`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("Douyin template missing %q", want)
 		}
+	}
+	if !strings.Contains(html, "max-width:280px") || !strings.Contains(html, "text-overflow:ellipsis") {
+		t.Fatal("Douyin template lacks pill truncation rules")
 	}
 	if strings.Contains(html, "Corners") || strings.Contains(html, "dy-footer::before") {
 		t.Fatal("Douyin template unexpectedly contains corner/footer decoration")
@@ -375,6 +384,81 @@ func TestDouyinCardTemplateHeaderAndStats(t *testing.T) {
 	if !strings.Contains(html, `class="dy-card theme-media-light"`) {
 		t.Fatal("no-cover fallback lost the base card class")
 	}
+}
+
+func TestDouyinCoverRenderHeight(t *testing.T) {
+	cases := []struct {
+		width, height int
+		want          int
+	}{
+		{1280, 720, 367},
+		{800, 600, 489},
+		{720, 1280, 520},
+		{0, 0, 366},
+	}
+	for _, testCase := range cases {
+		if got := coverRenderHeight(testCase.width, testCase.height); got != testCase.want {
+			t.Fatalf("coverRenderHeight(%d,%d) = %d, want %d",
+				testCase.width, testCase.height, got, testCase.want)
+		}
+	}
+}
+
+func TestDouyinCoverDataURIReportsDimensions(t *testing.T) {
+	card := testCardPNG(t)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(card)
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	uri, width, height, err := plugin.douyinCoverDataURI(context.Background(), server.URL+"/cover.png", 700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if width != 4 || height != 4 {
+		t.Fatalf("cover dimensions = %dx%d, want 4x4", width, height)
+	}
+	if !strings.HasPrefix(uri, "data:image/jpeg;base64,") {
+		t.Fatalf("cover URI = %q", uri)
+	}
+}
+
+func TestDouyinCardCacheKeyV2(t *testing.T) {
+	store := newTestStore()
+	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
+	renderer := &douyinDelayedRenderer{
+		delay: 0,
+		image: sdk.RenderImage{Data: testCardPNG(t), Width: 4, Height: 4},
+	}
+	meta := douyinMeta{
+		AwemeID: "7388149561765760266", MediaType: "video", Title: "缓存键测试",
+		URL: canonicalDouyinURL("7388149561765760266", "video"),
+	}
+	result, _, cacheHit := plugin.renderDouyinCard(context.Background(), store, renderer, 10001, meta, douyinFallback(meta))
+	if !result.Image || result.Err != nil {
+		t.Fatalf("card result = %#v", result)
+	}
+	if cacheHit {
+		t.Fatal("first render unexpectedly hit cache")
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	want := "rconsole:douyin:card:v2:10001:7388149561765760266"
+	if _, ok := store.data[want]; !ok {
+		t.Fatalf("Douyin card cache key missing %q; keys = %v", want, storeKeys(store.data))
+	}
+	if _, ok := store.data["rconsole:douyin:card:v1:10001:7388149561765760266"]; ok {
+		t.Fatal("Douyin card cache still wrote the v1 key")
+	}
+}
+
+func storeKeys(data map[string][]byte) []string {
+	keys := make([]string, 0, len(data))
+	for key := range data {
+		keys = append(keys, key)
+	}
+	return keys
 }
 
 func TestDouyinRedirectPolicyRejectsForgedTargets(t *testing.T) {
@@ -910,6 +994,7 @@ func TestDouyinCardLiveRender(t *testing.T) {
 	}
 	data := buildDouyinCardData(meta)
 	data.Cover = template.URL(liveCover(t))
+	data.CoverHeight = coverRenderHeight(640, 360)
 	data.HasCover = true
 	html, err := plugin.douyinTemplate.Render(data)
 	if err != nil {
@@ -956,6 +1041,93 @@ func TestDouyinCardLiveRender(t *testing.T) {
 		t.Fatalf("Douyin render took %dms, want < 200ms", renderMS)
 	}
 	t.Logf("douyin card live render: samples_ms=%v median_ms=%d width=%d height=%d raw_bytes=%d outbound_bytes=%d format=%s",
+		samples, renderMS, image.Width, image.Height, rawBytes, outBytes, format)
+}
+
+func douyinLiveCover(t *testing.T, width, height int) string {
+	t.Helper()
+	picture := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			picture.SetRGBA(x, y, color.RGBA{
+				R: uint8(44 + x*120/width),
+				G: uint8(96 + y*80/height),
+				B: uint8(150 + x*70/width),
+				A: 255,
+			})
+		}
+	}
+	var source bytes.Buffer
+	if err := png.Encode(&source, picture); err != nil {
+		t.Fatal(err)
+	}
+	uri, err := pluginkit.ImageDataURI(source.Bytes(), width)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uri
+}
+
+func TestDouyinCardLiveRenderFourThree(t *testing.T) {
+	baseURL := strings.TrimSpace(os.Getenv("JOURNAL_RENDER_BASE_URL"))
+	if baseURL == "" {
+		t.Skip("set JOURNAL_RENDER_BASE_URL to render the Douyin card through go-render")
+	}
+	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
+	meta, err := buildDouyinMeta(douyinNoteItem(), douyinRef{ID: "7643104807914401929", MediaHint: "note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.MusicTitle = "这是一个非常非常长的抖音原声标题用于验证音乐胶囊不会贴边硬截断"
+	data := buildDouyinCardData(meta)
+	data.Cover = template.URL(douyinLiveCover(t, 800, 600))
+	data.CoverHeight = coverRenderHeight(800, 600)
+	data.HasCover = true
+	html, err := plugin.douyinTemplate.Render(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := renderclient.NewClient(renderclient.Options{URL: baseURL, Timeout: 30 * time.Second, MaxRetries: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	height := douyinCardHeight(data, true)
+	request := renderclient.Request{
+		HTML: html,
+		Options: renderclient.RenderOptions{
+			Width: 700, Height: height, DeviceScaleFactor: 1,
+			WaitUntil: "load", WaitSelector: "#ready",
+		},
+	}
+	for warmIndex := 0; warmIndex < 2; warmIndex++ {
+		if _, err := client.Render(context.Background(), request); err != nil {
+			t.Fatalf("Douyin 4:3 warm render %d: %v", warmIndex, err)
+		}
+	}
+	samples := make([]int, 0, 3)
+	var image renderclient.Image
+	for sampleIndex := 0; sampleIndex < 3; sampleIndex++ {
+		start := time.Now()
+		var renderErr error
+		image, renderErr = client.Render(context.Background(), request)
+		if renderErr != nil {
+			t.Fatal(renderErr)
+		}
+		samples = append(samples, int(time.Since(start).Milliseconds()))
+	}
+	sort.Ints(samples)
+	renderMS := samples[len(samples)/2]
+	if image.Width != 700 || image.Height != height {
+		t.Fatalf("Douyin 4:3 render size = %dx%d, want 700x%d", image.Width, image.Height, height)
+	}
+	rawBytes, outBytes, format := writeLiveCard(t, "douyin-card-4x3", image.Data)
+	if outBytes > pluginkit.MaxCardBytes {
+		t.Fatalf("Douyin 4:3 outbound card = %d bytes", outBytes)
+	}
+	if !raceInstrumented && renderMS >= 200 {
+		t.Fatalf("Douyin 4:3 render took %dms, want < 200ms", renderMS)
+	}
+	t.Logf("douyin 4:3 live render: samples_ms=%v median_ms=%d width=%d height=%d raw_bytes=%d outbound_bytes=%d format=%s",
 		samples, renderMS, image.Width, image.Height, rawBytes, outBytes, format)
 }
 
