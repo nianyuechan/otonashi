@@ -54,7 +54,7 @@ const (
 	douyinCoverMinHeight      = 260
 	douyinCoverMaxHeight      = 480
 	douyinCoverPortraitHeight = 440
-	douyinCoverTextGap        = 24
+	douyinCoverTextGap        = -12
 	douyinPlainContentTop     = 44
 	douyinContentPaddingX     = 34.0
 	douyinContentWidth        = float64(douyinCardWidth) - 22 - 2*douyinContentPaddingX
@@ -968,7 +968,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
-	key := fmt.Sprintf("rconsole:douyin:card:v6:%d:%s", account, meta.AwemeID)
+	key := fmt.Sprintf("rconsole:douyin:card:v7:%d:%s", account, meta.AwemeID)
 	coverFailed := false
 	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {

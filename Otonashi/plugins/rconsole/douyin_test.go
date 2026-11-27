@@ -366,6 +366,7 @@ func TestDouyinCardTemplateScrimAndStats(t *testing.T) {
 	}
 	for _, want := range []string{
 		`class="scrim-card theme-media-light"`, `class="scrim-frame"`,
+		`--hero-h:381px`,
 		`class="scrim-bg"`, `class="scrim-hero"`, `style="height:381px"`,
 		`class="scrim-scrim"`, `class="scrim-content"`,
 		`class="scrim-title"`, `class="scrim-meta"`, `class="scrim-dot"`, `class="scrim-meta-item"`,
@@ -393,8 +394,9 @@ func TestDouyinCardTemplateScrimAndStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(html, `class="scrim-hero"`) || strings.Contains(html, `<img src=""`) {
-		t.Fatal("no-cover fallback still rendered the hero image")
+	if strings.Contains(html, `class="scrim-scrim"`) || strings.Contains(html, `--hero-h:`) ||
+		strings.Contains(html, `class="scrim-hero"`) || strings.Contains(html, `<img src=""`) {
+		t.Fatal("no-cover fallback still rendered the scrim/hero layers")
 	}
 	if !strings.Contains(html, `class="scrim-bg scrim-bg--paper"`) {
 		t.Fatal("no-cover fallback did not render the paper base")
@@ -410,9 +412,9 @@ func TestDouyinCardTemplateScrimAndStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`class="scrim-hero scrim-hero--portrait"`, `style="height:440px"`,
+		`class="scrim-hero scrim-hero--portrait"`, `style="height:440px"`, `--hero-h:440px`,
 		`class="scrim-feather-x"`, `object-fit:contain`,
-		`linear-gradient(90deg,transparent 0%,#000 13%,#000 87%,transparent 100%)`,
+		`linear-gradient(90deg,transparent 0%,#000 8%,#000 92%,transparent 100%)`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("Douyin portrait template missing %q", want)
@@ -460,7 +462,7 @@ func TestDouyinCoverDataURIReportsDimensions(t *testing.T) {
 	}
 }
 
-func TestDouyinCardCacheKeyV6(t *testing.T) {
+func TestDouyinCardCacheKeyV7(t *testing.T) {
 	store := newTestStore()
 	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
 	renderer := &douyinDelayedRenderer{
@@ -480,11 +482,12 @@ func TestDouyinCardCacheKeyV6(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:douyin:card:v6:10001:7388149561765760266"
+	want := "rconsole:douyin:card:v7:10001:7388149561765760266"
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("Douyin card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
 	for _, old := range []string{
+		"rconsole:douyin:card:v6:10001:7388149561765760266",
 		"rconsole:douyin:card:v5:10001:7388149561765760266",
 		"rconsole:douyin:card:v4:10001:7388149561765760266",
 		"rconsole:douyin:card:v3:10001:7388149561765760266",

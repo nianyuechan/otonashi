@@ -75,7 +75,7 @@ const (
 	biliCoverMinHeight     = 240
 	biliCoverMaxHeight     = 420
 	biliCoverPortrait      = 440
-	biliCoverTextGap       = 24.0
+	biliCoverTextGap       = -12.0
 	biliPlainContentTop    = 44.0
 	biliTitleFontSize      = 22.5
 	// Chromium rounds the 1.32 line box of the 22.5 px title to 30 device px.
@@ -1517,7 +1517,7 @@ func biliCardCacheKey(account int64, meta videoMeta) string {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
 	titleHash := sha256.Sum256([]byte(meta.Title))
-	return fmt.Sprintf("rconsole:card:v14:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
+	return fmt.Sprintf("rconsole:card:v15:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
 }
 
 func (p *plugin) bindBiliCardCache(store sdk.KVStore) {

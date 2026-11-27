@@ -144,22 +144,28 @@ body{width:700px;min-height:100vh;font-family:"PingFang SC","Microsoft YaHei",sa
 border:1px solid rgba(255,255,255,.72);background:#f7f9fc;
 box-shadow:0 24px 54px rgba(38,58,82,.16),0 2px 8px rgba(35,52,74,.06)}
 .scrim-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
-filter:blur(22px) saturate(1.1) brightness(1.06);transform:scale(1.12);pointer-events:none;z-index:0}
+filter:blur(22px) saturate(0.92) brightness(1.16) contrast(0.88);
+transform:scale(1.12);opacity:.72;pointer-events:none;z-index:0}
 .scrim-bg--paper{background:radial-gradient(ellipse at 18% 4%,rgba(218,238,249,.78),transparent 52%),
 radial-gradient(ellipse at 92% 12%,rgba(244,228,236,.52),transparent 46%),
 linear-gradient(160deg,#fbfdff 0%,#f2f7fb 48%,#f7f4f8 100%)}
 .scrim-hero{position:absolute;left:0;top:0;width:100%;overflow:hidden;z-index:1;
--webkit-mask-image:linear-gradient(180deg,#000 0%,#000 58%,rgba(0,0,0,.60) 80%,transparent 100%);
-mask-image:linear-gradient(180deg,#000 0%,#000 58%,rgba(0,0,0,.60) 80%,transparent 100%)}
+-webkit-mask-image:linear-gradient(180deg,#000 0%,#000 76%,rgba(0,0,0,.55) 91%,transparent 100%);
+mask-image:linear-gradient(180deg,#000 0%,#000 76%,rgba(0,0,0,.55) 91%,transparent 100%)}
 .scrim-hero img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top}
 .scrim-hero--portrait .scrim-feather-x{position:absolute;top:0;left:50%;height:100%;width:max-content;max-width:100%;
 transform:translateX(-50%);overflow:hidden;
--webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 13%,#000 87%,transparent 100%);
-mask-image:linear-gradient(90deg,transparent 0%,#000 13%,#000 87%,transparent 100%)}
+-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 8%,#000 92%,transparent 100%);
+mask-image:linear-gradient(90deg,transparent 0%,#000 8%,#000 92%,transparent 100%)}
 .scrim-hero--portrait .scrim-feather-x img{display:block;height:100%;width:auto;max-width:100%;object-fit:contain;object-position:center top}
 .scrim-scrim{position:absolute;inset:0;z-index:2;pointer-events:none;
-background:linear-gradient(180deg,rgba(250,252,255,0) 0%,rgba(250,252,255,.04) 36%,
-rgba(250,252,255,.70) 54%,rgba(251,252,255,.88) 70%,rgba(252,253,255,.94) 100%)}
+background:linear-gradient(180deg,
+rgba(251,252,255,0) 0%,
+rgba(251,252,255,0) calc(var(--hero-h,381px) * 0.72),
+rgba(251,252,255,.52) calc(var(--hero-h,381px) - 34px),
+rgba(252,253,255,.88) calc(var(--hero-h,381px) + 10px),
+rgba(253,254,255,.97) calc(var(--hero-h,381px) + 52px),
+rgba(253,254,255,.98) 100%)}
 .scrim-content{position:relative;z-index:3;padding:0 34px 24px}
 .scrim-content--plain{padding-top:44px}
 .scrim-title{margin:0;font-size:22.5px;line-height:1.32;font-weight:780;color:var(--scrim-ink);

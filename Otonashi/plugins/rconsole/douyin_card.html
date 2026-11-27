@@ -11,7 +11,7 @@
 </head>
 <body>
 <main id="ready" class="scrim-card {{.ThemeClass}}">
-  <section class="scrim-frame">
+  <section class="scrim-frame"{{if .HasCover}} style="--hero-h:{{.CoverHeight}}px"{{end}}>
     {{if .HasCover}}
     <img class="scrim-bg" src="{{.Cover}}" alt="">
     {{if .IsPortrait}}
@@ -23,10 +23,10 @@
       <img src="{{.Cover}}" alt="作品封面">
     </figure>
     {{end}}
+    <div class="scrim-scrim"></div>
     {{else}}
     <div class="scrim-bg scrim-bg--paper"></div>
     {{end}}
-    <div class="scrim-scrim"></div>
     <div class="scrim-content{{if not .HasCover}} scrim-content--plain{{end}}" style="padding-top:{{.ContentTop}}px">
       <h1 class="scrim-title">{{.Title}}</h1>
       <div class="scrim-meta">

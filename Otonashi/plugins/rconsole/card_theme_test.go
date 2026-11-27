@@ -35,6 +35,7 @@ func TestRConsoleCardUsesCoverScrimTheme(t *testing.T) {
 	for _, want := range []string{
 		`class="scrim-card theme-media-light"`,
 		`class="scrim-frame"`,
+		`--hero-h:381px`,
 		`class="scrim-bg"`,
 		`class="scrim-hero"`,
 		`class="scrim-scrim"`,
@@ -114,8 +115,9 @@ func TestRConsoleCardUsesCoverScrimTheme(t *testing.T) {
 	if !strings.Contains(blankHTML, `class="scrim-bg scrim-bg--paper"`) {
 		t.Fatal("no-cover card did not render the paper fallback")
 	}
-	if strings.Contains(blankHTML, `class="scrim-hero"`) || strings.Contains(blankHTML, `<img src=""`) {
-		t.Fatal("no-cover card rendered a broken hero image")
+	if strings.Contains(blankHTML, `class="scrim-scrim"`) || strings.Contains(blankHTML, `--hero-h:`) ||
+		strings.Contains(blankHTML, `class="scrim-hero"`) || strings.Contains(blankHTML, `<img src=""`) {
+		t.Fatal("no-cover card rendered a scrim layer or broken hero image")
 	}
 }
 

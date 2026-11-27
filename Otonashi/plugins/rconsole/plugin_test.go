@@ -402,8 +402,8 @@ func TestBiliCardCacheKeyIgnoresOnlineAndHashesTitle(t *testing.T) {
 	if key := biliCardCacheKey(10001, meta); key != base {
 		t.Fatalf("online counters changed the card key: %q vs %q", key, base)
 	}
-	if !strings.HasPrefix(base, "rconsole:card:v14:10001:BV1xx411c7mD:1:") {
-		t.Fatalf("card key = %q, want the v14 title-hash format", base)
+	if !strings.HasPrefix(base, "rconsole:card:v15:10001:BV1xx411c7mD:1:") {
+		t.Fatalf("card key = %q, want the v15 title-hash format", base)
 	}
 	meta.Title = "另一个标题"
 	if key := biliCardCacheKey(10001, meta); key == base {
