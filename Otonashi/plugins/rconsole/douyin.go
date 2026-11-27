@@ -38,6 +38,7 @@ const (
 	douyinPrimaryTimeout      = 2 * time.Second
 	douyinRaceTimeout         = 3500 * time.Millisecond
 	douyinHedgeDelay          = 350 * time.Millisecond
+	douyinShellRetryDelay     = 120 * time.Millisecond
 	douyinCoverTimeout        = 2500 * time.Millisecond
 	douyinVideoTimeout        = 5 * time.Minute
 	douyinMaxRedirects        = 8
@@ -123,6 +124,12 @@ func (m douyinMeta) DurationLabel() string {
 	}
 	return formatDuration(m.DurationSec)
 }
+
+// errDouyinRouteItemAbsent marks the share page's anti-bot shell: the route
+// JSON is valid and contains the requested item id, but videoInfoRes/item_list
+// is omitted until the anonymous ttwid cookie is warmed. It is intentionally
+// retryable; other parse errors must not trigger a second upstream request.
+var errDouyinRouteItemAbsent = errors.New("rconsole: Douyin work was not found in route data")
 
 type douyinClient struct {
 	http     *http.Client
@@ -326,6 +333,33 @@ func (d *douyinClient) metadata(ctx context.Context, account int64, ref douyinRe
 func (r douyinRef) AwemeID() string { return r.ID }
 
 func (d *douyinClient) fetchMetadata(ctx context.Context, ref douyinRef) (douyinMeta, error) {
+	meta, err := d.fetchMetadataOnce(ctx, ref)
+	if err == nil || !errors.Is(err, errDouyinRouteItemAbsent) {
+		return meta, err
+	}
+
+	// First visit to a share page can return the anti-bot shell but still sets
+	// the anonymous ttwid cookie. Re-issue the same public page once so the
+	// cookie-backed SSR payload can be parsed; the retry is bounded to one
+	// extra round and never applies to parse errors other than this shell.
+	timer := time.NewTimer(douyinShellRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return douyinMeta{}, ctx.Err()
+	}
+	meta, retryErr := d.fetchMetadataOnce(ctx, ref)
+	if retryErr == nil {
+		return meta, nil
+	}
+	if errors.Is(retryErr, errDouyinRouteItemAbsent) {
+		return douyinMeta{}, fmt.Errorf("rconsole: Douyin share page returned no work data after cookie warm-up retry: %w", retryErr)
+	}
+	return douyinMeta{}, retryErr
+}
+
+func (d *douyinClient) fetchMetadataOnce(ctx context.Context, ref douyinRef) (douyinMeta, error) {
 	if ref.ID == "" {
 		return douyinMeta{}, errors.New("rconsole: Douyin work id is required")
 	}
@@ -484,6 +518,8 @@ func parseDouyinPage(body []byte) (map[string]any, error) {
 	if strings.HasPrefix(trimmed, "{") {
 		if item, err := decodeDouyinObject([]byte(trimmed)); err == nil {
 			return item, nil
+		} else if errors.Is(err, errDouyinRouteItemAbsent) {
+			return nil, err
 		}
 	}
 	match := douyinRouterPattern.FindSubmatch(body)
@@ -502,7 +538,7 @@ func decodeDouyinObject(payload []byte) (map[string]any, error) {
 	}
 	item := findDouyinItem(document, 0)
 	if item == nil {
-		return nil, errors.New("rconsole: Douyin work was not found in route data")
+		return nil, errDouyinRouteItemAbsent
 	}
 	return item, nil
 }

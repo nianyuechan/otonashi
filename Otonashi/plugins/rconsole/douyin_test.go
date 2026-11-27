@@ -131,6 +131,20 @@ func douyinPageHTML(t *testing.T, nodeName string, item map[string]any) []byte {
 	return []byte(`<html><script>window._ROUTER_DATA = ` + string(payload) + `</script></html>`)
 }
 
+func douyinShellHTML(id string) []byte {
+	document := map[string]any{
+		"loaderData": map[string]any{
+			"video_(id)/page": map[string]any{
+				"renderInSSR": 1,
+				"lastPath":    id,
+				"itemId":      id,
+			},
+		},
+	}
+	payload, _ := json.Marshal(document)
+	return []byte(`<html><script>window._ROUTER_DATA = ` + string(payload) + `</script></html>`)
+}
+
 func TestDouyinMetadataVideoAndNote(t *testing.T) {
 	video, err := buildDouyinMeta(douyinVideoItem(), douyinRef{ID: "7388149561765760266"})
 	if err != nil {
@@ -253,6 +267,84 @@ func TestDouyinMetadataCacheIsolationAndFailureNotCached(t *testing.T) {
 	defer store.mu.Unlock()
 	if _, cached := store.data["rconsole:douyin:meta:v3:10001:7000000000000000001"]; cached {
 		t.Fatal("failed upstream was written into metadata cache")
+	}
+}
+
+func TestDouyinMetadataRetriesShellAfterCookieWarmup(t *testing.T) {
+	const id = "7704614158565998507"
+	var calls atomic.Int32
+	var cookieSeen atomic.Bool
+	item := douyinVideoItem()
+	item["aweme_id"] = id
+	good := douyinPageHTML(t, "video_(id)/page", item)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		call := calls.Add(1)
+		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if call == 1 {
+			http.SetCookie(writer, &http.Cookie{Name: "ttwid", Value: "test-ttwid", Path: "/"})
+			_, _ = writer.Write(douyinShellHTML(id))
+			return
+		}
+		if _, err := request.Cookie("ttwid"); err == nil {
+			cookieSeen.Store(true)
+		}
+		_, _ = writer.Write(good)
+	}))
+	defer server.Close()
+
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	store := newTestStore()
+	plugin.douyin.bindStore(store)
+	meta, cacheHit, err := plugin.douyin.metadata(context.Background(), 10001, douyinRef{ID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("upstream calls = %d, want shell plus one cookie retry", calls.Load())
+	}
+	if !cookieSeen.Load() {
+		t.Fatal("retry did not reuse the ttwid cookie from the shell response")
+	}
+	if cacheHit || meta.AwemeID != id || meta.MediaType != "video" {
+		t.Fatalf("retry metadata = %#v cacheHit=%v", meta, cacheHit)
+	}
+	if _, cacheHit, err := plugin.douyin.metadata(context.Background(), 10001, douyinRef{ID: id}); err != nil || !cacheHit {
+		t.Fatalf("retry result was not cached: cacheHit=%v err=%v", cacheHit, err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("cached retry unexpectedly refetched, calls = %d", calls.Load())
+	}
+}
+
+func TestDouyinShellRetryIsBounded(t *testing.T) {
+	const id = "7000000000000000002"
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		calls.Add(1)
+		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = writer.Write(douyinShellHTML(id))
+	}))
+	defer server.Close()
+
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	store := newTestStore()
+	plugin.douyin.bindStore(store)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := plugin.douyin.metadata(ctx, 10001, douyinRef{ID: id})
+	if err == nil {
+		t.Fatal("persistent shell unexpectedly succeeded")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("upstream calls = %d, want exactly one warmup retry", calls.Load())
+	}
+	if !strings.Contains(err.Error(), "cookie warm-up retry") {
+		t.Fatalf("shell error is not explicit: %v", err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if _, cached := store.data["rconsole:douyin:meta:v3:10001:"+id]; cached {
+		t.Fatal("shell failure was written into metadata cache")
 	}
 }
 
