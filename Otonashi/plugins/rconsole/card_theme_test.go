@@ -1,6 +1,7 @@
 package rconsole
 
 import (
+	"html/template"
 	"strings"
 	"testing"
 	"time"
@@ -8,7 +9,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
-func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
+func TestRConsoleCardUsesCoverScrimTheme(t *testing.T) {
 	meta := videoMeta{
 		BVID: "BV1xx411c7mD", Title: "测试视频", Owner: "测试UP", Desc: "测试简介",
 		Duration: 3661, PubDate: time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local).Unix(),
@@ -16,6 +17,10 @@ func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
 		Page:  1, Online: &onlineViewers{Total: 73, Count: 29},
 	}
 	data := buildCardData(meta)
+	data.Cover = template.URL(liveCover(t))
+	data.HasCover = true
+	data.CoverHeight = 381
+	data.ContentTop = biliContentTop(data)
 	if data.ThemeClass != "theme-media-light" {
 		t.Fatalf("theme class = %q", data.ThemeClass)
 	}
@@ -28,28 +33,28 @@ func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`class="card theme-media-light"`,
-		`class="hero-banner"`,
-		`class="stat-panel stat-panel--3x2 stats"`,
-		`class="pill owner-label"`,
-		`class="pill meta-pill"`,
-		`BV1xx411c7mD · P1`,
-		`1:01:01`,
-		`2026.11.20 发布`,
+		`class="scrim-card theme-media-light"`,
+		`class="scrim-frame"`,
+		`class="scrim-bg"`,
+		`class="scrim-hero"`,
+		`class="scrim-scrim"`,
+		`class="scrim-content"`,
+		`class="scrim-title"`,
+		`class="scrim-meta"`,
+		`class="scrim-dot"`,
+		`class="scrim-meta-item scrim-online"`,
+		`class="scrim-online-dot"`,
+		`class="scrim-stats scrim-stats--3x2"`,
+		`class="scrim-stat-value"`,
+		`class="scrim-stat-label"`,
 		`class="brand-mark"`,
 		`by Rukawa`,
-		`--page-bg:#f6f4ee`,
 		`width:700px`,
-		`cover-star--tl`,
-		`cover-star--tr`,
-		`class="stat-body"`,
-		`class="stat-badge stat-badge--play"`,
-		`class="stat-badge stat-badge--like"`,
-		`class="stat-badge stat-badge--coin"`,
-		`class="stat-badge stat-badge--collect"`,
-		`class="stat-badge stat-badge--share"`,
-		`class="stat-badge stat-badge--comment"`,
-		`class="pill online-pill"`,
+		`--brand-title:#7680a6`,
+		`BV1xx411c7mD`,
+		`P1`,
+		`1:01:01`,
+		`2026.11.20 发布`,
 		`当前 73 人在看`,
 		`网页端 29 人`,
 	} {
@@ -57,71 +62,60 @@ func TestRConsoleCardUsesMediaLightJournalTheme(t *testing.T) {
 			t.Fatalf("card HTML missing %q", want)
 		}
 	}
-	if count := strings.Count(html, `class="stat-badge stat-badge--`); count != 6 {
-		t.Fatalf("stat badge count = %d, want 6", count)
+	if count := strings.Count(html, `class="scrim-stat-icon"`); count != 6 {
+		t.Fatalf("stat icon count = %d, want 6", count)
 	}
-	if strings.Contains(html, `class="hero-caption"`) {
-		t.Fatal("card still renders the cover caption")
+	for _, forbidden := range []string{
+		`class="pill"`, `class="stat-panel`, `class="hero-banner"`, `class="card-header"`,
+		`class="source-badge"`, `BILIBILI · RCONSOLE`, `class="footer-link"`,
+		`backdrop-filter`, `http://`, `https://`,
+	} {
+		if strings.Contains(html, forbidden) {
+			t.Fatalf("card HTML still contains forbidden %q", forbidden)
+		}
 	}
-	if strings.Contains(html, `class="card-header"`) || strings.Contains(html, "视频简介") {
-		t.Fatal("card still renders the removed header")
+	footerStart := strings.Index(html, `<footer class="scrim-footer">`)
+	if footerStart < 0 {
+		t.Fatal("scrim footer not found")
 	}
-	if strings.Contains(html, `<svg class="journal-corner`) {
-		t.Fatal("card still renders shared journal corner decorations")
+	footerEnd := strings.Index(html[footerStart:], `</footer>`)
+	if footerEnd < 0 {
+		t.Fatal("scrim footer end not found")
 	}
-	ownerStart := strings.Index(html, `<div class="owner-row">`)
-	if ownerStart < 0 {
-		t.Fatal("card owner row not found")
-	}
-	ownerEnd := strings.Index(html[ownerStart:], `</div>`)
-	if ownerEnd < 0 {
-		t.Fatal("card owner row end not found")
-	}
-	owner := html[ownerStart : ownerStart+ownerEnd]
-	if !strings.Contains(owner, "UP 主 · 测试UP") ||
-		!strings.Contains(owner, "BV1xx411c7mD · P1") ||
-		!strings.Contains(owner, "1:01:01") ||
-		!strings.Contains(owner, "2026.11.20 发布") ||
-		!strings.Contains(owner, `class="pill online-pill"`) {
-		t.Fatalf("card owner row changed: %s", owner)
-	}
-	footerStart := strings.Index(html, `<footer class="card-footer">`)
-	footerEnd := strings.Index(html, `</footer>`)
-	if footerStart < 0 || footerEnd < footerStart {
-		t.Fatal("card footer not found")
-	}
-	footer := html[footerStart:footerEnd]
+	footer := html[footerStart : footerStart+footerEnd]
 	if !strings.Contains(footer, `<span class="brand-mark">`) ||
 		!strings.Contains(footer, `OTONASHI`) ||
 		!strings.Contains(footer, `by Rukawa`) {
-		t.Fatalf("card footer placement changed: %s", footer)
+		t.Fatalf("brand footer placement changed: %s", footer)
 	}
-	if strings.Contains(footer, `class="source-badge"`) || strings.Contains(footer, "BILIBILI · RCONSOLE") {
-		t.Fatal("card footer still contains the right-hand source badge")
-	}
-	if strings.Contains(footer, "BILIBILI CARD") {
-		t.Fatal("card footer still contains the old brand suffix")
-	}
-	if strings.Contains(html, `class="footer-link"`) {
-		t.Fatal("card footer still repeats the BV label")
-	}
-	if strings.Contains(html, "http://") || strings.Contains(html, "https://") {
-		t.Fatal("card HTML contains a public-network URL")
+	if strings.Contains(footer, `class="source-badge"`) || strings.Contains(footer, "DOUYIN") || strings.Contains(footer, "BILIBILI") {
+		t.Fatal("scrim footer still contains a right-side source label")
 	}
 
-	meta.Online = nil
-	plainHTML, err := parsed.Render(buildCardData(meta))
+	meta.Desc = ""
+	plain := buildCardData(meta)
+	plain.Cover = template.URL(liveCover(t))
+	plain.HasCover = true
+	plain.CoverHeight = 381
+	plain.ContentTop = biliContentTop(plain)
+	plainHTML, err := parsed.Render(plain)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(plainHTML, "2026.11.20 发布") {
-		t.Fatal("card without online data lost the publish date")
+	if strings.Contains(plainHTML, "暂无简介") || strings.Contains(plainHTML, `class="scrim-desc"`) {
+		t.Fatal("empty description still rendered the placeholder/description block")
 	}
-	if strings.Contains(plainHTML, "公开视频") {
-		t.Fatal("card without online data still renders the public-video label")
+
+	blank := buildCardData(videoMeta{BVID: "BV1xx411c7mD", Title: "无封面视频", Page: 1})
+	blankHTML, err := parsed.Render(blank)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(plainHTML, `class="pill online-pill"`) {
-		t.Fatal("card without online data rendered an online pill")
+	if !strings.Contains(blankHTML, `class="scrim-bg scrim-bg--paper"`) {
+		t.Fatal("no-cover card did not render the paper fallback")
+	}
+	if strings.Contains(blankHTML, `class="scrim-hero"`) || strings.Contains(blankHTML, `<img src=""`) {
+		t.Fatal("no-cover card rendered a broken hero image")
 	}
 }
 

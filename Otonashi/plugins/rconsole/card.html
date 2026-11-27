@@ -3,78 +3,67 @@
 <head>
 <meta charset="utf-8">
 <style>
-{{.DesignCSS}}
-.title{margin-top:16px;font-size:25px;line-height:1.3;font-weight:700;letter-spacing:.01em;color:var(--ink);
-display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-/* The paper height follows the measured viewport: no fixed outer height and a
-   symmetric 20px gap below the footer, so a wrapped meta row can never clip it. */
-.paper{padding-bottom:20px}
-.owner-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
-.owner-label{max-width:330px;overflow:hidden;text-overflow:ellipsis}
-.owner-row .pill{font-size:10.5px;line-height:1.2;padding:5px 9px}
-.online-pill{margin-left:auto;flex:0 0 auto}
-.online-pill .online-dot{width:6px;height:6px;border-radius:50%;background:#42b883;box-shadow:0 0 0 3px rgba(66,184,131,.16)}
-.online-pill .online-web{color:var(--muted);font-size:inherit}
-.desc{margin-top:10px;min-height:38px;font-size:12.5px;line-height:1.55;color:var(--muted);
-display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.stats{margin-top:14px}
-.cover-star{position:absolute;width:16px;height:16px;color:var(--corner);opacity:.72;pointer-events:none;z-index:0}
-.cover-star--tl{left:5px;top:3px}
-.cover-star--tr{right:5px;top:3px;transform:scaleX(-1)}
-#ready{}
+{{.ScrimCSS}}
+{{.BrandCSS}}
 </style>
 </head>
 <body>
-<main id="ready" class="card {{.ThemeClass}}">
-  <section class="paper">
-    <svg class="cover-star cover-star--tl" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 2.5l2.4 6.7 6.7 2.4-6.7 2.4L12 21.5l-2.4-6.4L3 11.6l6.6-2.4z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
-    </svg>
-    <svg class="cover-star cover-star--tr" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 2.5l2.4 6.7 6.7 2.4-6.7 2.4L12 21.5l-2.4-6.4L3 11.6l6.6-2.4z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>
-    </svg>
-    <section class="hero-banner" style="height:352px">
-      {{if .Cover}}<img src="{{.Cover}}" alt="视频封面">{{else}}<div class="placeholder">BILIBILI</div>{{end}}
-      <div class="hero-tint"></div>
-    </section>
-    <h1 class="title">{{.Title}}</h1>
-    <div class="owner-row">
-      <span class="pill owner-label">UP 主 · {{.Owner}}</span>
-      <span class="pill meta-pill">{{.BVID}} · {{.PageLabel}}</span>
-      <span class="pill meta-pill">{{.Duration}}</span>
-      <span class="pill meta-pill">{{.Published}}{{if ne .Published "日期未公开"}} 发布{{end}}</span>
-      {{if .Online}}<span class="pill online-pill"><span class="online-dot"></span>当前 {{.OnlineTotal}} 人在看{{if .OnlineCount}}<span class="online-web">（网页端 {{.OnlineCount}} 人）</span>{{end}}</span>{{end}}
+<main id="ready" class="scrim-card {{.ThemeClass}}">
+  <section class="scrim-frame">
+    {{if .HasCover}}
+    <img class="scrim-bg" src="{{.Cover}}" alt="">
+    {{if .IsPortrait}}
+    <figure class="scrim-hero scrim-hero--portrait" style="height:{{.CoverHeight}}px">
+      <div class="scrim-feather-x"><img src="{{.Cover}}" alt="视频封面"></div>
+    </figure>
+    {{else}}
+    <figure class="scrim-hero" style="height:{{.CoverHeight}}px">
+      <img src="{{.Cover}}" alt="视频封面">
+    </figure>
+    {{end}}
+    {{else}}
+    <div class="scrim-bg scrim-bg--paper"></div>
+    {{end}}
+    <div class="scrim-scrim"></div>
+    <div class="scrim-content{{if not .HasCover}} scrim-content--plain{{end}}" style="padding-top:{{.ContentTop}}px">
+      <h1 class="scrim-title">{{.Title}}</h1>
+      <div class="scrim-meta">
+        <span class="scrim-meta-item">UP 主 {{.Owner}}</span><span class="scrim-dot">·</span>
+        <span class="scrim-meta-item">{{.BVID}}</span><span class="scrim-dot">·</span>
+        <span class="scrim-meta-item">{{.PageLabel}}</span><span class="scrim-dot">·</span>
+        <span class="scrim-meta-item">{{.Duration}}</span><span class="scrim-dot">·</span>
+        <span class="scrim-meta-item">{{.Published}}{{if ne .Published "日期未公开"}} 发布{{end}}</span>
+        {{if .Online}}<span class="scrim-dot">·</span><span class="scrim-meta-item scrim-online"><span class="scrim-online-dot"></span>当前 {{.OnlineTotal}} 人在看{{if .OnlineCount}}（网页端 {{.OnlineCount}} 人）{{end}}</span>{{end}}
+      </div>
+      {{if .HasDesc}}<p class="scrim-desc">{{.Desc}}</p>{{end}}
+      <section class="scrim-stats scrim-stats--3x2" aria-label="视频数据">
+        <div class="scrim-stat">
+          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9.6 7.8l7 4.2-7 4.2z" fill="currentColor"/></svg></span>
+          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Views}}</span><span class="scrim-stat-label">播放</span></span>
+        </div>
+        <div class="scrim-stat">
+          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20.4l-1.2-1.1C6.1 15.5 3.4 12.9 3.4 9.7c0-2.5 2-4.5 4.5-4.5 1.5 0 2.9.7 3.9 1.9 1-1.2 2.4-1.9 3.9-1.9 2.5 0 4.5 2 4.5 4.5 0 3.2-2.7 5.8-7.4 9.6L12 20.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span>
+          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Likes}}</span><span class="scrim-stat-label">点赞</span></span>
+        </div>
+        <div class="scrim-stat">
+          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="12" r="5.9" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M9.4 8.3l2.6 3 2.6-3M12 11.3v4.4M9.9 13.6h4.2" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg></span>
+          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Coins}}</span><span class="scrim-stat-label">投币</span></span>
+        </div>
+        <div class="scrim-stat">
+          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 3.6h11a1.5 1.5 0 0 1 1.5 1.5v15.3l-7-4.4-7 4.4V5.1A1.5 1.5 0 0 1 6.5 3.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span>
+          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Favorites}}</span><span class="scrim-stat-label">收藏</span></span>
+        </div>
+        <div class="scrim-stat">
+          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 18.8c1-5.2 4.5-8.7 9.4-9.2M13.2 4.2l7 5.3-7 5.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.2 18.8l2.2-3.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>
+          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Shares}}</span><span class="scrim-stat-label">分享</span></span>
+        </div>
+        <div class="scrim-stat">
+          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.8c5 0 8.6 2.9 8.6 6.9s-3.6 6.9-8.6 6.9c-1 0-1.9-.1-2.8-.4L5.2 19.8l.7-3.4C4.2 15 3.4 13.1 3.4 10.7c0-4 3.6-6.9 8.6-6.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.7" cy="10.7" r="1" fill="currentColor"/><circle cx="12" cy="10.7" r="1" fill="currentColor"/><circle cx="15.3" cy="10.7" r="1" fill="currentColor"/></svg></span>
+          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Replies}}</span><span class="scrim-stat-label">评论</span></span>
+        </div>
+      </section>
+      <footer class="scrim-footer">{{.BrandFooter}}</footer>
     </div>
-    <div class="desc">{{.Desc}}</div>
-    <section class="stat-panel stat-panel--3x2 stats" aria-label="视频数据">
-      <div class="stat-cell">
-        <span class="stat-badge stat-badge--play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8.5 4.4c-1.3-.8-3 .2-3 1.7v11.8c0 1.5 1.7 2.4 3 1.7l10.8-5.9c1.3-.7 1.3-2.5 0-3.3z" fill="#8ca8ff" stroke="#4b6eeb" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.4 7.2v5.2" fill="none" stroke="#ffffff" stroke-opacity=".45" stroke-width="1.2" stroke-linecap="round"/></svg></span>
-        <span class="stat-body"><span class="stat-num">{{.Views}}</span><span class="stat-caption">播放</span></span>
-      </div>
-      <div class="stat-cell">
-        <span class="stat-badge stat-badge--like" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21.2l-1.4-1.3C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.4L12 21.2z" fill="#ff709a" stroke="#ea3e73" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.7 7.5c.5-1.1 1.5-1.8 2.7-1.9" fill="none" stroke="#ffffff" stroke-opacity=".72" stroke-width="1.3" stroke-linecap="round"/></svg></span>
-        <span class="stat-body"><span class="stat-num">{{.Likes}}</span><span class="stat-caption">点赞</span></span>
-      </div>
-      <div class="stat-cell">
-        <span class="stat-badge stat-badge--coin" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.4" fill="#c6a6ff" stroke="#8a5ce6" stroke-width="1.2"/><circle cx="12" cy="12" r="6.8" fill="#dcc9ff" stroke="#8a5ce6" stroke-width="1"/><path d="M8.6 8l3.4 3.8 3.4-3.8M12 11.8v4.6M9.2 14.2h5.6" fill="none" stroke="#6d43c9" stroke-width="1.9" stroke-linecap="round"/></svg></span>
-        <span class="stat-body"><span class="stat-num">{{.Coins}}</span><span class="stat-caption">投币</span></span>
-      </div>
-      <div class="stat-cell">
-        <span class="stat-badge stat-badge--collect" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.4 3.6h11.2a1.5 1.5 0 0 1 1.5 1.5v15.4l-7.1-4.5-7.1 4.5V5.1A1.5 1.5 0 0 1 6.4 3.6z" fill="#ffd463" stroke="#f0a324" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.8 6v8.6" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"/></svg></span>
-        <span class="stat-body"><span class="stat-num">{{.Favorites}}</span><span class="stat-caption">收藏</span></span>
-      </div>
-      <div class="stat-cell">
-        <span class="stat-badge stat-badge--share" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#24b470" stroke-width="4" stroke-linecap="round"/><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#6ce6a8" stroke-width="1.9" stroke-linecap="round"/><path d="M13.4 3.8L22.2 9.4 13.4 15Z" fill="#6ce6a8" stroke="#24b470" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
-        <span class="stat-body"><span class="stat-num">{{.Shares}}</span><span class="stat-caption">分享</span></span>
-      </div>
-      <div class="stat-cell">
-        <span class="stat-badge stat-badge--comment" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.6c5.1 0 8.8 3 8.8 7.1 0 4.1-3.7 7.1-8.8 7.1-1 0-2-.1-2.9-.4L5 20.2l.7-3.5C4.1 15.2 3.2 13.1 3.2 10.7 3.2 6.6 6.9 3.6 12 3.6z" fill="#9cd2ff" stroke="#3592e8" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.6" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="12" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="15.4" cy="10.6" r="1.15" fill="#2576c9"/></svg></span>
-        <span class="stat-body"><span class="stat-num">{{.Replies}}</span><span class="stat-caption">评论</span></span>
-      </div>
-    </section>
-    <footer class="card-footer">
-      {{.BrandFooter}}
-    </footer>
   </section>
 </main>
 </body>

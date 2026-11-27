@@ -129,6 +129,69 @@ const BrandWatermarkCSS = `.brand-mark{display:inline-flex;align-items:center;ga
 .brand-title{font-size:14px;line-height:1.05;font-weight:800;letter-spacing:.22em;color:var(--brand-title,#7b82ae);white-space:nowrap}
 .brand-sub{font-size:10px;line-height:1.15;font-weight:600;letter-spacing:.12em;color:var(--brand-sub,#949bc0);white-space:nowrap;text-transform:none}`
 
+// CoverScrimCSS is the shared full-bleed cover sheet used by the redesigned
+// Bilibili and Douyin cards. It intentionally owns a separate class family
+// (.scrim-*) so the existing .stat-panel and ThemeMediaLight contracts stay
+// untouched. It contains no remote URL and no live backdrop-filter: the blur
+// is a static, pre-sized cover layer plus a linear milky scrim.
+func CoverScrimCSS() string {
+	return `:root{--scrim-ink:#1b2938;--scrim-muted:rgba(34,50,68,.66);--scrim-line:rgba(34,54,78,.08);--brand-title:#7680a6;--brand-sub:#919ab9;--brand-star-filter:none}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{margin:0;padding:0}
+body{width:700px;min-height:100vh;font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:var(--scrim-ink);background:#eef3f8}
+.scrim-card{position:relative;width:700px;min-height:100vh;padding:11px;background:#eef3f8}
+.scrim-frame{position:relative;min-height:calc(100vh - 22px);overflow:hidden;border-radius:20px;
+border:1px solid rgba(255,255,255,.72);background:#f7f9fc;
+box-shadow:0 24px 54px rgba(38,58,82,.16),0 2px 8px rgba(35,52,74,.06)}
+.scrim-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+filter:blur(22px) saturate(1.1) brightness(1.06);transform:scale(1.12);pointer-events:none;z-index:0}
+.scrim-bg--paper{background:radial-gradient(ellipse at 18% 4%,rgba(218,238,249,.78),transparent 52%),
+radial-gradient(ellipse at 92% 12%,rgba(244,228,236,.52),transparent 46%),
+linear-gradient(160deg,#fbfdff 0%,#f2f7fb 48%,#f7f4f8 100%)}
+.scrim-hero{position:absolute;left:0;top:0;width:100%;overflow:hidden;z-index:1;
+-webkit-mask-image:linear-gradient(180deg,#000 0%,#000 58%,rgba(0,0,0,.60) 80%,transparent 100%);
+mask-image:linear-gradient(180deg,#000 0%,#000 58%,rgba(0,0,0,.60) 80%,transparent 100%)}
+.scrim-hero img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top}
+.scrim-hero--portrait .scrim-feather-x{position:absolute;top:0;left:50%;height:100%;width:max-content;max-width:100%;
+transform:translateX(-50%);overflow:hidden;
+-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 13%,#000 87%,transparent 100%);
+mask-image:linear-gradient(90deg,transparent 0%,#000 13%,#000 87%,transparent 100%)}
+.scrim-hero--portrait .scrim-feather-x img{display:block;height:100%;width:auto;max-width:100%;object-fit:contain;object-position:center top}
+.scrim-scrim{position:absolute;inset:0;z-index:2;pointer-events:none;
+background:linear-gradient(180deg,rgba(250,252,255,0) 0%,rgba(250,252,255,.04) 36%,
+rgba(250,252,255,.70) 54%,rgba(251,252,255,.88) 70%,rgba(252,253,255,.94) 100%)}
+.scrim-content{position:relative;z-index:3;padding:0 34px 24px}
+.scrim-content--plain{padding-top:44px}
+.scrim-title{margin:0;font-size:22.5px;line-height:1.32;font-weight:780;color:var(--scrim-ink);
+letter-spacing:.01em;text-shadow:0 1px 8px rgba(255,255,255,.72);
+display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;word-break:break-word}
+.scrim-content--plain .scrim-title{-webkit-line-clamp:3}
+.scrim-meta{display:flex;flex-wrap:wrap;align-items:center;column-gap:8px;row-gap:3px;margin-top:9px;
+font-size:12px;line-height:1.55;color:var(--scrim-muted)}
+.scrim-meta-item{display:inline-block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scrim-dot{flex:0 0 auto;color:rgba(34,50,68,.38)}
+.scrim-online{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.scrim-online-dot{width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:#2fb36d;box-shadow:0 0 0 3px rgba(47,179,109,.12)}
+.scrim-desc{margin-top:9px;font-size:12.5px;line-height:1.5;color:rgba(42,58,76,.62);
+display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.scrim-stats{display:grid;background:rgba(255,255,255,.48);border:1px solid var(--scrim-line);
+border-radius:14px;overflow:hidden;position:relative;margin-top:22px}
+.scrim-stats--3x2{grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:58px}
+.scrim-stats--4x1{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:54px}
+.scrim-stat{display:flex;align-items:center;gap:9px;min-width:0;padding:0 16px}
+.scrim-stats--3x2 .scrim-stat:nth-child(3n+2),.scrim-stats--3x2 .scrim-stat:nth-child(3n+3),
+.scrim-stats--4x1 .scrim-stat:nth-child(n+2){border-left:1px solid var(--scrim-line)}
+.scrim-stats--3x2 .scrim-stat:nth-child(n+4){border-top:1px solid var(--scrim-line)}
+.scrim-stat-icon{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;flex:0 0 15px;color:#5f7288;opacity:.76}
+.scrim-stat-icon svg{display:block;width:15px;height:15px}
+.scrim-stat-body{display:flex;flex-direction:column;min-width:0;gap:1px}
+.scrim-stat-value{font-size:17px;line-height:1.12;font-weight:700;color:#223244;font-variant-numeric:tabular-nums;letter-spacing:.01em;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scrim-stat-label{font-size:11px;line-height:1.2;color:rgba(48,66,86,.56);white-space:nowrap}
+.scrim-footer{display:flex;align-items:center;justify-content:flex-start;min-height:34px;margin-top:30px;padding:0}
+` + BrandWatermarkCSS
+}
+
 // BrandWatermarkHTML is the compact inline crystal-star lockup used by every
 // rendered card footer. It has no external reference, gradient url() or id:
 // eight solid translucent facets build the gem, then a soft mint glow and a

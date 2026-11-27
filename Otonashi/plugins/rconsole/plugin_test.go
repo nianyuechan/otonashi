@@ -402,8 +402,8 @@ func TestBiliCardCacheKeyIgnoresOnlineAndHashesTitle(t *testing.T) {
 	if key := biliCardCacheKey(10001, meta); key != base {
 		t.Fatalf("online counters changed the card key: %q vs %q", key, base)
 	}
-	if !strings.HasPrefix(base, "rconsole:card:v13:10001:BV1xx411c7mD:1:") {
-		t.Fatalf("card key = %q, want the v13 title-hash format", base)
+	if !strings.HasPrefix(base, "rconsole:card:v14:10001:BV1xx411c7mD:1:") {
+		t.Fatalf("card key = %q, want the v14 title-hash format", base)
 	}
 	meta.Title = "另一个标题"
 	if key := biliCardCacheKey(10001, meta); key == base {
@@ -669,6 +669,8 @@ func TestRConsoleCardTemplateRendersDataURI(t *testing.T) {
 	}
 	data := buildCardData(meta)
 	data.Cover = template.URL("data:image/jpeg;base64,AAAA")
+	data.HasCover = true
+	data.ContentTop = biliContentTop(data)
 	html, err := plugin.template.Render(data)
 	if err != nil {
 		t.Fatal(err)
@@ -712,8 +714,11 @@ func TestRConsoleCardEmbedsRealCoverInsteadOfPlaceholder(t *testing.T) {
 	if !strings.Contains(html, `<img src="data:image/jpeg;base64,`) {
 		t.Fatal("real cover data URI missing from card HTML")
 	}
-	if strings.Contains(html, `<div class="placeholder">BILIBILI</div>`) {
-		t.Fatal("card still rendered the BILIBILI placeholder")
+	if !strings.Contains(html, `class="scrim-hero"`) || !strings.Contains(html, `class="scrim-stats scrim-stats--3x2"`) {
+		t.Fatal("real cover card did not use the scrim hero and 3x2 light stats")
+	}
+	if strings.Contains(html, `<div class="placeholder">`) || strings.Contains(html, `BILIBILI`) {
+		t.Fatal("card still rendered the old BILIBILI placeholder")
 	}
 	cacheKey := biliCardCacheKey(10001, meta)
 	if _, err := store.Get(context.Background(), cacheKey); err != nil {
@@ -740,8 +745,11 @@ func TestRConsoleCoverFailureIsNotCached(t *testing.T) {
 		if !result.Image {
 			t.Fatalf("attempt %d returned text fallback: %v", attempt, result.Err)
 		}
-		if !strings.Contains(renderer.html(), `<div class="placeholder">BILIBILI</div>`) {
-			t.Fatalf("attempt %d did not render the placeholder fallback", attempt)
+		if !strings.Contains(renderer.html(), `class="scrim-bg scrim-bg--paper"`) {
+			t.Fatalf("attempt %d did not render the paper fallback", attempt)
+		}
+		if strings.Contains(renderer.html(), `class="scrim-hero"`) || strings.Contains(renderer.html(), `<img src=""`) {
+			t.Fatalf("attempt %d rendered a broken cover hero", attempt)
 		}
 	}
 	cacheKey := biliCardCacheKey(10001, meta)

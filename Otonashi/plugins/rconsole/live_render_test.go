@@ -37,6 +37,10 @@ func TestRConsoleCardLiveRender(t *testing.T) {
 	}
 	data := buildCardData(meta)
 	data.Cover = template.URL(cover)
+	data.HasCover = true
+	data.IsPortrait = false
+	data.CoverHeight = biliCoverDefaultHeight
+	data.ContentTop = biliContentTop(data)
 	height := biliCardHeight(data)
 
 	template, err := newCardTemplate(t).Render(data)
@@ -110,6 +114,10 @@ func TestRConsoleRealBilibiliCoverLiveRender(t *testing.T) {
 	coverMS := time.Since(coverStart).Milliseconds()
 	data := buildCardData(meta)
 	data.Cover = template.URL(cover)
+	data.HasCover = true
+	data.IsPortrait = false
+	data.CoverHeight = biliCoverDefaultHeight
+	data.ContentTop = biliContentTop(data)
 	height := biliCardHeight(data)
 	html, err := newCardTemplate(t).Render(data)
 	if err != nil {
@@ -162,7 +170,10 @@ func liveCover(t *testing.T) string {
 
 func writeLiveCard(t *testing.T, name string, raw []byte) (int, int, string) {
 	t.Helper()
-	outDir := filepath.Join(os.TempDir(), "otonashi-card-render-check")
+	outDir := strings.TrimSpace(os.Getenv("JOURNAL_RENDER_OUT_DIR"))
+	if outDir == "" {
+		outDir = filepath.Join(os.TempDir(), "otonashi-card-render-check")
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

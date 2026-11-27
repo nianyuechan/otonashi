@@ -1,13 +1,16 @@
 package rconsole
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
+	"image"
 	"log/slog"
 	"math"
 	"net/http"
@@ -60,39 +63,40 @@ const (
 	xhhSummaryLineHeight   = 23
 	xhhSummaryUnitsPerLine = 42
 
-	// Bilibili card geometry. The viewport is measured per video instead of a
-	// fixed 730 px: a long UP name wraps the online pill onto a second row, and
-	// a fixed capture clipped the footer. Values mirror card.html (700 px outer
-	// width, 14 px card padding, 22 px paper padding, 352 px cover, 20 px
-	// bottom padding below the footer).
+	// Bilibili cover-scrim geometry. The card is a full-bleed cover sheet:
+	// 700 px outer, 11 px air, 678 px content frame, then a 34 px text gutter.
+	// Heights are measured per card because title/meta/desc rows vary.
 	biliCardWidth          = pluginkit.DefaultCardWidth
-	biliCardPadding        = 14.0
-	biliPaperPaddingX      = 22.0
-	biliPaperPaddingTop    = 22.0
-	biliPaperPaddingBottom = 20.0
-	biliContentWidth       = float64(biliCardWidth) - 2*biliCardPadding - 2*biliPaperPaddingX
-	biliHeroHeight         = 352.0
-	biliTitleMarginTop     = 16.0
-	biliTitleFontSize      = 25.0
-	// Chromium rounds the 1.3 line box of the 25 px title to 32 device pixels.
-	biliTitleLineHeight = 32.0
+	biliCardInset          = 11.0
+	biliContentPaddingX    = 34.0
+	biliContentWidth       = float64(biliCardWidth) - 2*biliCardInset - 2*biliContentPaddingX
+	biliCoverWidth         = 678.0
+	biliCoverDefaultHeight = 381
+	biliCoverMinHeight     = 240
+	biliCoverMaxHeight     = 420
+	biliCoverPortrait      = 440
+	biliCoverTextGap       = 24.0
+	biliPlainContentTop    = 44.0
+	biliTitleFontSize      = 22.5
+	// Chromium rounds the 1.32 line box of the 22.5 px title to 30 device px.
+	biliTitleLineHeight = 30.0
 	biliTitleMaxLines   = 2
-	biliMetaMarginTop   = 10.0
-	biliMetaFontSize    = 10.5
-	// One pill occupies 25 px after line-box and border rounding, and a wrapped
-	// meta row adds the 8 px flex gap on top of it.
-	biliMetaPillHeight    = 25.0
-	biliMetaRowGap        = 8.0
-	biliMetaPillPadding   = 20.0
-	biliOwnerPillMaxWidth = 330.0
-	biliDescMarginTop     = 10.0
-	biliDescFontSize      = 12.5
-	biliDescLineHeight    = 19.375
-	biliDescMinHeight     = 38.0
-	biliDescMaxLines      = 2
-	biliStatsMarginTop    = 14.0
-	biliStatsPanelHeight  = 138.0
-	biliFooterHeight      = 61.0
+	biliPlainTitleLines = 3
+	biliMetaMarginTop   = 9.0
+	biliMetaFontSize    = 12.0
+	biliMetaLineHeight  = 19.0
+	biliMetaRowGap      = 3.0
+	biliMetaColumnGap   = 8.0
+	biliMetaDotWidth    = 6.0
+	biliDescMarginTop   = 9.0
+	biliDescFontSize    = 12.5
+	biliDescLineHeight  = 19.0
+	biliDescMaxLines    = 2
+	biliStatsMarginTop  = 22.0
+	biliStatsHeight     = 117.0
+	biliFooterMarginTop = 30.0
+	biliFooterHeight    = 34.0
+	biliBottomPadding   = 24.0
 
 	mediaCardCoverWidth          = 652
 	mediaCardCoverDefault        = 366
@@ -155,54 +159,108 @@ func mediaMetaRowCount(widths []float64, contentWidth, gap float64) int {
 	return rows
 }
 
-// biliCardHeight measures the exact portrait viewport for one Bilibili card.
-// The 730 px capture used to clip the footer when a long UP name pushed the
-// online pill onto a second meta row, so the height now follows the real
-// content: title lines, wrapped or single meta row, description lines and a
-// symmetric 20 px paper padding below the footer.
+// biliCoverLayout maps a real cover to the scrim hero. Landscape covers keep
+// their full 16:9 or 4:3 framing across the 678 px frame (clamped to 240..420),
+// while portrait covers use the tall contain band so heads and cover text are
+// never cropped.
+func biliCoverLayout(imgW, imgH int) (height int, portrait bool) {
+	if imgW <= 0 || imgH <= 0 {
+		return biliCoverDefaultHeight, false
+	}
+	if imgH > imgW {
+		return biliCoverPortrait, true
+	}
+	height = int(math.Round(biliCoverWidth * float64(imgH) / float64(imgW)))
+	if height < biliCoverMinHeight {
+		return biliCoverMinHeight, false
+	}
+	if height > biliCoverMaxHeight {
+		return biliCoverMaxHeight, false
+	}
+	return height, false
+}
+
+func biliContentTop(data cardData) int {
+	if !data.HasCover {
+		return int(biliPlainContentTop)
+	}
+	return data.CoverHeight + int(biliCoverTextGap)
+}
+
+// dataURICoverSize decodes only the image header of an inline base64 cover,
+// so the real aspect ratio reaches the scrim hero without a second download or
+// a pixel decode.
+func dataURICoverSize(uri string) (int, int, bool) {
+	if !strings.HasPrefix(uri, "data:image/") {
+		return 0, 0, false
+	}
+	comma := strings.IndexByte(uri, ',')
+	if comma < 0 || comma == len(uri)-1 {
+		return 0, 0, false
+	}
+	payload, err := base64.StdEncoding.DecodeString(uri[comma+1:])
+	if err != nil || len(payload) == 0 {
+		return 0, 0, false
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(payload))
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		return 0, 0, false
+	}
+	return config.Width, config.Height, true
+}
+
+// biliCardHeight measures the exact viewport for the cover-scrim layout: air,
+// hero, text gutter, title lines, borderless meta rows, optional real desc,
+// 3x2 light stats and the left-aligned brand footer. No right-side badge is
+// reserved, so a one-line title leaves no arbitrary empty slot.
 func biliCardHeight(data cardData) int {
-	titleLines := biliWrappedLines(data.Title, biliTitleFontSize, biliContentWidth, biliTitleMaxLines)
-	descLines := biliWrappedLines(data.Desc, biliDescFontSize, biliContentWidth, biliDescMaxLines)
-	descHeight := math.Max(biliDescMinHeight, float64(descLines)*biliDescLineHeight)
+	maxTitleLines := biliTitleMaxLines
+	contentTop := biliPlainContentTop
+	if data.HasCover {
+		contentTop = float64(data.CoverHeight) + biliCoverTextGap
+	} else {
+		maxTitleLines = biliPlainTitleLines
+	}
+	titleLines := biliWrappedLines(data.Title, biliTitleFontSize, biliContentWidth, maxTitleLines)
 	metaRows := biliMetaRowCount(data)
-	height := 2*biliCardPadding + biliPaperPaddingTop + biliPaperPaddingBottom + biliHeroHeight +
-		biliTitleMarginTop + float64(titleLines)*biliTitleLineHeight +
-		biliMetaMarginTop + float64(metaRows)*biliMetaPillHeight +
-		float64(metaRows-1)*biliMetaRowGap +
-		biliDescMarginTop + descHeight +
-		biliStatsMarginTop + biliStatsPanelHeight +
-		biliFooterHeight
+	descHeight := 0.0
+	if data.HasDesc {
+		descLines := biliWrappedLines(data.Desc, biliDescFontSize, biliContentWidth, biliDescMaxLines)
+		descHeight = biliDescMarginTop + float64(descLines)*biliDescLineHeight
+	}
+	height := 2*biliCardInset + contentTop +
+		float64(titleLines)*biliTitleLineHeight +
+		biliMetaMarginTop + float64(metaRows)*biliMetaLineHeight + float64(metaRows-1)*biliMetaRowGap +
+		descHeight +
+		biliStatsMarginTop + biliStatsHeight +
+		biliFooterMarginTop + biliFooterHeight + biliBottomPadding
 	return int(math.Ceil(height))
 }
 
+// biliMetaRowCount models the borderless inline meta flow. Each text item and
+// its following dot are separate flex children, so wrapping happens between
+// any pair and the height estimate follows Chromium.
 func biliMetaRowCount(data cardData) int {
-	pills := []float64{
-		math.Min(biliOwnerPillMaxWidth, biliMetaPillWidth("UP 主 · "+data.Owner)),
-		biliMetaPillWidth(data.BVID + " · " + data.PageLabel),
-		biliMetaPillWidth(data.Duration),
-		biliMetaPillWidth(biliPublishedLabel(data.Published)),
+	widths := []float64{
+		biliTextWidth("UP 主 "+data.Owner, biliMetaFontSize),
+		biliMetaDotWidth,
+		biliTextWidth(data.BVID, biliMetaFontSize),
+		biliMetaDotWidth,
+		biliTextWidth(data.PageLabel, biliMetaFontSize),
+		biliMetaDotWidth,
+		biliTextWidth(data.Duration, biliMetaFontSize),
+		biliMetaDotWidth,
+		biliTextWidth(biliPublishedLabel(data.Published), biliMetaFontSize),
 	}
 	if data.Online {
-		text := "当前 " + data.OnlineTotal + " 人在看"
+		widths = append(widths, biliMetaDotWidth,
+			biliTextWidth("当前 "+data.OnlineTotal+" 人在看", biliMetaFontSize))
 		if data.OnlineCount != "" {
-			text += "（网页端 " + data.OnlineCount + " 人）"
+			widths = append(widths, biliMetaDotWidth,
+				biliTextWidth("（网页端 "+data.OnlineCount+" 人）", biliMetaFontSize))
 		}
-		// The online pill also carries a 6 px dot with a 6 px gap.
-		pills = append(pills, biliMetaPillWidth(text)+12)
 	}
-	rows, used := 1, 0.0
-	for _, width := range pills {
-		if used > 0 && used+biliMetaRowGap+width > biliContentWidth {
-			rows++
-			used = width
-			continue
-		}
-		if used > 0 {
-			used += biliMetaRowGap
-		}
-		used += width
-	}
-	return rows
+	return mediaMetaRowCount(widths, biliContentWidth, biliMetaColumnGap)
 }
 
 func biliPublishedLabel(published string) string {
@@ -210,10 +268,6 @@ func biliPublishedLabel(published string) string {
 		return published
 	}
 	return published + " 发布"
-}
-
-func biliMetaPillWidth(text string) float64 {
-	return biliTextWidth(text, biliMetaFontSize) + biliMetaPillPadding
 }
 
 // biliTextWidth approximates the rendered advance width of one text run. CJK
@@ -394,21 +448,26 @@ type plugin struct {
 }
 
 type cardData struct {
-	Title     string
-	Owner     string
-	Desc      string
-	BVID      string
-	PageLabel string
-	URL       string
-	Published string
-	Cover     template.URL
-	Views     string
-	Likes     string
-	Coins     string
-	Favorites string
-	Shares    string
-	Replies   string
-	Duration  string
+	Title       string
+	Owner       string
+	Desc        string
+	BVID        string
+	PageLabel   string
+	URL         string
+	Published   string
+	Cover       template.URL
+	CoverHeight int
+	IsPortrait  bool
+	HasCover    bool
+	HasDesc     bool
+	ContentTop  int
+	Views       string
+	Likes       string
+	Coins       string
+	Favorites   string
+	Shares      string
+	Replies     string
+	Duration    string
 
 	Online      bool
 	OnlineTotal string
@@ -416,6 +475,8 @@ type cardData struct {
 
 	ThemeClass  string
 	DesignCSS   template.CSS
+	ScrimCSS    template.CSS
+	BrandCSS    template.CSS
 	Corners     template.HTML
 	BrandFooter template.HTML
 }
@@ -1334,7 +1395,7 @@ func (p *plugin) biliCardRenderer(renderer sdk.Renderer, height int) (*pluginkit
 		return nil, sdk.ErrRenderUnavailable
 	}
 	if height <= 0 {
-		height = int(math.Ceil(biliHeroHeight + 2*biliCardPadding + biliPaperPaddingTop + biliPaperPaddingBottom))
+		height = biliCardHeight(cardData{})
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.template, pluginkit.CardOptions{
 		Width: biliCardWidth, Height: height,
@@ -1410,6 +1471,7 @@ func (p *plugin) renderCardWithMeta(ctx context.Context, store sdk.KVStore, rend
 				data.Cover = template.URL(meta.coverURI)
 			case meta.coverAttempted:
 				data.Cover = ""
+				data.HasCover = false
 			default:
 				coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
 				uri, coverErr := p.bili.coverDataURI(coverCtx, string(data.Cover), pluginkit.DefaultCoverMaxWidth)
@@ -1417,11 +1479,18 @@ func (p *plugin) renderCardWithMeta(ctx context.Context, store sdk.KVStore, rend
 				if coverErr != nil {
 					coverFailed = true
 					data.Cover = ""
+					data.HasCover = false
 					p.logger.Warn("rconsole cover failed", "account", account, "video", videoKey, "error", coverErr)
 				} else {
 					data.Cover = template.URL(uri)
 				}
 			}
+			if data.HasCover {
+				if width, height, ok := dataURICoverSize(string(data.Cover)); ok {
+					data.CoverHeight, data.IsPortrait = biliCoverLayout(width, height)
+				}
+			}
+			data.ContentTop = biliContentTop(data)
 		}
 		card, cardErr := p.biliCardRenderer(renderer, biliCardHeight(data))
 		if cardErr != nil {
@@ -1448,7 +1517,7 @@ func biliCardCacheKey(account int64, meta videoMeta) string {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
 	titleHash := sha256.Sum256([]byte(meta.Title))
-	return fmt.Sprintf("rconsole:card:v13:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
+	return fmt.Sprintf("rconsole:card:v14:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
 }
 
 func (p *plugin) bindBiliCardCache(store sdk.KVStore) {
@@ -1697,10 +1766,8 @@ func buildCardData(meta videoMeta) cardData {
 		pageLabel = "P" + strconv.Itoa(meta.Page)
 	}
 	desc := strings.TrimSpace(meta.Desc)
-	if desc == "" {
-		desc = "（暂无简介）"
-	}
-	if utf8.RuneCountInString(desc) > 120 {
+	hasDesc := desc != ""
+	if hasDesc && utf8.RuneCountInString(desc) > 120 {
 		desc = string([]rune(desc)[:120]) + "…"
 	}
 	published := "日期未公开"
@@ -1712,10 +1779,12 @@ func buildCardData(meta videoMeta) cardData {
 		onlineTotal = formatCount(meta.Online.Total)
 		onlineCount = formatCount(meta.Online.Count)
 	}
-	return cardData{
+	hasCover := strings.TrimSpace(meta.Cover) != ""
+	data := cardData{
 		Title: meta.Title, Owner: meta.Owner, Desc: desc,
 		BVID: meta.BVID, PageLabel: pageLabel, URL: meta.URL, Published: published,
-		Cover: template.URL(meta.Cover),
+		Cover: template.URL(meta.Cover), CoverHeight: biliCoverDefaultHeight,
+		HasCover: hasCover, HasDesc: hasDesc,
 		Views: formatCount(meta.Stats.View), Likes: formatCount(meta.Stats.Like),
 		Coins: formatCount(meta.Stats.Coin), Favorites: formatCount(meta.Stats.Favorite),
 		Shares:   formatCount(meta.Stats.Share),
@@ -1724,9 +1793,13 @@ func buildCardData(meta videoMeta) cardData {
 		Online:   meta.Online != nil, OnlineTotal: onlineTotal, OnlineCount: onlineCount,
 		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
 		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
+		ScrimCSS:    template.CSS(pluginkit.CoverScrimCSS()),
+		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
 		Corners:     template.HTML(pluginkit.JournalCornersHTML()),
 		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
+	data.ContentTop = biliContentTop(data)
+	return data
 }
 
 func buildXhhCardData(meta xhhMeta) xhhCardData {

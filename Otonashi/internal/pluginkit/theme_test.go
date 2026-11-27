@@ -5,6 +5,37 @@ import (
 	"testing"
 )
 
+func TestCoverScrimCSSIsSelfContainedAndAvoidsLiveBlur(t *testing.T) {
+	css := CoverScrimCSS()
+	for _, want := range []string{
+		".scrim-card{position:relative;width:700px;min-height:100vh;padding:11px",
+		".scrim-frame{position:relative;min-height:calc(100vh - 22px);overflow:hidden;border-radius:20px",
+		".scrim-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover",
+		"filter:blur(22px) saturate(1.1) brightness(1.06)",
+		".scrim-hero{position:absolute;left:0;top:0;width:100%;overflow:hidden;z-index:1",
+		"-webkit-mask-image:linear-gradient(180deg,#000 0%,#000 58%,rgba(0,0,0,.60) 80%,transparent 100%)",
+		".scrim-hero--portrait .scrim-feather-x",
+		"-webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 13%,#000 87%,transparent 100%)",
+		"rgba(250,252,255,.70) 54%",
+		"rgba(251,252,255,.88) 70%",
+		"rgba(252,253,255,.94) 100%",
+		".scrim-stats--3x2{grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:58px}",
+		".scrim-stats--4x1{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:54px}",
+		".scrim-stat-value{font-size:17px",
+		".scrim-stat-label{font-size:11px",
+		".scrim-footer{display:flex;align-items:center;justify-content:flex-start",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("cover scrim CSS missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"backdrop-filter", "http://", "https://", "url(", "@font-face", "<script"} {
+		if strings.Contains(css, forbidden) {
+			t.Fatalf("cover scrim CSS contains forbidden %q", forbidden)
+		}
+	}
+}
+
 func TestCardDesignCSSProvidesAllFourThemes(t *testing.T) {
 	themes := []CardTheme{ThemeMediaLight, ThemeWarmLight, ThemeMysticDark, ThemeFreshLight}
 	required := []string{
