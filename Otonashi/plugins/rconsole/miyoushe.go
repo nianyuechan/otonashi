@@ -545,10 +545,13 @@ func buildMiyousheMeta(ref miyousheRef, container map[string]any) (miyousheMeta,
 	}
 	source := miyousheSourceLabel(game, firstNonEmpty(forumName, topic))
 
-	contentText, contentImages := miyousheContent(post)
+	contentText, contentImages, contentIsJSON := miyousheContent(post)
 	structuredText, structuredImages := miyousheStructuredContent(post)
 	rawContent := miyousheString(post, "content")
-	summary := firstNonEmpty(contentText, structuredText, cleanMiyousheText(rawContent))
+	summary := firstNonEmpty(contentText, structuredText)
+	if !contentIsJSON {
+		summary = firstNonEmpty(summary, cleanMiyousheText(rawContent))
+	}
 	summary = truncateMiyousheText(summary, miyousheSummaryLimit)
 	if summary == "" {
 		summary = "（暂无正文摘要）"
@@ -645,31 +648,32 @@ func miyousheSourceLabel(game, forum string) string {
 }
 
 // miyousheContent extracts the JSON-object content form: describe is the
-// preferred summary and imgs is an inline image list.
-func miyousheContent(post map[string]any) (string, []string) {
+// preferred summary and imgs is an inline image list. isJSON is true only when
+// content was a valid JSON object, so callers never print raw JSON as prose.
+func miyousheContent(post map[string]any) (string, []string, bool) {
 	raw, ok := post["content"]
 	if !ok {
-		return "", nil
+		return "", nil, false
 	}
 	object, ok := raw.(map[string]any)
 	if !ok {
 		text, isString := raw.(string)
 		if !isString {
-			return "", nil
+			return "", nil, false
 		}
 		trimmed := strings.TrimSpace(text)
 		if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
-			return "", nil
+			return "", nil, false
 		}
 		if err := decodeMiyousheJSONInto(trimmed, &object); err != nil {
-			return "", nil
+			return "", nil, false
 		}
 	}
 	if object == nil {
-		return "", nil
+		return "", nil, false
 	}
 	summary := cleanMiyousheText(miyousheString(object, "describe"))
-	return summary, miyousheURLList(object["imgs"])
+	return summary, miyousheURLList(object["imgs"]), true
 }
 
 // miyousheStructuredContent parses the Quill Delta array. String inserts
@@ -1322,7 +1326,7 @@ func (p *plugin) renderMiyousheCardWithMeta(ctx context.Context, store sdk.KVSto
 	}
 	data := buildMiyousheCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:miyoushe:card:v1:%d:%s", account, meta.PostID)
+	cacheKey := fmt.Sprintf("rconsole:miyoushe:card:v2:%d:%s", account, meta.PostID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {

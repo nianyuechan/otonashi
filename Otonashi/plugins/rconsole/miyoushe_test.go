@@ -403,9 +403,27 @@ func TestMiyousheContentFallbacks(t *testing.T) {
 	post := map[string]any{
 		"content": `{"describe":"<p>对象里的描述&nbsp;正文</p>","imgs":["https://upload.miyoushe.com/bfs/a.jpg"]}`,
 	}
-	text, images := miyousheContent(post)
-	if text != "对象里的描述 正文" || len(images) != 1 {
-		t.Fatalf("content object = %q/%#v", text, images)
+	text, images, isJSON := miyousheContent(post)
+	if text != "对象里的描述 正文" || len(images) != 1 || !isJSON {
+		t.Fatalf("content object = %q/%#v/%v", text, images, isJSON)
+	}
+
+	emptyJSON := `{"imgs":["https://upload.miyoushe.com/bfs/1.png"],"describe":""}`
+	emptyText, emptyImages, emptyIsJSON := miyousheContent(map[string]any{"content": emptyJSON})
+	if emptyText != "" || len(emptyImages) != 1 || !emptyIsJSON {
+		t.Fatalf("empty describe object = %q/%#v/%v", emptyText, emptyImages, emptyIsJSON)
+	}
+	meta, err := buildMiyousheMeta(miyousheRef{PostID: miyousheTestPostID}, map[string]any{
+		"post": map[string]any{
+			"post_id": miyousheTestPostID, "subject": "只有图片没有描述",
+			"content": emptyJSON,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Summary != "（暂无正文摘要）" || strings.Contains(meta.Summary, `{"imgs"`) {
+		t.Fatalf("raw JSON leaked into summary: %q", meta.Summary)
 	}
 
 	structured := map[string]any{
@@ -553,12 +571,20 @@ func TestMiyousheCardTemplateStates(t *testing.T) {
 	}
 	for _, marker := range []string{
 		`class="mys-title"`, "作者 · 海风手账屋", "绝区零 · 官方发布",
-		"2026.11.27 发布", "stat-panel stat-panel--2x2", "stat-badge--like", "stat-badge--collect",
-		"stat-badge--comment", "stat-badge--play", "点赞", "收藏", "评论", "浏览",
+		"2026.11.27 发布", `class="stat-panel stat-panel--2x2 mys-stats"`,
+		"stat-body", "stat-num", "stat-caption", "点赞", "收藏", "评论", "浏览",
 		"OTONASHI", "by Rukawa", "mys-footer",
 	} {
 		if !strings.Contains(page, marker) {
 			t.Fatalf("card missing %q", marker)
+		}
+	}
+	if got := strings.Count(page, `class="stat-badge stat-badge--`); got != 4 {
+		t.Fatalf("stat icon blocks = %d, want 4", got)
+	}
+	for _, forbidden := range []string{".stat-panel {", ".stat-cell {", ".stat-label", ".stat-value", ".stat-badge--play {"} {
+		if strings.Contains(string(miyousheCardHTML), forbidden) {
+			t.Fatalf("template still overrides %q", forbidden)
 		}
 	}
 	if strings.Contains(page, "mys-footer-right") || strings.Contains(page, "badge") && strings.Contains(page, "footer-badge") {
@@ -643,7 +669,7 @@ func TestMiyousheCardCoverFailureBypassesCache(t *testing.T) {
 	if strings.Contains(renderer.html(), `<section class="mys-hero`) {
 		t.Fatalf("failed cover still rendered a hero: %s", renderer.html())
 	}
-	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v1:10001:"+miyousheTestPostID); err == nil {
+	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v2:10001:"+miyousheTestPostID); err == nil {
 		t.Fatal("cover failure card was cached")
 	}
 	second, _, _ := instance.renderMiyousheCardWithMeta(context.Background(), store, renderer, 10001, meta, "fallback")
@@ -679,7 +705,7 @@ func TestMiyousheHandlerSendsCardThenGallery(t *testing.T) {
 	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:meta:v1:10001:"+miyousheTestPostID); err != nil {
 		t.Fatalf("metadata cache key missing: %v", err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v1:10001:"+miyousheTestPostID); err != nil {
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v2:10001:"+miyousheTestPostID); err != nil {
 		t.Fatalf("card cache key missing: %v", err)
 	}
 	card := sender.next(t)
