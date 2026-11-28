@@ -19,6 +19,8 @@ const (
 	PluginID = "webpage"
 	// AutoPluginID is the stable identifier of the passive bare-link slice.
 	AutoPluginID = "webpage.auto"
+	// GitHubPluginID is the stable identifier of the GitHub preview slice.
+	GitHubPluginID = "webpage.github"
 	// Version is the plugin version reported by Descriptor.
 	Version = "0.1.0"
 	// Priority runs after deer.core and before the benchmark-only plugins.
@@ -26,6 +28,9 @@ const (
 	// AutoPriority runs after rconsole (4500) and the logier slices (5000);
 	// every explicit webpage command and platform/command parser wins first.
 	AutoPriority = 5100
+	// GitHubPriority runs after rconsole (4500) and before logier (<=5000) and
+	// webpage.auto (5100), so GitHub links get their compact card first.
+	GitHubPriority = 4600
 
 	staticBodyLimit      = 2 << 20
 	defaultTextRunes     = 1500
@@ -45,11 +50,15 @@ const (
 	msgBadProxyCfg   = "网页代理配置无效，已拒绝本次请求。"
 )
 
-// Options injects the clock and the test-only port allowlist. Production
-// callers use the zero value: 80/443 only.
+// Options injects the clock, the test-only port allowlist and an optional
+// deterministic HTTP client for local fixtures. Production callers use the
+// zero value: 80/443 only and the policy-owning clients.
 type Options struct {
 	Now          func() time.Time
 	AllowedPorts []int
+	// HTTPClient is a test-only override. Production leaves it nil so every
+	// static fetch still goes through the plugin's SSRF policy and proxy cache.
+	HTTPClient *http.Client
 }
 
 type plugin struct {

@@ -27,6 +27,7 @@ type extractedPage struct {
 	Title       string
 	Description string
 	Keywords    string
+	ImageURL    string
 	Text        string
 	Truncated   bool
 	SPAHint     bool
@@ -40,6 +41,7 @@ func extractHTML(body []byte, maxTextRunes int) extractedPage {
 		Title:       scan.title,
 		Description: scan.description,
 		Keywords:    scan.keywords,
+		ImageURL:    scan.imageURL,
 	}
 	articleText := scan.longestArticleText()
 	mainText := normalizedText(scan.main.String())
@@ -99,6 +101,7 @@ type htmlTextScan struct {
 	titleSeen   bool
 	description string
 	keywords    string
+	imageURL    string
 
 	hasBody      bool
 	bodyDepth    int
@@ -344,6 +347,9 @@ func (s *htmlTextScan) captureMeta(attributes map[string]string) {
 		s.description = content
 	case s.keywords == "" && name == "keywords":
 		s.keywords = content
+	case s.imageURL == "" && (property == "og:image" || property == "og:image:url" ||
+		name == "twitter:image" || name == "twitter:image:src"):
+		s.imageURL = content
 	}
 }
 

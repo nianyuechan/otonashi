@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -201,6 +202,181 @@ func TestWebpageWinsPassiveRconsoleLinksByPriority(t *testing.T) {
 	if !bytes.Contains([]byte(texts[len(texts)-2]), []byte("网页解析：网页")) ||
 		!bytes.Contains([]byte(texts[len(texts)-1]), []byte("仲裁接管")) {
 		t.Fatalf("explicit reply order = %v", texts[len(texts)-2:])
+	}
+}
+
+// TestGitHubPreviewArbitrationChain registers the explicit webpage slice,
+// rconsole, the GitHub preview slice and webpage.auto together. It proves the
+// live priority chain rather than only each plugin's private rule match.
+func TestGitHubPreviewArbitrationChain(t *testing.T) {
+	registry, err := pluginconfig.New(map[string]pluginconfig.Layers{
+		"webpage": {Defaults: map[string]any{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0,
+			"always_browser_on_parse": true, "screenshot_timeout_seconds": 1,
+		}},
+		"webpage.github": {Defaults: map[string]any{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0,
+			"dedup_seconds": 0, "max_text_runes": 260,
+		}},
+		"webpage.auto": {Defaults: map[string]any{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0,
+			"dedup_seconds": 0, "always_browser_on_parse": true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var networkCalls atomic.Int64
+	failingClient := &http.Client{Transport: failingRoundTripper{calls: &networkCalls}}
+	githubClient := &http.Client{Transport: githubArbitrationTransport{image: integrationPNG(t)}}
+	sender := &sequenceSender{}
+	manager := NewWithOptions(
+		sender,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Options{
+			Config: registry,
+			Webpage: &fakeWebpage{result: sdk.WebpageResult{
+				URL: "https://example.com/", FinalURL: "https://example.com/", Title: "网页",
+				Text: "自动正文", StatusCode: 200, Screenshot: integrationPNG(t),
+			}},
+		},
+	)
+	if err := manager.Register(&priorityProbePlugin{}); err != nil {
+		t.Fatalf("register priority probe: %v", err)
+	}
+	if err := manager.Register(rconsole.New(rconsole.Options{
+		Logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+		HTTPClient:         failingClient,
+		DouyinHTTPClient:   failingClient,
+		MiyousheHTTPClient: failingClient,
+	})); err != nil {
+		t.Fatalf("register rconsole: %v", err)
+	}
+	if err := manager.Register(webpage.New(webpage.Options{})); err != nil {
+		t.Fatalf("register webpage: %v", err)
+	}
+	if err := manager.Register(webpage.NewGitHub(webpage.Options{HTTPClient: githubClient})); err != nil {
+		t.Fatalf("register webpage.github: %v", err)
+	}
+	if err := manager.Register(webpage.NewAuto(webpage.Options{})); err != nil {
+		t.Fatalf("register webpage.auto: %v", err)
+	}
+	startManager(t, manager)
+
+	handle := func(t *testing.T, text string) {
+		t.Helper()
+		if err := manager.HandleEvent(context.Background(), &event.Event{
+			PostType: "message", MessageType: "private", SelfID: 10001, UserID: 20002,
+			Message: []message.Segment{message.Text(text)},
+		}); err != nil {
+			t.Fatalf("HandleEvent(%q): %v", text, err)
+		}
+	}
+
+	// Explicit #网页截图 must be answered by webpage (37), not GitHub (4600)
+	// or webpage.auto (5100).
+	before := len(sender.outgoing)
+	handle(t, "#网页截图 https://github.com/ccch1mneyyy/dsh-go")
+	if got := len(sender.outgoing); got != before+1 {
+		t.Fatalf("explicit command replies = %d, want one", got-before)
+	}
+	if text := sender.texts()[len(sender.texts())-1]; !strings.Contains(text, "网页截图") {
+		t.Fatalf("explicit command reply = %q, want webpage screenshot", text)
+	}
+
+	// A bare GitHub repository link belongs to webpage.github. It must send one
+	// message containing both the compact text and an image segment; auto must
+	// never produce a second reply.
+	before = len(sender.outgoing)
+	handle(t, "https://github.com/ccch1mneyyy/dsh-go")
+	if got := len(sender.outgoing); got != before+1 {
+		t.Fatalf("bare GitHub replies = %d, want one", got-before)
+	}
+	outgoing := sender.outgoing[len(sender.outgoing)-1]
+	if len(outgoing.Message) != 2 || outgoing.Message[1].Type != "image" {
+		t.Fatalf("bare GitHub outgoing = %+v, want text+image", outgoing)
+	}
+	if text := sender.texts()[len(sender.texts())-1]; !strings.Contains(text, "GitHub：ccch1mneyyy/dsh-go") {
+		t.Fatalf("bare GitHub reply = %q", text)
+	}
+
+	// Five bare rconsole platform links keep their platform owner. Neither
+	// GitHub nor auto may reply to them.
+	before = len(sender.outgoing)
+	for _, link := range []string{
+		"https://www.bilibili.com/video/BV1xx411c7mD",
+		"https://v.douyin.com/abc123/",
+		"https://www.xiaoheihe.cn/bbs/link/197821301",
+		"https://www.miyoushe.com/ys/article/58931234",
+		"https://www.xiaohongshu.com/explore/64f0c8a1000000001203d4e5?xsec_token=t1",
+	} {
+		handle(t, link)
+	}
+	if got := len(sender.outgoing); got != before+5 {
+		t.Fatalf("rconsole replies = %d, want five", got-before)
+	}
+	for _, text := range sender.texts()[len(sender.texts())-5:] {
+		if strings.Contains(text, "GitHub：") || strings.Contains(text, "网页解析：") {
+			t.Fatalf("non-rconsole slice double-replied: %q", text)
+		}
+	}
+
+	// A generic public URL still falls through to webpage.auto (5100).
+	before = len(sender.outgoing)
+	handle(t, "https://example.com/")
+	if got := len(sender.outgoing); got != before+1 {
+		t.Fatalf("generic URL replies = %d, want one", got-before)
+	}
+	if text := sender.texts()[len(sender.texts())-1]; !strings.Contains(text, "网页解析：网页") {
+		t.Fatalf("generic URL reply = %q, want webpage.auto", text)
+	}
+
+	// A higher-priority command outside these slices must still make GitHub
+	// yield instead of producing a second reply.
+	before = len(sender.outgoing)
+	handle(t, "#仲裁探针 https://github.com/ccch1mneyyy/dsh-go")
+	if got := len(sender.outgoing); got != before+1 {
+		t.Fatalf("probe replies = %d, want one", got-before)
+	}
+	if text := sender.texts()[len(sender.texts())-1]; !strings.Contains(text, "仲裁接管") {
+		t.Fatalf("probe reply = %q", text)
+	}
+}
+
+type githubArbitrationTransport struct {
+	image []byte
+}
+
+func (t githubArbitrationTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	switch request.URL.Host {
+	case "github.com":
+		if request.URL.Path != "/ccch1mneyyy/dsh-go" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+			Body: io.NopCloser(bytes.NewReader([]byte(`<!doctype html><html><head>
+<title>GitHub - ccch1mneyyy/dsh-go</title>
+<meta property="og:description" content="dsh-go README">
+</head><body><div class="sr-only">Skip to content</div>
+<header><nav>Navigation Menu</nav></header>
+<main><article class="markdown-body"><h1>dsh-go</h1>
+<p>这是一个用于验证 GitHub 预览卡片正文摘要的 Go 项目说明，内容足够长以超过八十个字符阈值。</p>
+<p>第二段继续介绍安装、配置和运行步骤，确保提取器选择 README 主内容而不是页面菜单。</p>
+</article></main></body></html>`))),
+		}, nil
+	case "opengraph.githubassets.com":
+		if request.URL.Path != "/otonashi/ccch1mneyyy/dsh-go" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"image/png"}},
+			Body:       io.NopCloser(bytes.NewReader(t.image)),
+		}, nil
+	default:
+		return nil, io.ErrUnexpectedEOF
 	}
 }
 

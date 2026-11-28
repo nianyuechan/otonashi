@@ -41,6 +41,7 @@ type pageCore struct {
 	allowed     []int
 	clientOpen  *http.Client
 	clientLocal *http.Client
+	testClient  *http.Client
 
 	proxyMu      sync.Mutex
 	proxyClients map[string]*http.Client
@@ -57,11 +58,15 @@ func newPageCore(options Options) pageCore {
 		allowed:      allowed,
 		clientOpen:   newSafeHTTPClient(newTargetPolicy(false, allowed)),
 		clientLocal:  newSafeHTTPClient(newTargetPolicy(true, allowed)),
+		testClient:   options.HTTPClient,
 		proxyClients: make(map[string]*http.Client),
 	}
 }
 
 func (p *pageCore) close() {
+	if p.testClient != nil {
+		p.testClient.CloseIdleConnections()
+	}
 	if p.clientOpen != nil {
 		p.clientOpen.CloseIdleConnections()
 	}
@@ -77,7 +82,14 @@ func (p *pageCore) close() {
 }
 
 func (p *pageCore) ready(c *sdk.Context, config settings) bool {
-	if c == nil || c.Event == nil || c.Sender == nil || c.Webpage == nil {
+	return p.readyMessages(c, config) && c.Webpage != nil
+}
+
+// readyMessages is the narrow gate for slices that only need message sending.
+// The GitHub preview never calls the browser, so it must remain usable when
+// go-render or CapabilityWebpage is absent.
+func (p *pageCore) readyMessages(c *sdk.Context, config settings) bool {
+	if c == nil || c.Event == nil || c.Sender == nil {
 		return false
 	}
 	if !config.Enabled {
@@ -93,6 +105,9 @@ func (p *pageCore) ready(c *sdk.Context, config settings) bool {
 }
 
 func (p *pageCore) httpClient(config settings) *http.Client {
+	if p.testClient != nil {
+		return p.testClient
+	}
 	if config.ProxyURL != nil {
 		return p.proxyClient(config.ProxyURL)
 	}

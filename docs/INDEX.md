@@ -30,7 +30,7 @@
 | `docs/adr/0010-plugin-renderer-contract-and-builtin-mounting.md` | 公开 `sdk.Renderer` 与 `scopedRenderer` 三层门控、`MaxRenderImageBytes`、内置业务插件默认装配与 `DisableBuiltinPlugins` 的 bench 纯净约定（M4 B2 前置批次） |
 | `docs/adr/0011-optional-group-member-list-query.md` | 群成员列表为什么作为可选 `GroupMemberLister` 而不是给稳定 `Querier` 加方法；门控顺序、空数组/损坏响应与切片隔离（M4 B3 前置） |
 | `docs/adr/0012-reverse-websocket-forward-and-poke.md` | OneBot v11 反向 WS 服务端、账号路由、合并转发与主动戳一戳的线格式和稳定边界（1.0 收口） |
-| `docs/adr/0013-webpage-inspection-and-ssrf-isolation.md` | 通用网页截图/正文解析为什么走独立 `POST /v1/webpage`、独立浏览器池与进程级 SSRF 代理，以及阻断集合、SDK 扩展边界与 `webpage.auto` 裸链接自动切片（路线 1） |
+| `docs/adr/0013-webpage-inspection-and-ssrf-isolation.md` | 通用网页截图/正文解析为什么走独立 `POST /v1/webpage`、独立浏览器池与进程级 SSRF 代理，以及阻断集合、SDK 扩展边界、`webpage.auto` 裸链接自动切片与 `webpage.github` GitHub 预览切片（路线 1） |
 | `docs/result-schema-v1.md` | `bench` 结果 v1 历史契约（`docs/evidence/` 中的旧结果口径） |
 | `docs/result-schema-v2.md` | `bench` 结果 v2 契约：开环口径、新增字段、分母完整性规则 |
 | `docs/evidence-index.md` | 证据索引：哪些进 `docs/evidence/`、哪些只留本机、怎么按 HEAD 取回 |

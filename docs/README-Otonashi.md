@@ -26,7 +26,7 @@ internal/render/            go-render HTTP 客户端、重试、并发限制、P
 internal/plugin/            插件注册、规则、策略、会话、任务与生命周期
 pkg/plugin/sdk/             公开插件契约、上下文、回复与任务接口
 plugins/builtin/            私聊/群固定回复、#render 和 #session 调试命令
-plugins/webpage/            显式网页命令与裸链接自动解析双切片（共享 SSRF/抓取核心）
+plugins/webpage/            显式网页命令、GitHub 预览与裸链接自动解析三切片（共享 SSRF/抓取核心）
 config.example.yaml         仅含占位 token 的示例配置
 ```
 
@@ -42,17 +42,19 @@ Copy-Item config.example.yaml config.yaml
 
 配置项包括 WS 地址、token、日志级别、请求超时、WS ping 间隔、入站单帧读取上限（`onebot.read_limit`，默认 `16777216` 即 16 MiB，允许 1 B 至 64 MiB，避免库默认 32 KiB 下大图/合并转发断连）、重连初始/最大退避、调试开关（`debug.enabled`，默认 `false`）与回复文本，以及 `dispatch.max_concurrent`（默认 256，允许 1–4096）；`observability.status_addr` 控制只读状态端点（默认空串关闭，见下文）。默认请求超时为 30 秒（QQ 图片上传受外部 Highway 网络影响，10 秒会误报超时）；默认 ping 间隔 20 秒，重连退避为 500ms 至 30s。多群部署时并发上限可按压测结果调高。
 
-`plugins` 配置包含 `masters`（机器人账号 ID → 主人用户 ID 列表）、`allowed_capabilities`、`allow_users/deny_users`、`allow_groups/deny_groups`、`cooldown` 与可选的 `emoji_library_root`/`emoji_library_roots`。默认为空列表、零冷却与空图库；空白名单表示不限制，黑名单优先。配置中账号与用户/群 ID 必须为正数，冷却不能为负数。能力包括 `messages`、`render`、`storage`、`webpage`；`sdk.Context.Store` 只有在插件声明 `storage` 时才注入，未声明时为 `nil`。限制能力时，内置插件必须逐项允许其声明的能力，缺少任一个会导致注册失败并报出插件 ID 与缺失能力：`builtin.system`、`logier.poke`、`logier.emojihub`、`logier.customapi`、`logier.exit`、`logier.hello` 需要 `messages`，`logier.cpmaker` 需要 `messages`、`storage`、`render`，`logier.welcome` 需要 `messages`、`storage`，`logier.jrys`/`logier.sign`/`logier.marry`/`logier.suangua`/`deer.core` 需要 `messages`、`storage`、`render`，`logier.tarot`/`logier.help` 需要 `messages`、`render`，`webpage` 与 `webpage.auto` 需要 `messages`、`webpage`，`builtin.debug` 需要三者全部。`emoji_library_root` 是默认根，`emoji_library_roots` 把机器人账号 `SelfID` 映射到独立图库根（最多 16 条，键为规范正十进制 int64，值为 YAML 字符串绝对本地目录，唯一空串表示该账号明确无素材）；非空根只接受绝对本地目录（拒绝 UNC/设备路径与前后空格），只在启动且内置插件启用时读取一次，详见 `logier.emojihub` 小节。配置目前在启动时加载，不提供热更新。
+`plugins` 配置包含 `masters`（机器人账号 ID → 主人用户 ID 列表）、`allowed_capabilities`、`allow_users/deny_users`、`allow_groups/deny_groups`、`cooldown` 与可选的 `emoji_library_root`/`emoji_library_roots`。默认为空列表、零冷却与空图库；空白名单表示不限制，黑名单优先。配置中账号与用户/群 ID 必须为正数，冷却不能为负数。能力包括 `messages`、`render`、`storage`、`webpage`；`sdk.Context.Store` 只有在插件声明 `storage` 时才注入，未声明时为 `nil`。限制能力时，内置插件必须逐项允许其声明的能力，缺少任一个会导致注册失败并报出插件 ID 与缺失能力：`builtin.system`、`logier.poke`、`logier.emojihub`、`logier.customapi`、`logier.exit`、`logier.hello` 需要 `messages`，`logier.cpmaker` 需要 `messages`、`storage`、`render`，`logier.welcome` 需要 `messages`、`storage`，`logier.jrys`/`logier.sign`/`logier.marry`/`logier.suangua`/`deer.core` 需要 `messages`、`storage`、`render`，`logier.tarot`/`logier.help` 需要 `messages`、`render`，`webpage` 与 `webpage.auto` 需要 `messages`、`webpage`，`webpage.github` 只需要 `messages`，`builtin.debug` 需要三者全部。`emoji_library_root` 是默认根，`emoji_library_roots` 把机器人账号 `SelfID` 映射到独立图库根（最多 16 条，键为规范正十进制 int64，值为 YAML 字符串绝对本地目录，唯一空串表示该账号明确无素材）；非空根只接受绝对本地目录（拒绝 UNC/设备路径与前后空格），只在启动且内置插件启用时读取一次，详见 `logier.emojihub` 小节。配置目前在启动时加载，不提供热更新。
 
-### 网页检查双切片（`plugins/webpage` 与 `plugins/webpage.auto`）
+### 网页检查三切片（`plugins/webpage`、`plugins/webpage.github` 与 `plugins/webpage.auto`）
 
 `plugins.settings.webpage` 独立配置，默认 `enabled: false`、`master_only: true`。开启后注册三组命令：`#网页截图 <url>`、`#解析网页 <url>`、`#http状态` / `#http状态查询 <url>`。`#解析网页` 先走插件内标准库静态 HTTP 提取（2 MiB 响应上限、8 秒静态子超时、逐跳重定向校验、DNS 全地址校验与固定 IP 拨号），遇到 SPA 特征或静态请求失败再升级到 `go-render` 浏览器；`always_browser_on_parse: true` 可跳过静态路径。静态解析与纯 HTTP 状态在浏览器路径使用 `dom_content_loaded`，截图与 `both` 仍等待 `load`，避免正文提取被完整资源加载拖死。截图与浏览器解析需要 go-render 启动参数 `-allow-webpage=true`，否则返回明确禁用提示。`allow_private_hosts` 只影响插件静态路径，浏览器路径始终受 go-render 公网 SSRF 策略约束；生产默认 `false`。截图沿用 8 MiB 上限，超限只回文字。`screenshot_timeout_seconds` 默认 15、`max_text_runes` 默认 1500。
 
-`plugins.settings.webpage` 与 `["webpage.auto"]` 均支持 `proxy_url`，默认空字符串关闭。需要经本机 Clash Verge 等本地 HTTP 代理出站时填 `http://127.0.0.1:7897`，并同步给 go-render 加 `-webpage-proxy http://127.0.0.1:7897`；插件静态路径复用该代理的受控 `http.Client`，仍逐跳校验域名、端口与内网主机名。畸形代理值 fail-closed，不退化直连。
+`plugins.settings.webpage`、`["webpage.github"]` 与 `["webpage.auto"]` 均支持 `proxy_url`，默认空字符串关闭。需要经本机 Clash Verge 等本地 HTTP 代理出站时填 `http://127.0.0.1:7897`，并同步给 go-render 加 `-webpage-proxy http://127.0.0.1:7897`；插件静态路径复用该代理的受控 `http.Client`，仍逐跳校验域名、端口与内网主机名。畸形代理值 fail-closed，不退化直连。
 
 `plugins.settings["webpage.auto"]` 是同一 webpage 包内的独立插件切片（`AutoPluginID = "webpage.auto"`、`AutoPriority = 5100`），默认 `enabled: false`；它与显式切片共享同一套 SSRF 策略、静态抓取、浏览器解析、格式化与截图尺寸校验，但拥有独立的生命周期、冷却和去重状态。开启后不需要命令前缀：从各 text 段拼接的整条消息中取首个 `http/https` 链接（只处理 text 段，忽略图片 JSON），按空白、ASCII `<>"'` 与中文全角标点划界，剥离 URL 尾部零散标点并按配平规则保留成对括号。`mode` 只接受 `extract` / `screenshot` / `both`，默认 `extract`；`cooldown_seconds` 默认 15（按账号+群+用户），`dedup_seconds` 默认 60（同群+规范化 URL，去 fragment，0 关闭），主人与普通成员共用去重。`reply_errors` 默认 `false`，网络失败、404/403、非 HTML、私网/域名拦截全部静默；开启后才对合法 URL 的超时、状态码或域名拦截发一句简短失败提示。域名、私网、大小与模式配置异常一律 fail-closed，不放行。
 
-显式 `#网页截图` / `#解析网页` / `#http状态`、`webpage.auto` 与 `rconsole` 的五个被动链接入口都通过公开 `CommandArbiter.ClaimsHigherPriority` 仲裁，不会双回复；平台裸链接仍先由 `rconsole` 处理，普通网页裸链接才由 `webpage.auto` 解析。详细契约与阻断集合见 ADR 0013。
+`plugins.settings["webpage.github"]` 是同一包内的 GitHub 裸链接切片（`GitHubPluginID = "webpage.github"`、`GitHubPriority = 4600`），默认 `enabled: false`、`master_only: true`，只声明 `messages`，因此不依赖 go-render 或 `webpage` 能力。它只从 text 段识别首个 `github.com/<owner>/<repo>`（支持 `https://`、裸域名、`.git` 后缀及 `/issues/<n>`、`/pull/<n>`），过滤 `topics`/`features` 等非仓库顶层路由；先按与自动切片相同的 SSRF、代理和冷却门控，再静态抓取页面，优先使用页面 `og:image`/`twitter:image:src`，缺失或非 GitHub 图片域时回退 `opengraph.githubassets.com`。图片下载只允许 `github.com`、`githubassets.com`、`githubusercontent.com` 根域及子域，仍叠加管理员 `blocked_domains`，不会拉取第三方或私网图片；图片失败时降级纯文字。`max_text_runes` 本切片默认 260（0 表示只显示仓库名与简介），`dedup_seconds` 默认 60、`reply_errors` 默认 `false`、`include_url` 默认 `false`；成功回复后才写群级去重，404/网络失败不占去重窗口。
+
+显式 `#网页截图` / `#解析网页` / `#http状态`、`webpage.github`、`webpage.auto` 与 `rconsole` 的五个被动链接入口都通过公开 `CommandArbiter.ClaimsHigherPriority` 仲裁，不会双回复；`webpage`（37）先接管显式命令，`rconsole`（4500）先接管平台裸链接，GitHub 裸链接归 `webpage.github`（4600），其余普通网页裸链接才由 `webpage.auto`（5100）解析。详细契约与阻断集合见 ADR 0013。
 
 **三态语义（缺省 / 空值 / 显式 false 或 0）**：YAML 中 `debug.enabled` 缺省与显式 `enabled: false` 等价，都为 `false`；只有显式 `enabled: true` 才开启。整数字段缺省取默认值，显式 `0` 会覆盖默认值并由正数校验拒绝；字符串字段缺省与显式空串都为空，必填校验同样拒绝。`cmd/Otonashi-bench` 的 `-store` 是标准库 `flag.Bool`：标准库无法区分“未设置”与“显式 `-store=false`”，二者等价为 `false`，本实现不引入三态区分；若将来需要区分缺省与显式 false，必须改用指针型解析，而不是在现有 bool 上改变行为。
 

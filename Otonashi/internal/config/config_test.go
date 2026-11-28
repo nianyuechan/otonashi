@@ -269,6 +269,28 @@ func TestLoadExample(t *testing.T) {
 	if dedup, ok := webpageAuto.Defaults["dedup_seconds"].(int); !ok || dedup != 60 {
 		t.Fatalf("example webpage.auto dedup_seconds = %#v, want 60", webpageAuto.Defaults["dedup_seconds"])
 	}
+	webpageGitHub, ok := cfg.Plugins.Settings["webpage.github"]
+	if !ok {
+		t.Fatal("example no longer documents webpage.github")
+	}
+	if enabled, ok := webpageGitHub.Defaults["enabled"].(bool); !ok || enabled {
+		t.Fatalf("example webpage.github enabled = %#v, want false", webpageGitHub.Defaults["enabled"])
+	}
+	if masterOnly, ok := webpageGitHub.Defaults["master_only"].(bool); !ok || !masterOnly {
+		t.Fatalf("example webpage.github master_only = %#v, want true", webpageGitHub.Defaults["master_only"])
+	}
+	if proxyURL, ok := webpageGitHub.Defaults["proxy_url"].(string); !ok || proxyURL != "" {
+		t.Fatalf("example webpage.github proxy_url = %#v, want empty", webpageGitHub.Defaults["proxy_url"])
+	}
+	if maxRunes, ok := webpageGitHub.Defaults["max_text_runes"].(int); !ok || maxRunes != 260 {
+		t.Fatalf("example webpage.github max_text_runes = %#v, want 260", webpageGitHub.Defaults["max_text_runes"])
+	}
+	if replyErrors, ok := webpageGitHub.Defaults["reply_errors"].(bool); !ok || replyErrors {
+		t.Fatalf("example webpage.github reply_errors = %#v, want false", webpageGitHub.Defaults["reply_errors"])
+	}
+	if includeURL, ok := webpageGitHub.Defaults["include_url"].(bool); !ok || includeURL {
+		t.Fatalf("example webpage.github include_url = %#v, want false", webpageGitHub.Defaults["include_url"])
+	}
 }
 
 func TestLoadEmojiLibraryRoot(t *testing.T) {

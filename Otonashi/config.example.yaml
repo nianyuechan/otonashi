@@ -197,7 +197,28 @@ plugins:
         blocked_domains: []
         master_bypass_domains: true
 
-    # 裸链接自动解析（webpage 包内的第二个插件切片，默认关闭）。
+    # GitHub 裸链接预览卡片（webpage 包内的独立切片，默认关闭）。
+    # 无需命令前缀，只处理 text 段里的仓库/Issue/PR 链接；复用 webpage 的
+    # 代理、SSRF 与静态抓取核心，但不会启动 Chromium。GitHub 官方
+    # opengraph.githubassets.com 或页面 og:image 图片仅允许 GitHub 图片域。
+    # 预览图下载失败时降级为精简文字摘要；reply_errors=false 时网络失败、
+    # 404/403、域名/私网拦截全部静默。include_url=false 默认不回吐原链接。
+    webpage.github:
+      defaults:
+        enabled: false
+        master_only: true
+        cooldown_seconds: 15
+        dedup_seconds: 60
+        allow_private_hosts: false
+        max_text_runes: 260
+        proxy_url: ""
+        reply_errors: false
+        include_url: false
+        allowed_domains: []
+        blocked_domains: []
+        master_bypass_domains: true
+
+    # 裸链接自动解析（webpage 包内的第三个插件切片，默认关闭）。
     # 无需命令前缀：消息里首个 http/https 链接会走同一套静态/浏览器核心；
     # 显式 #网页截图/#解析网页 以及 rconsole 等更高优先级规则先命中时自动让行。
     # 多人重复发同一链接时按“群号+规范化 URL（去 fragment）”静默去重 60 秒。
