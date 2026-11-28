@@ -6,7 +6,7 @@
 
 ## 1. 硬约束
 
-- 插件只 import `pkg/plugin/sdk` 与自己的包，不 import `Otonashi/internal/*`。这是评审约定，不是自动门禁：当前自动门禁是 SDK 契约测试（`stability_test.go` 等），没有扫描插件 import 的 AST 检查；新增代码仍按本约定评审。
+- 插件只 import `pkg/plugin/sdk`、`pkg/plugin/pluginkit` 与自己的包，不 import `Otonashi/internal/*`。`plugins/import_boundary_test.go` 已用 `go/parser` AST 扫描 `plugins` 下全部非测试生产文件，把这条从评审约定升级为自动门禁；唯一显式豁免是 `builtin/debug.go` 与 `builtin/debug_plugin.go` 的 7 条历史 import，豁免只允许减少、不允许扩大。`pkg/plugin/pluginkit` 自身也有零 `internal/*` 导入断言。
 - 默认离线：不发真实公网请求、不读真实账号配置、不连旧 Redis/真实 QQ。远程能力必须显式配置并由部署者打开。
 - 能力缺失是注册失败，不是静默跳过；不要为了测试通过而放宽白名单。
 - `sdk.Stop` 只停止当前插件的规则循环，`priority` 只决定顺序；两者都不是跨插件独占。

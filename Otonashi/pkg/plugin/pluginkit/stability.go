@@ -1,0 +1,84 @@
+package pluginkit
+
+// This package is the public companion toolkit for business plugins. Its
+// stability levels use the same type as the public SDK so documentation and
+// tooling never have to translate between two enum sets.
+
+import "github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+
+// Stability is the stability level declared by the public SDK. It is an alias,
+// not a second enum: a pluginkit level can be compared directly with sdk levels.
+type Stability = sdk.Stability
+
+// stabilityIndex is the single source of truth for what a plugin may rely on.
+// Every exported top-level symbol in this package must appear here; the
+// contract test in stability_test.go reads the package AST and fails otherwise.
+var stabilityIndex = map[string]Stability{
+	// Shared QQ avatar fetching and caching.
+	"QQAvatarPrimarySize":           sdk.StabilityStable,
+	"QQAvatarFallbackSize":          sdk.StabilityStable,
+	"QQAvatarOutputSize":            sdk.StabilityStable,
+	"QQAvatarCacheTTL":              sdk.StabilityStable,
+	"QQAvatarEndpoint":              sdk.StabilityStable,
+	"AvatarFetcher":                 sdk.StabilityStable,
+	"NewAvatarFetcher":              sdk.StabilityStable,
+	"FetchQQAvatarDataURI":          sdk.StabilityStable,
+	"FetchQQAvatarDataURIWithStore": sdk.StabilityStable,
+
+	// Card rendering and bounded image payloads.
+	"MaxCardBytes":                sdk.StabilityStable,
+	"DefaultCardWidth":            sdk.StabilityStable,
+	"DefaultCardHeight":           sdk.StabilityStable,
+	"CardOptions":                 sdk.StabilityStable,
+	"CardRenderer":                sdk.StabilityStable,
+	"CardResult":                  sdk.StabilityStable,
+	"NewCardRenderer":             sdk.StabilityStable,
+	"NewCardRendererFromTemplate": sdk.StabilityStable,
+	"CompressCard":                sdk.StabilityStable,
+	"CompressCardTo":              sdk.StabilityStable,
+	"DecodeCardBytes":             sdk.StabilityStable,
+
+	// Pooled HTTP client.
+	"DefaultMaxRedirects": sdk.StabilityStable,
+	"DefaultHTTPTimeout":  sdk.StabilityStable,
+	"HTTPClient":          sdk.StabilityStable,
+	"NewHTTPClient":       sdk.StabilityStable,
+
+	// Cover and image data URI helpers.
+	"DefaultCoverMaxWidth": sdk.StabilityStable,
+	"MaxCoverInputBytes":   sdk.StabilityStable,
+	"MaxCoverOutputBytes":  sdk.StabilityStable,
+	"CoverDataURI":         sdk.StabilityStable,
+	"ImageDataURI":         sdk.StabilityStable,
+
+	// KV-backed single-flight loader.
+	"Loader":    sdk.StabilityStable,
+	"NewLoader": sdk.StabilityStable,
+
+	// Shared card themes and CSS fragments.
+	"CardTheme":          sdk.StabilityStable,
+	"ThemeMediaLight":    sdk.StabilityStable,
+	"ThemeWarmLight":     sdk.StabilityStable,
+	"ThemeMysticDark":    sdk.StabilityStable,
+	"ThemeFreshLight":    sdk.StabilityStable,
+	"CardThemeClass":     sdk.StabilityStable,
+	"CardDesignCSS":      sdk.StabilityStable,
+	"CardBaseCSS":        sdk.StabilityStable,
+	"CardComponentsCSS":  sdk.StabilityStable,
+	"BrandWatermarkCSS":  sdk.StabilityStable,
+	"CoverScrimCSS":      sdk.StabilityStable,
+	"BrandWatermarkHTML": sdk.StabilityStable,
+	"JournalCornersHTML": sdk.StabilityStable,
+
+	// This classification surface.
+	"Stability":   sdk.StabilityStable,
+	"StabilityOf": sdk.StabilityStable,
+}
+
+// StabilityOf reports the declared level of an exported pluginkit symbol. The
+// second result is false when the name is not part of this package's contract
+// table.
+func StabilityOf(name string) (Stability, bool) {
+	level, ok := stabilityIndex[name]
+	return level, ok
+}

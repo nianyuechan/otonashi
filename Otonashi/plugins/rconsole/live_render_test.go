@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	renderclient "github.com/nianyuechan/otonashi/Otonashi/internal/render"
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 )
 
 // TestRConsoleCardLiveRender is opt-in: it posts the real 700 px card to the

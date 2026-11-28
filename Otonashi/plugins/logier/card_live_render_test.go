@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginkit"
 	renderclient "github.com/nianyuechan/otonashi/Otonashi/internal/render"
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 )
