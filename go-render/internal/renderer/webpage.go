@@ -422,14 +422,79 @@ type webpagePageInfo struct {
 const webpageExtractExpression = `(() => {
   const trim = (value) => (value || '').replace(/\s+/g, ' ').trim();
   const meta = (name) => {
-    const element = document.querySelector('meta[name="' + name + '"]');
-    return element ? trim(element.getAttribute('content')) : '';
+    const target = (name || '').toLowerCase();
+    for (const element of document.querySelectorAll('meta')) {
+      const key = (element.getAttribute('name') || element.getAttribute('property') || '').toLowerCase();
+      if (key !== target) continue;
+      const content = element.getAttribute('content');
+      if (content) return trim(content);
+    }
+    return '';
   };
-  let text = '';
-  if (document.body) {
-    text = document.body.innerText || '';
+  const rawTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'TEXTAREA', 'CANVAS', 'HEAD']);
+  const chromeTags = new Set(['HEADER', 'NAV', 'FOOTER', 'ASIDE', 'FORM', 'MENU', 'DIALOG']);
+  const chromeRoles = new Set(['navigation', 'banner', 'contentinfo', 'search', 'menu', 'menubar', 'complementary']);
+  const blockTags = new Set(['P', 'DIV', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TR', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 'PRE', 'DT', 'DD']);
+  const normalize = (value) => (value || '').replace(/\r/g, '').replace(/\u00a0/g, ' ').replace(/[ \t\f\v]+/g, ' ').replace(/\n[ \t\n]*\n+/g, '\n\n').trim();
+  const shouldSkip = (element, skipChrome) => {
+    if (!element || element.nodeType !== 1) return false;
+    const tag = element.tagName;
+    if (rawTags.has(tag)) return true;
+    if (element.hidden || (element.getAttribute('aria-hidden') || '').toLowerCase() === 'true') return true;
+    if (skipChrome) {
+      if (chromeTags.has(tag)) return true;
+      for (const token of (element.getAttribute('role') || '').toLowerCase().split(/\s+/)) {
+        if (chromeRoles.has(token)) return true;
+      }
+      for (const token of (element.getAttribute('class') || '').toLowerCase().split(/\s+/)) {
+        if (token === 'sr-only' || token === 'visually-hidden') return true;
+      }
+    }
+    const style = window.getComputedStyle(element);
+    return style.display === 'none' || style.visibility === 'hidden';
+  };
+  const collect = (root, skipChrome) => {
+    if (!root || hiddenInTree(root, skipChrome)) return '';
+    const parts = [];
+    const walk = (node) => {
+      if (node.nodeType === 3) { parts.push(node.nodeValue || ''); return; }
+      if (node.nodeType !== 1) return;
+      if (shouldSkip(node, skipChrome)) return;
+      const tag = node.tagName;
+      if (tag === 'BR') { parts.push('\n'); return; }
+      for (const child of node.childNodes) walk(child);
+      if (blockTags.has(tag)) parts.push('\n');
+    };
+    walk(root);
+    return normalize(parts.join(''));
+  };
+  const hiddenInTree = (element, skipChrome) => {
+    for (let current = element; current && current.nodeType === 1; current = current.parentElement) {
+      if (shouldSkip(current, skipChrome)) return true;
+    }
+    return false;
+  };
+  const count = (value) => Array.from(value).length;
+  const body = document.body;
+  const root = body || document.documentElement;
+  let articleText = '';
+  if (root) {
+    for (const article of root.querySelectorAll('article')) {
+      const candidate = collect(article, true);
+      if (count(candidate) > count(articleText)) articleText = candidate;
+    }
   }
-  text = text.replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  const mainElement = root ? root.querySelector('main') : null;
+  const mainText = mainElement ? collect(mainElement, true) : '';
+  const bodyChromeText = body ? collect(body, true) : (root ? collect(root, true) : '');
+  const bodyPlainText = body ? collect(body, false) : (root ? collect(root, false) : '');
+  let text = '';
+  if (count(articleText) >= 80) text = articleText;
+  else if (count(mainText) >= 40) text = mainText;
+  else if (count(bodyChromeText) >= 40) text = bodyChromeText;
+  else if (bodyPlainText) text = bodyPlainText;
+  else if (body) text = normalize(body.innerText || '');
+  else text = normalize(root ? root.innerText || '' : '');
   const runes = Array.from(text);
   const truncated = runes.length > MAX_TEXT_RUNES;
   if (truncated) { text = runes.slice(0, MAX_TEXT_RUNES).join(''); }
