@@ -177,22 +177,14 @@ func TestGitHubPreviewThroughProxy(t *testing.T) {
 		t.Fatalf("result=%v err=%v", result, err)
 	}
 	if sender.count() != 1 {
-		t.Fatalf("replies = %d, want one combined message", sender.count())
+		t.Fatalf("replies = %d, want one image-only message", sender.count())
 	}
 	outgoing := sender.lastOutgoing()
-	if len(outgoing.Message) != 2 || outgoing.Message[1].Type != "image" {
-		t.Fatalf("outgoing = %+v, want text + image", outgoing)
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+		t.Fatalf("outgoing = %+v, want exactly one image segment", outgoing)
 	}
-	text := sender.lastText()
-	for _, want := range []string{"GitHub：owner/repo", "简介：GitHub 仓库简介", "摘要：", "README 的第一段"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("reply missing %q: %s", want, text)
-		}
-	}
-	for _, unwanted := range []string{"Skip to content", "Navigation Menu", "https://"} {
-		if strings.Contains(text, unwanted) {
-			t.Fatalf("reply contains %q: %s", unwanted, text)
-		}
+	if text := sender.lastText(); text != "" {
+		t.Fatalf("image success leaked text: %q", text)
 	}
 	proxy.assertCount(t, 2)
 }
@@ -229,12 +221,11 @@ func TestGitHubFallbackImageAndIssueURL(t *testing.T) {
 		t.Fatalf("replies = %d", sender.count())
 	}
 	outgoing := sender.lastOutgoing()
-	if len(outgoing.Message) != 2 || outgoing.Message[1].Type != "image" {
-		t.Fatalf("outgoing = %+v, want fallback image", outgoing)
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+		t.Fatalf("outgoing = %+v, want exactly one fallback image segment", outgoing)
 	}
-	text := sender.lastText()
-	if !strings.Contains(text, "GitHub：owner/repo #12") || !strings.Contains(text, "链接：https://github.com/owner/repo/issues/12") {
-		t.Fatalf("issue reply = %s", text)
+	if text := sender.lastText(); text != "" {
+		t.Fatalf("fallback image success leaked text: %q", text)
 	}
 	if len(requested) != 2 || !strings.Contains(requested[0], "github.com/owner/repo/issues/12") ||
 		!strings.Contains(requested[1], "opengraph.githubassets.com/otonashi/owner/repo/issues/12") {
@@ -271,8 +262,15 @@ func TestGitHubRejectsUntrustedOGImage(t *testing.T) {
 			if result, err := plugin.handleMessage(context.Background(), c); err != nil || result != sdk.Stop {
 				t.Fatalf("result=%v err=%v", result, err)
 			}
-			if sender.count() != 1 || len(sender.lastOutgoing().Message) != 2 {
-				t.Fatalf("reply = %+v, want safe fallback image", sender.lastOutgoing())
+			if sender.count() != 1 {
+				t.Fatalf("replies = %d, want one safe fallback image", sender.count())
+			}
+			outgoing := sender.lastOutgoing()
+			if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+				t.Fatalf("reply = %+v, want exactly one image segment", outgoing)
+			}
+			if text := sender.lastText(); text != "" {
+				t.Fatalf("safe fallback image leaked text: %q", text)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -289,30 +287,71 @@ func TestGitHubRejectsUntrustedOGImage(t *testing.T) {
 }
 
 func TestGitHubImageFailureFallsBackToText(t *testing.T) {
-	plugin := NewGitHub(Options{HTTPClient: githubTestClient(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host == "github.com" && r.URL.Path == "/owner/repo" {
-			return githubResponse(http.StatusOK, "text/html; charset=utf-8",
-				[]byte(githubHTML("降级简介", "https://github.com/card.png", "降级正文足够长以进入主内容区域。继续补充说明，确保文字摘要可用。")))
-		}
-		return githubResponse(http.StatusBadGateway, "text/plain", []byte("broken"))
-	})}).(*githubPlugin)
-	sender := &fakeSender{}
-	config := configMap{
-		"enabled": true, "master_only": false, "cooldown_seconds": 0,
-		"dedup_seconds": 0, "max_text_runes": 260,
+	cases := []struct {
+		name        string
+		path        string
+		message     string
+		includeURL  bool
+		description string
+		body        string
+		wants       []string
+		unwanted    []string
+	}{
+		{
+			name: "repository default", path: "/owner/repo", message: "https://github.com/owner/repo",
+			description: "降级简介", body: "降级正文足够长以进入主内容区域。继续补充说明，确保文字摘要可用。",
+			wants:    []string{"GitHub：owner/repo", "简介：降级简介", "摘要：", "降级正文"},
+			unwanted: []string{"Skip to content", "Navigation Menu", "https://"},
+		},
+		{
+			name: "issue includes URL", path: "/owner/repo/issues/12", message: "https://github.com/owner/repo/issues/12",
+			includeURL: true, description: "Issue 降级简介", body: "Issue 降级正文足够长以进入主内容区域。继续补充复现步骤，确保文字摘要可用。",
+			wants:    []string{"GitHub：owner/repo #12", "链接：https://github.com/owner/repo/issues/12"},
+			unwanted: []string{"Skip to content", "Navigation Menu"},
+		},
 	}
-	c := testContext(sender, config, nil)
-	c.Event.Message = []sdk.Segment{sdk.Text("https://github.com/owner/repo")}
-	result, err := plugin.handleMessage(context.Background(), c)
-	if err != nil || result != sdk.Stop {
-		t.Fatalf("result=%v err=%v", result, err)
-	}
-	if sender.count() != 1 || len(sender.lastOutgoing().Message) != 1 {
-		t.Fatalf("reply = %+v, want text-only fallback", sender.lastOutgoing())
-	}
-	text := sender.lastText()
-	if !strings.Contains(text, "GitHub：owner/repo") || !strings.Contains(text, "降级正文") {
-		t.Fatalf("text fallback = %s", text)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plugin := NewGitHub(Options{HTTPClient: githubTestClient(func(r *http.Request) (*http.Response, error) {
+				switch {
+				case r.URL.Host == "github.com" && r.URL.Path == tc.path:
+					return githubResponse(http.StatusOK, "text/html; charset=utf-8",
+						[]byte(githubHTML(tc.description, "https://github.com/card.png", tc.body)))
+				case r.URL.Host == "github.com" && r.URL.Path == "/card.png":
+					return githubResponse(http.StatusBadGateway, "text/plain", []byte("broken"))
+				default:
+					return githubResponse(http.StatusNotFound, "text/plain", []byte("not found"))
+				}
+			})}).(*githubPlugin)
+			sender := &fakeSender{}
+			config := configMap{
+				"enabled": true, "master_only": false, "cooldown_seconds": 0,
+				"dedup_seconds": 0, "max_text_runes": 260, "include_url": tc.includeURL,
+			}
+			c := testContext(sender, config, nil)
+			c.Event.Message = []sdk.Segment{sdk.Text(tc.message)}
+			result, err := plugin.handleMessage(context.Background(), c)
+			if err != nil || result != sdk.Stop {
+				t.Fatalf("result=%v err=%v", result, err)
+			}
+			if sender.count() != 1 || len(sender.lastOutgoing().Message) != 1 {
+				t.Fatalf("reply = %+v, want one text-only fallback", sender.lastOutgoing())
+			}
+			if segment := sender.lastOutgoing().Message[0]; segment.Type != "text" {
+				t.Fatalf("fallback segment = %+v, want text", segment)
+			}
+			text := sender.lastText()
+			for _, want := range tc.wants {
+				if !strings.Contains(text, want) {
+					t.Fatalf("text fallback missing %q: %s", want, text)
+				}
+			}
+			for _, unwanted := range tc.unwanted {
+				if strings.Contains(text, unwanted) {
+					t.Fatalf("text fallback contains %q: %s", unwanted, text)
+				}
+			}
+		})
 	}
 }
 

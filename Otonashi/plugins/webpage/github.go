@@ -129,7 +129,7 @@ func (p *githubPlugin) Descriptor() sdk.Descriptor {
 func (p *githubPlugin) Register(router sdk.Router) error {
 	return router.Rule(sdk.Rule{
 		ID: "webpage.github.link", Event: "message", Pattern: githubRulePattern,
-		Description: "自动发送 GitHub 仓库预览卡片与简介摘要",
+		Description: "自动发送 GitHub 仓库 OpenGraph 预览卡片",
 	}, p.handleMessage)
 }
 
@@ -203,23 +203,23 @@ func (p *githubPlugin) execute(ctx context.Context, c *sdk.Context, config githu
 		return nil, &contentTypeError{contentType: page.ContentType}
 	}
 	extracted := extractHTML(page.Body, config.MaxTextRunes)
-	summary := githubSummaryText(extracted.Text, extracted.Title, extracted.Description, config.MaxTextRunes)
-	text := formatGitHubPreview(target, extracted.Description, summary, page.FinalURL, config.IncludeURL)
-	segments := []sdk.Segment{sdk.Text(text)}
 
 	imageURL := p.cardImageURL(c, config, pageURL, target, extracted.ImageURL)
-	if imageURL == nil {
-		return segments, nil
+	if imageURL != nil {
+		imageCtx, imageCancel := context.WithTimeout(ctx, staticTimeout)
+		imageSegment, imageErr := p.fetchCardImage(imageCtx, c, config, imageURL)
+		imageCancel()
+		if imageErr == nil {
+			// The OpenGraph card already carries the repository identity and
+			// description; a successful image is the whole reply.
+			return []sdk.Segment{imageSegment}, nil
+		}
 	}
-	imageCtx, imageCancel := context.WithTimeout(ctx, staticTimeout)
-	imageSegment, imageErr := p.fetchCardImage(imageCtx, c, config, imageURL)
-	imageCancel()
-	if imageErr != nil {
-		// The HTML page succeeded; a broken, blocked or oversized preview image
-		// only downgrades this reply to the compact text card.
-		return segments, nil
-	}
-	return append(segments, imageSegment), nil
+
+	// Only the text fallback needs extraction formatting and the optional URL.
+	summary := githubSummaryText(extracted.Text, extracted.Title, extracted.Description, config.MaxTextRunes)
+	text := formatGitHubPreview(target, extracted.Description, summary, page.FinalURL, config.IncludeURL)
+	return []sdk.Segment{sdk.Text(text)}, nil
 }
 
 func (p *githubPlugin) cardImageURL(c *sdk.Context, config githubSettings, pageURL *url.URL, target githubTarget, raw string) *url.URL {

@@ -284,20 +284,21 @@ func TestGitHubPreviewArbitrationChain(t *testing.T) {
 		t.Fatalf("explicit command reply = %q, want webpage screenshot", text)
 	}
 
-	// A bare GitHub repository link belongs to webpage.github. It must send one
-	// message containing both the compact text and an image segment; auto must
-	// never produce a second reply.
+	// A bare GitHub repository link belongs to webpage.github. A successful
+	// OpenGraph image is the entire reply: exactly one image segment and no new
+	// text from any slice. webpage.auto must never produce a second reply.
+	textsBefore := len(sender.texts())
 	before = len(sender.outgoing)
 	handle(t, "https://github.com/ccch1mneyyy/dsh-go")
 	if got := len(sender.outgoing); got != before+1 {
 		t.Fatalf("bare GitHub replies = %d, want one", got-before)
 	}
 	outgoing := sender.outgoing[len(sender.outgoing)-1]
-	if len(outgoing.Message) != 2 || outgoing.Message[1].Type != "image" {
-		t.Fatalf("bare GitHub outgoing = %+v, want text+image", outgoing)
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+		t.Fatalf("bare GitHub outgoing = %+v, want exactly one image segment", outgoing)
 	}
-	if text := sender.texts()[len(sender.texts())-1]; !strings.Contains(text, "GitHub：ccch1mneyyy/dsh-go") {
-		t.Fatalf("bare GitHub reply = %q", text)
+	if got := len(sender.texts()); got != textsBefore {
+		t.Fatalf("bare GitHub added %d text segments, want zero", got-textsBefore)
 	}
 
 	// Five bare rconsole platform links keep their platform owner. Neither
