@@ -26,6 +26,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
 )
 
 // This file is the default-assembly regression slice. The M0 replay suite and
@@ -715,6 +716,7 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 		logier.FortunePluginID, logier.MarryPluginID, logier.PluginID, // poke exports the unqualified id
 		logier.SignPluginID, logier.SuanGuaPluginID, logier.TarotPluginID,
 		logier.WelcomePluginID,
+		webpage.PluginID,
 	}
 	sort.Strings(wantIDs)
 	if got := application.plugins.RunningPluginIDs(); !equalStrings(got, wantIDs) {

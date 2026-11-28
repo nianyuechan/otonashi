@@ -33,6 +33,7 @@ OneBot v11 协议端
 - **并发与可观测性**：分区保序分发、队列满快速丢弃并计数、handler 超时、插件停止排空、可选只读 `/status` 端点。
 - **存储并发**：SQLite 默认 WAL + `busy_timeout`；跨请求读改写使用 `SetNX` / `CompareAndSwap` 原子原语；可选 Redis 后端。
 - **渲染契约**：`go-render` 提供 `POST /v1/render`、`GET /healthz`、`GET /readyz`、`GET /metrics`；渲染请求可启用 Bearer 鉴权，页面默认禁止外部网络。
+- **网页检查（可选）**：`go-render` 另有默认关闭的 `POST /v1/webpage`，使用独立浏览器池与进程级 SSRF 代理处理外网截图/正文；`plugins/webpage` 提供 `#网页截图`、`#解析网页`、`#http状态`，静态 HTTP 路径不依赖浏览器。
 - **发送扩展**：稳定的 `Sender` 之外，按需提供合并转发 `ForwardSender` 与主动戳一戳 `PokeSender`，不破坏既有插件。
 
 ## 目录结构

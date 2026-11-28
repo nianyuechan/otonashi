@@ -164,3 +164,18 @@ plugins:
         enabled: true
         send_video: true
         max_video_mb: 70
+    # 网页检查（plain HTTP 静态解析 + go-render 无头浏览器截图/解析）。
+    # 默认关闭且仅限主人触发；开启前还需让 go-render 启动参数带
+    # -allow-webpage。-allow-webpage=false 或后端不可用时，静态解析与
+    # #http状态 仍可工作，截图/#解析网页 的浏览器路径返回明确提示。
+    # allow_private_hosts 只影响本地静态 HTTP 路径，浏览器路径始终受
+    # go-render 的公网 SSRF 策略约束；生产不建议开启。
+    webpage:
+      defaults:
+        enabled: false
+        master_only: true
+        cooldown_seconds: 10
+        allow_private_hosts: false
+        always_browser_on_parse: false
+        screenshot_timeout_seconds: 15
+        max_text_runes: 1500

@@ -25,6 +25,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/system"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
 )
 
 type App struct {
@@ -366,6 +367,7 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			// policy regression still points at the same first failing plugin.
 			rconsole.New(rconsole.Options{Logger: logger}),
 			deer.New(deer.Options{}),
+			webpage.New(webpage.Options{}),
 		} {
 			if err := plugins.Register(plugin); err != nil {
 				renderer.Close()
