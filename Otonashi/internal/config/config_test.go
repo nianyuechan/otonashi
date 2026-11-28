@@ -246,6 +246,29 @@ func TestLoadExample(t *testing.T) {
 	if maxVideo, ok := rconsole.Defaults["max_video_mb"].(int); !ok || maxVideo != 70 {
 		t.Fatalf("example rconsole max_video_mb = %#v, want 70", rconsole.Defaults["max_video_mb"])
 	}
+	webpageSettings, ok := cfg.Plugins.Settings["webpage"]
+	if !ok {
+		t.Fatal("example no longer documents webpage")
+	}
+	if enabled, ok := webpageSettings.Defaults["enabled"].(bool); !ok || enabled {
+		t.Fatalf("example webpage enabled = %#v, want false", webpageSettings.Defaults["enabled"])
+	}
+	webpageAuto, ok := cfg.Plugins.Settings["webpage.auto"]
+	if !ok {
+		t.Fatal("example no longer documents webpage.auto")
+	}
+	if enabled, ok := webpageAuto.Defaults["enabled"].(bool); !ok || enabled {
+		t.Fatalf("example webpage.auto enabled = %#v, want false", webpageAuto.Defaults["enabled"])
+	}
+	if masterOnly, ok := webpageAuto.Defaults["master_only"].(bool); !ok || !masterOnly {
+		t.Fatalf("example webpage.auto master_only = %#v, want true", webpageAuto.Defaults["master_only"])
+	}
+	if mode, ok := webpageAuto.Defaults["mode"].(string); !ok || mode != "extract" {
+		t.Fatalf("example webpage.auto mode = %#v, want extract", webpageAuto.Defaults["mode"])
+	}
+	if dedup, ok := webpageAuto.Defaults["dedup_seconds"].(int); !ok || dedup != 60 {
+		t.Fatalf("example webpage.auto dedup_seconds = %#v, want 60", webpageAuto.Defaults["dedup_seconds"])
+	}
 }
 
 func TestLoadEmojiLibraryRoot(t *testing.T) {

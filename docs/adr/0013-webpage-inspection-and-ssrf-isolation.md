@@ -2,7 +2,7 @@
 
 - 状态：已采纳（2026-11-28，路线 1 Batch 0）
 - 相关代码：`go-render/pkg/render/api/webpage.go`、`go-render/internal/renderer/ssrf.go`、`go-render/internal/renderer/webpage.go`、`go-render/internal/httpapi/handler.go`、`go-render/cmd/renderer/config.go`、`Otonashi/pkg/plugin/sdk/webpage.go`、`Otonashi/internal/render/client.go`、`Otonashi/internal/plugin/webpage.go`、`Otonashi/plugins/webpage/`
-- 相关测试：`go-render/pkg/render/api/webpage_test.go`、`go-render/internal/renderer/ssrf_test.go`、`go-render/internal/renderer/webpage_test.go`、`go-render/internal/httpapi/handler_test.go`、`go-render/cmd/renderer/config_test.go`、`Otonashi/pkg/plugin/sdk/webpage_test.go`、`Otonashi/pkg/plugin/sdk/stability_test.go`、`Otonashi/internal/render/webpage_test.go`、`Otonashi/internal/plugin/webpage_test.go`、`Otonashi/plugins/webpage/*_test.go`
+- 相关测试：`go-render/pkg/render/api/webpage_test.go`、`go-render/internal/renderer/ssrf_test.go`、`go-render/internal/renderer/webpage_test.go`、`go-render/internal/httpapi/handler_test.go`、`go-render/cmd/renderer/config_test.go`、`Otonashi/pkg/plugin/sdk/webpage_test.go`、`Otonashi/pkg/plugin/sdk/stability_test.go`、`Otonashi/internal/render/webpage_test.go`、`Otonashi/internal/plugin/webpage_test.go`、`Otonashi/internal/plugin/webpage_arbitration_test.go`、`Otonashi/plugins/webpage/*_test.go`
 - 相关文档：`docs/plugin-development.md`、`docs/README-go-render.md`、`docs/README-Otonashi.md`
 - 取代关系：不取代 ADR 0006；ADR 0006 的默认 `POST /v1/render` egress sinkhole 语义保持不变
 
@@ -76,12 +76,14 @@
 - 现有 `sdk.Renderer` 接口不新增方法、不改字段，所有既有插件继续编译；新能力不进入旧 `Renderer` 的语义。
 - `Otonashi/plugins/webpage` 仅依赖标准库、`sdk` 与 `pluginkit`，不 import 任何 `internal/*`，不新增第三方 Go 依赖；静态提取使用标准库实现，浏览器路径只经 `WebpageInspector`。
 - 插件配置 `plugins.settings["webpage"]` 的 `defaults`/`user`/`groups` 分层读取；`enabled=false`、`master_only=true` 是安全默认。新增 `allowed_domains`（默认 `[]`，空表示不限）、`blocked_domains`（默认 `[]`，优先级最高）与 `master_bypass_domains`（默认 `true`，主人只绕过白名单，不绕过黑名单）。畸形类型、非字符串数组项、通配符或非法域名会让该次配置冻结为错误状态，插件在命令入口明确拒绝，绝不静默退化为全放行。`app.go` 仅在通用内置插件尾部挂载，不写插件 ID 特判或专用字段。
-- `plugins/rconsole` 的 B站/抖音/小红书/米游社/小黑盒五个被动链接入口统一通过 `sdk.CommandArbiter.ClaimsHigherPriority` 让行：显式 `#网页截图`/`#解析网页`/`#http状态` 由 `webpage` 接管时不双回复，裸链接仍由 `rconsole` 正常处理。
+- `plugins/rconsole` 的 B站/抖音/小红书/米游社/小黑盒五个被动链接入口统一通过 `sdk.CommandArbiter.ClaimsHigherPriority` 让行：显式 `#网页截图`/`#解析网页`/`#http状态` 由 `webpage` 接管时不双回复；平台裸链接仍由 `rconsole` 正常处理。
+- `plugins/webpage` 包内新增第二个独立插件切片 `webpage.auto`（`AutoPluginID = "webpage.auto"`、`AutoPriority = 5100`），与显式切片共享同一套 SSRF 策略、静态抓取、浏览器解析、格式化与截图校验核心，但拥有独立插件 ID、生命周期、冷却和去重状态。它只按 text 段抽取首个 `http/https` 链接；先让行 `ClaimsHigherPriority`，再校验 URL/域名策略，最后才消耗用户冷却（默认 15 秒）与群级规范化 URL 去重（默认 60 秒、忽略 fragment）。`mode` 仅接受 `extract`/`screenshot`/`both`；网络、404/403、非 HTML、私网/域名拦截默认静默，`reply_errors=true` 才回简短失败提示；畸形域名或 mode 配置 fail-closed。`plugins.settings["webpage.auto"]` 与显式切片使用相同的三层浅覆盖和主人域名绕过语义，默认 `enabled=false`，`app.go` 仍走通用内置插件装配，不写插件 ID 特判。
 
 ## 后果
 
 - 默认部署行为不变：不开启 `-allow-webpage` 时不会多一个浏览器进程，卡片渲染仍完全离线，网页端点明确返回禁用。
 - 显式开启网页能力后，卡片池与网页池故障隔离：网页浏览器崩溃不影响卡片 `/readyz`；卡片池也不获得外网权限。
+- `webpage.auto` 默认关闭；开启后普通网页裸链接由自动切片接管，平台裸链接因 `rconsole` 更高优先级而继续走平台解析。自动切片对同一群同一规范化 URL 静默去重，不会因多个群员转发同一条链接刷屏。
 - SSRF 策略在代理层统一执行，能覆盖主框架、子资源、重定向、Worker 普通 HTTP 请求；但 WebRTC/STUN、Direct Sockets、QUIC/WebTransport 等不走 HTTP 代理的通道仍不在证明范围，需网络层控制才能宣称全协议隔离。
 - 网页截图为视口截图，不会自动拼接整页，最大高度 4096；超过 8 MiB 的 PNG 由 SDK 门面拒绝，插件文本降级。
 - `#解析网页` 的 Go 静态路径与浏览器路径使用同一套阻断地址集合；`#http状态` 最多 5 跳，每跳重新校验，不发起 Chromium。

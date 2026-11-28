@@ -368,6 +368,7 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			rconsole.New(rconsole.Options{Logger: logger}),
 			deer.New(deer.Options{}),
 			webpage.New(webpage.Options{}),
+			webpage.NewAuto(webpage.Options{}),
 		} {
 			if err := plugins.Register(plugin); err != nil {
 				renderer.Close()

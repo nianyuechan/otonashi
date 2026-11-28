@@ -716,7 +716,7 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 		logier.FortunePluginID, logier.MarryPluginID, logier.PluginID, // poke exports the unqualified id
 		logier.SignPluginID, logier.SuanGuaPluginID, logier.TarotPluginID,
 		logier.WelcomePluginID,
-		webpage.PluginID,
+		webpage.PluginID, webpage.AutoPluginID,
 	}
 	sort.Strings(wantIDs)
 	if got := application.plugins.RunningPluginIDs(); !equalStrings(got, wantIDs) {

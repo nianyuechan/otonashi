@@ -1,0 +1,318 @@
+package webpage
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+)
+
+const (
+	msgBadAutoCfg       = "网页自动解析配置无效，已拒绝本次请求。"
+	msgAutoNotHTML      = "目标不是 HTML 页面，无法自动解析。"
+	msgAutoGenericError = "网页自动解析失败，请稍后重试。"
+)
+
+var autoURLPattern = regexp.MustCompile(`(?i)https?://`)
+
+type autoSettings struct {
+	settings
+	Mode        sdk.WebpageMode
+	Dedup       time.Duration
+	ReplyErrors bool
+	ModeErr     error
+}
+
+func loadAutoSettings(view sdk.ConfigView) autoSettings {
+	result := autoSettings{
+		settings: loadSettingsWith(view, 15*time.Second),
+		Mode:     sdk.WebpageModeExtract,
+		Dedup:    60 * time.Second,
+	}
+	if view == nil {
+		return result
+	}
+	if raw, ok := view.Get("mode"); ok {
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			result.ModeErr = errors.New("webpage.auto mode must be a string")
+		} else {
+			switch mode := sdk.WebpageMode(value); mode {
+			case sdk.WebpageModeExtract, sdk.WebpageModeScreenshot, sdk.WebpageModeBoth:
+				result.Mode = mode
+			default:
+				result.ModeErr = fmt.Errorf("webpage.auto mode %q is invalid", value)
+			}
+		}
+	}
+	if seconds := configInt(view, "dedup_seconds", 60); seconds >= 0 {
+		if seconds > 600 {
+			seconds = 600
+		}
+		result.Dedup = time.Duration(seconds) * time.Second
+	}
+	result.ReplyErrors = configBool(view, "reply_errors", false)
+	return result
+}
+
+type autoPlugin struct {
+	core    pageCore
+	limiter *rateLimiter
+}
+
+// NewAuto returns the passive bare-link slice. It reuses the same policy, static
+// fetch, browser inspect, formatting and size validation as webpage.New, but
+// keeps its own lifecycle, cooldown and deduplication state.
+func NewAuto(options Options) sdk.Plugin {
+	return &autoPlugin{core: newPageCore(options), limiter: newRateLimiter()}
+}
+
+func (p *autoPlugin) Descriptor() sdk.Descriptor {
+	return sdk.Descriptor{
+		ID:           AutoPluginID,
+		Version:      Version,
+		Priority:     AutoPriority,
+		Description:  "自动解析消息中的网页链接",
+		Events:       []string{"message"},
+		Capabilities: []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityWebpage},
+	}
+}
+
+func (p *autoPlugin) Register(router sdk.Router) error {
+	return router.Rule(sdk.Rule{
+		ID: "webpage.auto.url", Event: "message", Pattern: `(?i)https?://\S+`,
+		Description: "自动解析公网网页链接（在显式指令与平台卡片之后触发）",
+	}, p.handleMessage)
+}
+
+func (p *autoPlugin) Start(context.Context) error { return nil }
+
+func (p *autoPlugin) Stop(context.Context) error {
+	p.core.close()
+	return nil
+}
+
+func (p *autoPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil {
+		return sdk.Next, nil
+	}
+	config := loadAutoSettings(c.Config)
+	if !p.core.ready(c, config.settings) {
+		return sdk.Next, nil
+	}
+	if c.Commands != nil && c.Commands.ClaimsHigherPriority(eventText(c.Event)) {
+		return sdk.Next, nil
+	}
+	if config.DomainPolicyErr != nil || config.ModeErr != nil {
+		if config.ReplyErrors {
+			return p.replyText(ctx, c, msgBadAutoCfg)
+		}
+		return sdk.Next, nil
+	}
+	raw := extractFirstHTTPURL(c.Event)
+	if raw == "" {
+		return sdk.Next, nil
+	}
+	policy := p.core.targetPolicy(c, config.settings)
+	parsed, err := policy.validate(raw)
+	if err != nil {
+		return p.failure(ctx, c, config, targetErrorText(err))
+	}
+	canonical := canonicalURL(parsed)
+	if !p.limiter.allow(p.core.now(),
+		rateEntry{key: "cooldown:" + autoCooldownKey(c), window: config.Cooldown},
+		rateEntry{key: "dedup:" + autoDedupKey(c, canonical), window: config.Dedup}) {
+		return sdk.Next, nil
+	}
+	segments, err := p.execute(ctx, c, config, parsed.String())
+	if err != nil {
+		return p.failure(ctx, c, config, autoErrorText(err))
+	}
+	if len(segments) == 0 {
+		return sdk.Next, nil
+	}
+	return p.reply(ctx, c, segments...)
+}
+
+func (p *autoPlugin) execute(ctx context.Context, c *sdk.Context, config autoSettings, raw string) ([]sdk.Segment, error) {
+	switch config.Mode {
+	case sdk.WebpageModeExtract:
+		result, err := p.core.extract(ctx, c, config.settings, raw, config.AlwaysBrowserOnParse)
+		if err != nil {
+			return nil, err
+		}
+		if result.StatusCode >= 400 {
+			return nil, &webpageStatusError{statusCode: result.StatusCode}
+		}
+		return []sdk.Segment{sdk.Text(formatParse(result, config.MaxTextRunes))}, nil
+	case sdk.WebpageModeScreenshot:
+		result, err := p.core.inspect(ctx, c, config.settings, raw, sdk.WebpageModeScreenshot)
+		if err != nil {
+			return nil, err
+		}
+		if result.StatusCode >= 400 {
+			return nil, &webpageStatusError{statusCode: result.StatusCode}
+		}
+		width, height, err := screenshotDimensions(result.Screenshot)
+		if err != nil {
+			return nil, err
+		}
+		return []sdk.Segment{sdk.Text(formatScreenshot(result, width, height)), sdk.ImagePNG(result.Screenshot)}, nil
+	case sdk.WebpageModeBoth:
+		result, err := p.core.inspect(ctx, c, config.settings, raw, sdk.WebpageModeBoth)
+		if err != nil {
+			return nil, err
+		}
+		if result.StatusCode >= 400 {
+			return nil, &webpageStatusError{statusCode: result.StatusCode}
+		}
+		summary := formatParse(result, config.MaxTextRunes)
+		_, _, screenshotErr := screenshotDimensions(result.Screenshot)
+		if screenshotErr == nil {
+			return []sdk.Segment{sdk.Text(summary), sdk.ImagePNG(result.Screenshot)}, nil
+		}
+		// A missing, broken or oversized screenshot still leaves a useful text
+		// result; only an unexpected empty summary is a hard failure.
+		if strings.TrimSpace(summary) != "" {
+			return []sdk.Segment{sdk.Text(summary)}, nil
+		}
+		return nil, screenshotErr
+	default:
+		return nil, errors.New("webpage.auto mode is invalid")
+	}
+}
+
+func (p *autoPlugin) failure(ctx context.Context, c *sdk.Context, config autoSettings, text string) (sdk.Result, error) {
+	if !config.ReplyErrors || strings.TrimSpace(text) == "" {
+		return sdk.Next, nil
+	}
+	return p.replyText(ctx, c, text)
+}
+
+func (p *autoPlugin) replyText(ctx context.Context, c *sdk.Context, text string) (sdk.Result, error) {
+	return p.reply(ctx, c, sdk.Text(text))
+}
+
+func (p *autoPlugin) reply(ctx context.Context, c *sdk.Context, segments ...sdk.Segment) (sdk.Result, error) {
+	_, err := c.Reply(ctx, segments...)
+	return sdk.Stop, err
+}
+
+type webpageStatusError struct {
+	statusCode int
+}
+
+func (e *webpageStatusError) Error() string {
+	return fmt.Sprintf("webpage returned HTTP %d", e.statusCode)
+}
+
+func autoErrorText(err error) string {
+	var statusErr *webpageStatusError
+	switch {
+	case errors.As(err, &statusErr):
+		return fmt.Sprintf("网页返回 HTTP %d %s，未自动解析。", statusErr.statusCode, http.StatusText(statusErr.statusCode))
+	case errors.Is(err, errTargetNotHTML):
+		return msgAutoNotHTML
+	case errors.Is(err, errTargetDomainBlocked), errors.Is(err, errTargetBlocked), errors.Is(err, errTargetInvalid):
+		return targetErrorText(err)
+	case errors.Is(err, sdk.ErrWebpageBlocked):
+		return msgBlocked
+	case errors.Is(err, errTargetTooLarge), errors.Is(err, errScreenshotEmpty), errors.Is(err, errScreenshotBroken),
+		errors.Is(err, sdk.ErrWebpageDisabled), errors.Is(err, sdk.ErrWebpageUnavailable),
+		errors.Is(err, sdk.ErrWebpageTooLarge), errors.Is(err, sdk.ErrCapabilityRequired):
+		// Default-on quiet mode: size/screenshot/service-unavailable failures do
+		// not justify a group reply even when reply_errors is explicitly enabled.
+		return ""
+	default:
+		return msgAutoGenericError
+	}
+}
+
+func autoCooldownKey(c *sdk.Context) string {
+	return fmt.Sprintf("%d:%d:%d", c.Event.SelfID, c.Event.GroupID, c.Event.UserID)
+}
+
+func autoDedupKey(c *sdk.Context, canonical string) string {
+	if c.Event.GroupID != 0 {
+		return fmt.Sprintf("%d:%d:0:%s", c.Event.SelfID, c.Event.GroupID, canonical)
+	}
+	return fmt.Sprintf("%d:0:%d:%s", c.Event.SelfID, c.Event.UserID, canonical)
+}
+
+func canonicalURL(parsed *url.URL) string {
+	copyURL := *parsed
+	copyURL.Scheme = strings.ToLower(copyURL.Scheme)
+	copyURL.Host = strings.ToLower(copyURL.Host)
+	copyURL.Fragment = ""
+	copyURL.RawFragment = ""
+	return copyURL.String()
+}
+
+func extractFirstHTTPURL(event *sdk.Event) string {
+	text := eventText(event)
+	if text == "" {
+		return ""
+	}
+	location := autoURLPattern.FindStringIndex(text)
+	if location == nil {
+		return ""
+	}
+	end := len(text)
+	for index := location[0]; index < len(text); {
+		r, size := utf8.DecodeRuneInString(text[index:])
+		if unicode.IsSpace(r) || isURLBoundary(r) {
+			end = index
+			break
+		}
+		index += size
+	}
+	return trimURLTail(text[location[0]:end])
+}
+
+func isURLBoundary(r rune) bool {
+	switch r {
+	case '<', '>', '"', '\'', '`':
+		return true
+	}
+	return strings.ContainsRune("，。！？；：、（）【】《》“”‘’…「」『』", r)
+}
+
+func trimURLTail(raw string) string {
+	raw = strings.TrimSpace(raw)
+	for {
+		trimmed := strings.TrimRight(raw, ",.!?;:'\"")
+		if trimmed != raw {
+			raw = trimmed
+			continue
+		}
+		if raw == "" {
+			return ""
+		}
+		closing := raw[len(raw)-1]
+		var opening byte
+		switch closing {
+		case ')':
+			opening = '('
+		case ']':
+			opening = '['
+		case '}':
+			opening = '{'
+		default:
+			return raw
+		}
+		if strings.Count(raw, string(closing)) > strings.Count(raw, string(opening)) {
+			raw = raw[:len(raw)-1]
+			continue
+		}
+		return raw
+	}
+}

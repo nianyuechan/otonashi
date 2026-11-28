@@ -1,16 +1,13 @@
 package webpage
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/png"
 	"math"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
@@ -19,10 +16,15 @@ import (
 const (
 	// PluginID is the stable identifier of the webpage inspection slice.
 	PluginID = "webpage"
+	// AutoPluginID is the stable identifier of the passive bare-link slice.
+	AutoPluginID = "webpage.auto"
 	// Version is the plugin version reported by Descriptor.
 	Version = "0.1.0"
 	// Priority runs after deer.core and before the benchmark-only plugins.
 	Priority = 37
+	// AutoPriority runs after rconsole (4500) and the logier slices (5000);
+	// every explicit webpage command and platform/command parser wins first.
+	AutoPriority = 5100
 
 	staticBodyLimit      = 2 << 20
 	defaultTextRunes     = 1500
@@ -49,27 +51,12 @@ type Options struct {
 }
 
 type plugin struct {
-	now         func() time.Time
-	allowed     []int
-	clientOpen  *http.Client
-	clientLocal *http.Client
-	cooldownMu  sync.Mutex
-	cooldowns   map[string]time.Time
+	core    pageCore
+	limiter *rateLimiter
 }
 
 func New(options Options) sdk.Plugin {
-	now := options.Now
-	if now == nil {
-		now = time.Now
-	}
-	allowed := append([]int(nil), options.AllowedPorts...)
-	return &plugin{
-		now:         now,
-		allowed:     allowed,
-		clientOpen:  newSafeHTTPClient(newTargetPolicy(false, allowed)),
-		clientLocal: newSafeHTTPClient(newTargetPolicy(true, allowed)),
-		cooldowns:   make(map[string]time.Time),
-	}
+	return &plugin{core: newPageCore(options), limiter: newRateLimiter()}
 }
 
 func (p *plugin) Descriptor() sdk.Descriptor {
@@ -105,8 +92,7 @@ func (p *plugin) Register(router sdk.Router) error {
 func (p *plugin) Start(context.Context) error { return nil }
 
 func (p *plugin) Stop(context.Context) error {
-	p.clientOpen.CloseIdleConnections()
-	p.clientLocal.CloseIdleConnections()
+	p.core.close()
 	return nil
 }
 
@@ -125,8 +111,12 @@ type settings struct {
 }
 
 func loadSettings(view sdk.ConfigView) settings {
+	return loadSettingsWith(view, 10*time.Second)
+}
+
+func loadSettingsWith(view sdk.ConfigView, defaultCooldown time.Duration) settings {
 	result := settings{
-		Enabled: false, MasterOnly: true, Cooldown: 10 * time.Second,
+		Enabled: false, MasterOnly: true, Cooldown: defaultCooldown,
 		AllowPrivateHosts: false, AlwaysBrowserOnParse: false,
 		ScreenshotTimeout: defaultTimeoutSecond * time.Second, MaxTextRunes: defaultTextRunes,
 		MasterBypassDomains: true,
@@ -138,7 +128,8 @@ func loadSettings(view sdk.ConfigView) settings {
 	result.MasterOnly = configBool(view, "master_only", true)
 	result.AllowPrivateHosts = configBool(view, "allow_private_hosts", false)
 	result.AlwaysBrowserOnParse = configBool(view, "always_browser_on_parse", false)
-	if seconds := configInt(view, "cooldown_seconds", 10); seconds >= 0 {
+	defaultCooldownSeconds := int(defaultCooldown / time.Second)
+	if seconds := configInt(view, "cooldown_seconds", defaultCooldownSeconds); seconds >= 0 {
 		if seconds > 300 {
 			seconds = 300
 		}
@@ -210,47 +201,17 @@ func configInt(view sdk.ConfigView, key string, fallback int) int {
 	return int(value)
 }
 
-func (p *plugin) ready(c *sdk.Context, config settings) bool {
-	if c == nil || c.Event == nil || c.Sender == nil || c.Webpage == nil {
-		return false
-	}
-	if !config.Enabled {
-		return false
-	}
-	if c.Event.UserID == c.Event.SelfID {
-		return false
-	}
-	if config.MasterOnly && !c.Permissions.IsMaster {
-		return false
-	}
-	return true
-}
-
 func (p *plugin) coolingDown(c *sdk.Context, config settings) bool {
 	if config.Cooldown <= 0 || c == nil || c.Event == nil {
 		return false
 	}
 	key := fmt.Sprintf("%d:%d:%d", c.Event.SelfID, c.Event.GroupID, c.Event.UserID)
-	now := p.now()
-	p.cooldownMu.Lock()
-	defer p.cooldownMu.Unlock()
-	if len(p.cooldowns) > 256 {
-		for existing, expires := range p.cooldowns {
-			if now.After(expires) {
-				delete(p.cooldowns, existing)
-			}
-		}
-	}
-	if expires, ok := p.cooldowns[key]; ok && now.Before(expires) {
-		return true
-	}
-	p.cooldowns[key] = now.Add(config.Cooldown)
-	return false
+	return !p.limiter.allow(p.core.now(), rateEntry{key: key, window: config.Cooldown})
 }
 
 func (p *plugin) handleScreenshot(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
 	config := loadSettings(c.Config)
-	if !p.ready(c, config) {
+	if !p.core.ready(c, config) {
 		return sdk.Next, nil
 	}
 	if p.coolingDown(c, config) {
@@ -260,44 +221,23 @@ func (p *plugin) handleScreenshot(ctx context.Context, c *sdk.Context) (sdk.Resu
 		return p.replyText(ctx, c, msgBadDomainCfg)
 	}
 	raw := commandURL(c)
-	allowed, blocked := effectiveDomainPolicy(c, config)
-	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed).withDomains(allowed, blocked)
-	parsed, err := policy.validate(raw)
+	result, err := p.core.inspect(ctx, c, config, raw, sdk.WebpageModeScreenshot)
 	if err != nil {
-		return p.replyText(ctx, c, targetErrorText(err))
-	}
-	result, err := c.Webpage.Inspect(ctx, sdk.WebpageRequest{
-		URL: parsed.String(), Mode: sdk.WebpageModeScreenshot,
-		Options: sdk.WebpageOptions{
-			Width: 1280, Height: 900, Timeout: config.ScreenshotTimeout,
-			WaitUntil: sdk.WebpageWaitLoad, MaxTextRunes: config.MaxTextRunes,
-			AllowedDomains: allowed, BlockedDomains: blocked,
-		},
-	})
-	if err != nil {
+		if errors.Is(err, errTargetBlocked) || errors.Is(err, errTargetInvalid) || errors.Is(err, errTargetDomainBlocked) {
+			return p.replyText(ctx, c, targetErrorText(err))
+		}
 		return p.replyText(ctx, c, webpageErrorText(err))
 	}
-	if err := policy.validateResultDomains(result.FinalURL, result.Redirects); err != nil {
-		return p.replyText(ctx, c, targetErrorText(err))
-	}
-	if len(result.Screenshot) == 0 {
-		return p.replyText(ctx, c, "网页截图返回为空，请稍后重试。")
-	}
-	if len(result.Screenshot) > sdk.MaxRenderImageBytes {
-		return p.replyText(ctx, c, fmt.Sprintf("网页截图超过 %d MiB，已取消发送。", sdk.MaxRenderImageBytes>>20))
-	}
-	configImage, err := png.DecodeConfig(bytes.NewReader(result.Screenshot))
+	width, height, err := screenshotDimensions(result.Screenshot)
 	if err != nil {
-		return p.replyText(ctx, c, "网页截图不是有效的 PNG，已取消发送。")
+		return p.replyText(ctx, c, screenshotErrorText(err))
 	}
-	title := pageTitle(result.Title, result.FinalURL, result.URL)
-	summary := fmt.Sprintf("网页截图：%s\n%s\nHTTP %d · %d×%d", title, pageLink(result.FinalURL, result.URL), result.StatusCode, configImage.Width, configImage.Height)
-	return p.reply(ctx, c, sdk.Text(summary), sdk.ImagePNG(result.Screenshot))
+	return p.reply(ctx, c, sdk.Text(formatScreenshot(result, width, height)), sdk.ImagePNG(result.Screenshot))
 }
 
 func (p *plugin) handleParse(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
 	config := loadSettings(c.Config)
-	if !p.ready(c, config) {
+	if !p.core.ready(c, config) {
 		return sdk.Next, nil
 	}
 	if p.coolingDown(c, config) {
@@ -307,76 +247,44 @@ func (p *plugin) handleParse(ctx context.Context, c *sdk.Context) (sdk.Result, e
 		return p.replyText(ctx, c, msgBadDomainCfg)
 	}
 	raw := commandURL(c)
-	allowed, blocked := effectiveDomainPolicy(c, config)
-	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed).withDomains(allowed, blocked)
-	parsed, err := policy.validate(raw)
-	if err != nil {
-		return p.replyText(ctx, c, targetErrorText(err))
-	}
-	if config.AlwaysBrowserOnParse {
-		return p.browserParse(ctx, c, config, parsed.String())
-	}
-	client := p.clientOpen
-	if config.AllowPrivateHosts {
-		client = p.clientLocal
-	}
-	page, err := fetchPage(ctx, client, policy, parsed.String(), staticBodyLimit, true)
+	result, err := p.core.extract(ctx, c, config, raw, config.AlwaysBrowserOnParse)
 	if err != nil {
 		if errors.Is(err, errTargetTooLarge) {
 			return p.replyText(ctx, c, msgTooLarge)
 		}
+		var contentTypeErr *contentTypeError
+		if errors.As(err, &contentTypeErr) {
+			return p.replyText(ctx, c, fmt.Sprintf("目标不是 HTML 页面（Content-Type: %s），无法解析正文。", contentTypeLabel(contentTypeErr.contentType)))
+		}
 		if errors.Is(err, errTargetBlocked) || errors.Is(err, errTargetInvalid) || errors.Is(err, errTargetDomainBlocked) {
 			return p.replyText(ctx, c, targetErrorText(err))
 		}
-		// TLS handshakes, HTTP/2 quirks and compressed/JS-only responses can
-		// fail on the static path while Chromium succeeds. Fall back unless the
-		// administrator disabled the browser entirely.
-		return p.browserParse(ctx, c, config, parsed.String())
+		// The shared extract pipeline already attempted the browser fallback for
+		// transport/TLS failures. Any remaining error is a browser-side failure.
+		return p.replyText(ctx, c, webpageErrorText(err))
 	}
-	if !isHTMLContentType(page.ContentType) {
-		return p.replyText(ctx, c, fmt.Sprintf("目标不是 HTML 页面（Content-Type: %s），无法解析正文。", contentTypeLabel(page.ContentType)))
+	if result.StatusCode >= 400 {
+		return p.replyText(ctx, c, fmt.Sprintf("网页解析：%s\n%s\nHTTP %d %s",
+			pageTitle(result.Title, result.FinalURL, result.URL), pageLink(result.FinalURL, result.URL),
+			result.StatusCode, http.StatusText(result.StatusCode)))
 	}
-	extracted := extractHTML(page.Body, config.MaxTextRunes)
-	if extracted.SPAHint {
-		return p.browserParse(ctx, c, config, parsed.String())
-	}
-	if page.StatusCode >= 400 {
-		return p.replyText(ctx, c, fmt.Sprintf("网页解析：%s\n%s\nHTTP %d %s", pageTitle(extracted.Title, page.FinalURL, parsed.String()), pageLink(page.FinalURL, parsed.String()), page.StatusCode, http.StatusText(page.StatusCode)))
-	}
-	return p.replyText(ctx, c, formatParse(sdk.WebpageResult{
-		URL: parsed.String(), FinalURL: page.FinalURL, Title: extracted.Title,
-		Description: extracted.Description, Keywords: extracted.Keywords,
-		Text: extracted.Text, TextTruncated: extracted.Truncated, StatusCode: page.StatusCode,
-	}, config.MaxTextRunes))
+	return p.replyText(ctx, c, formatParse(result, config.MaxTextRunes))
 }
 
 func (p *plugin) browserParse(ctx context.Context, c *sdk.Context, config settings, raw string) (sdk.Result, error) {
-	allowed, blocked := effectiveDomainPolicy(c, config)
-	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed).withDomains(allowed, blocked)
-	parsed, err := policy.validate(raw)
+	result, err := p.core.inspect(ctx, c, config, raw, sdk.WebpageModeExtract)
 	if err != nil {
-		return p.replyText(ctx, c, targetErrorText(err))
-	}
-	result, err := c.Webpage.Inspect(ctx, sdk.WebpageRequest{
-		URL: parsed.String(), Mode: sdk.WebpageModeExtract,
-		Options: sdk.WebpageOptions{
-			Width: 1280, Height: 900, Timeout: config.ScreenshotTimeout,
-			WaitUntil: sdk.WebpageWaitLoad, MaxTextRunes: config.MaxTextRunes,
-			AllowedDomains: allowed, BlockedDomains: blocked,
-		},
-	})
-	if err != nil {
+		if errors.Is(err, errTargetBlocked) || errors.Is(err, errTargetInvalid) || errors.Is(err, errTargetDomainBlocked) {
+			return p.replyText(ctx, c, targetErrorText(err))
+		}
 		return p.replyText(ctx, c, webpageErrorText(err))
-	}
-	if err := policy.validateResultDomains(result.FinalURL, result.Redirects); err != nil {
-		return p.replyText(ctx, c, targetErrorText(err))
 	}
 	return p.replyText(ctx, c, formatParse(result, config.MaxTextRunes))
 }
 
 func (p *plugin) handleStatus(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
 	config := loadSettings(c.Config)
-	if !p.ready(c, config) {
+	if !p.core.ready(c, config) {
 		return sdk.Next, nil
 	}
 	if p.coolingDown(c, config) {
@@ -386,17 +294,12 @@ func (p *plugin) handleStatus(ctx context.Context, c *sdk.Context) (sdk.Result, 
 		return p.replyText(ctx, c, msgBadDomainCfg)
 	}
 	raw := commandURL(c)
-	allowed, blocked := effectiveDomainPolicy(c, config)
-	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed).withDomains(allowed, blocked)
+	policy := p.core.targetPolicy(c, config)
 	parsed, err := policy.validate(raw)
 	if err != nil {
 		return p.replyText(ctx, c, targetErrorText(err))
 	}
-	client := p.clientOpen
-	if config.AllowPrivateHosts {
-		client = p.clientLocal
-	}
-	page, err := fetchPage(ctx, client, policy, parsed.String(), 0, false)
+	page, err := fetchPage(ctx, p.core.httpClient(config), policy, parsed.String(), 0, false)
 	if err != nil {
 		return p.replyText(ctx, c, targetErrorText(err))
 	}
