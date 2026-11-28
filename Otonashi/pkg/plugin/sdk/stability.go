@@ -100,6 +100,25 @@ var stabilityIndex = map[string]Stability{
 	"HTMLTemplate":       StabilityStable,
 	"ParseHTMLTemplate":  StabilityStable,
 
+	// Independent webpage inspection (ADR 0013). Separate from Renderer so
+	// card rendering keeps its offline egress policy; Context.Webpage and
+	// TaskContext.Webpage are always non-nil facades.
+	"WebpageInspector":            StabilityStable,
+	"WebpageRequest":              StabilityStable,
+	"WebpageOptions":              StabilityStable,
+	"WebpageResult":               StabilityStable,
+	"WebpageMode":                 StabilityStable,
+	"WebpageModeExtract":          StabilityStable,
+	"WebpageModeScreenshot":       StabilityStable,
+	"WebpageModeBoth":             StabilityStable,
+	"WebpageWaitLoad":             StabilityStable,
+	"WebpageWaitDOMContentLoaded": StabilityStable,
+	"WebpageWaitNetworkIdle":      StabilityStable,
+	"ErrWebpageUnavailable":       StabilityStable,
+	"ErrWebpageDisabled":          StabilityStable,
+	"ErrWebpageBlocked":           StabilityStable,
+	"ErrWebpageTooLarge":          StabilityStable,
+
 	// Sending.
 	"Sender":        StabilityStable,
 	"ForwardSender": StabilityStable,
@@ -140,6 +159,7 @@ var stabilityIndex = map[string]Stability{
 	"CapabilityMessages": StabilityStable,
 	"CapabilityRender":   StabilityStable,
 	"CapabilityStorage":  StabilityStable,
+	"CapabilityWebpage":  StabilityStable,
 	"Permission":         StabilityStable,
 	"PermissionAll":      StabilityStable,
 	"PermissionMaster":   StabilityStable,

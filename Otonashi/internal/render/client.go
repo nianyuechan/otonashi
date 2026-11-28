@@ -24,6 +24,9 @@ const (
 	ErrorUnauthorized    ErrorKind = "unauthorized"
 	ErrorInvalidArgument ErrorKind = "invalid_argument"
 	ErrorInvalidImage    ErrorKind = "invalid_image"
+	ErrorWebpageDisabled ErrorKind = "webpage_disabled"
+	ErrorWebpageBlocked  ErrorKind = "webpage_blocked"
+	ErrorWebpageTooLarge ErrorKind = "webpage_too_large"
 )
 
 type Request struct {

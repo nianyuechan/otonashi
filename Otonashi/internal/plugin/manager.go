@@ -24,6 +24,7 @@ type Manager struct {
 	sender        message.Sender
 	querier       sdk.Querier
 	renderer      sdk.Renderer
+	webpage       sdk.WebpageInspector
 	logger        *slog.Logger
 	run           *managerRun
 	order         uint64
@@ -53,6 +54,9 @@ type Options struct {
 	// Render is the core-supplied render backend. Nil is allowed: plugin
 	// renders then fail with sdk.ErrRenderUnavailable instead of panicking.
 	Render sdk.Renderer
+	// Webpage is the core-supplied webpage inspection backend. Nil is allowed:
+	// plugins then fail with sdk.ErrWebpageUnavailable.
+	Webpage sdk.WebpageInspector
 }
 
 type policyState struct {
@@ -113,6 +117,7 @@ func NewWithOptions(sender message.Sender, logger *slog.Logger, options Options)
 		sender:      sender,
 		querier:     options.Querier,
 		renderer:    options.Render,
+		webpage:     options.Webpage,
 		logger:      logger,
 		policy:      newPolicyState(options.Policy),
 		stores:      options.Stores,

@@ -270,7 +270,8 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 	}
 	plugins := pluginmanager.NewWithOptions(accounts, logger, pluginmanager.Options{
 		Policy: cfg.Plugins.SDKPolicy(), Stores: store, Config: settings, Querier: accounts,
-		Render: pluginRenderer{client: renderer},
+		Render:  pluginRenderer{client: renderer},
+		Webpage: pluginWebpage{client: renderer},
 	})
 	application := &App{
 		onebot: defaultClient, accounts: accounts, dispatcher: dispatcher, plugins: plugins, renderer: renderer,

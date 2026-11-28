@@ -163,6 +163,7 @@ func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin
 		Sender: m.senderFor(pr, p.plugin, evt.SelfID), Commands: m.commandArbiterFor(p.plugin),
 		Query:   m.querierFor(pr, p.plugin, evt.SelfID),
 		Render:  m.rendererFor(pr, p.plugin),
+		Webpage: m.webpageFor(pr, p.plugin),
 		Session: pr.sessions.scope(p.plugin.descriptor.ID, publicEvent),
 		Config:  settings.View(p.plugin.descriptor.ID, evt.SelfID, evt.GroupID),
 	}

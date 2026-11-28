@@ -30,6 +30,9 @@ const (
 	// CapabilityStorage grants access to the plugin-scoped key/value store.
 	// Context.Store and TaskContext.Store are nil without this declaration.
 	CapabilityStorage Capability = "storage"
+	// CapabilityWebpage grants external webpage inspection. It is separate
+	// from CapabilityRender: card rendering stays on the offline egress policy.
+	CapabilityWebpage Capability = "webpage"
 )
 
 // Policy controls which plugin capabilities and event subjects may run.
@@ -111,6 +114,10 @@ type TaskContext struct {
 	// Render is always non-nil; calls fail with ErrNotRunning,
 	// ErrCapabilityRequired, or ErrRenderUnavailable when they cannot be served.
 	Render Renderer
+	// Webpage is always non-nil; calls fail with ErrNotRunning,
+	// ErrCapabilityRequired, or ErrWebpageUnavailable/Disabled when they cannot
+	// be served.
+	Webpage WebpageInspector
 	// Store is nil unless the plugin declares CapabilityStorage.
 	Store  KVStore
 	Config ConfigView
@@ -177,6 +184,7 @@ type Context struct {
 	// Render is always non-nil; calls fail with ErrNotRunning,
 	// ErrCapabilityRequired, or ErrRenderUnavailable when they cannot be served.
 	Render      Renderer
+	Webpage     WebpageInspector
 	Runtime     RuntimeContext
 	Session     Session
 	Permissions Permissions

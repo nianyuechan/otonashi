@@ -468,6 +468,7 @@ func (m *Manager) runTask(run *pluginRun, plugin *registeredPlugin, task registe
 			Commands: m.commandArbiterFor(plugin),
 			Query:    m.querierFor(run, plugin, 0),
 			Render:   m.rendererFor(run, plugin),
+			Webpage:  m.webpageFor(run, plugin),
 			Config:   m.configs.Snapshot().View(plugin.descriptor.ID, 0, 0),
 		}
 		if declaresStorage(plugin.descriptor.Capabilities) {
