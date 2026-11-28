@@ -21,6 +21,8 @@ import (
 
 const maxWebpageScreenshotBytes = 8 << 20
 
+var errWebpageServiceClosed = errors.New("webpage service is stopped")
+
 // WebpageExecutor is the browser-level webpage inspection surface. The
 // service owns queueing and lifecycle; tests inject a fake executor.
 type WebpageExecutor interface {
@@ -77,9 +79,14 @@ type WebpageService struct {
 	closeOnce sync.Once
 	startErr  error
 	ready     atomic.Bool
+	closed    atomic.Bool
 	jobs      chan webpageJob
 	workers   sync.WaitGroup
-	browser   WebpageExecutor
+
+	browserMu         sync.Mutex
+	rebuildMu         sync.Mutex
+	browser           WebpageExecutor
+	browserGeneration uint64
 }
 
 func NewWebpageService(parent context.Context, config WebpageServiceConfig) *WebpageService {
@@ -129,13 +136,8 @@ func newWebpageService(parent context.Context, config WebpageServiceConfig, fact
 
 func (s *WebpageService) Start() error {
 	s.startOnce.Do(func() {
-		s.browser, s.startErr = s.factory(s.ctx, WebpageBrowserConfig{
-			ChromiumPath: s.config.ChromiumPath,
-			Policy:       s.policy,
-			StartTimeout: s.config.StartTimeout,
-		})
-		if s.startErr != nil {
-			s.startErr = fmt.Errorf("start webpage browser: %w", s.startErr)
+		if _, _, err := s.ensureBrowser(); err != nil {
+			s.startErr = fmt.Errorf("start webpage browser: %w", err)
 			return
 		}
 		for index := 0; index < s.config.Concurrency; index++ {
@@ -145,6 +147,114 @@ func (s *WebpageService) Start() error {
 		s.ready.Store(true)
 	})
 	return s.startErr
+}
+
+func (s *WebpageService) browserConfig() WebpageBrowserConfig {
+	return WebpageBrowserConfig{
+		ChromiumPath: s.config.ChromiumPath,
+		Policy:       s.policy,
+		StartTimeout: s.config.StartTimeout,
+	}
+}
+
+// currentBrowser returns a live executor. A worker that observes a closed
+// Done channel falls through to ensureBrowser, which serializes recovery.
+func (s *WebpageService) currentBrowser() (WebpageExecutor, uint64, bool) {
+	if s.closed.Load() {
+		return nil, 0, false
+	}
+	s.browserMu.Lock()
+	defer s.browserMu.Unlock()
+	browser := s.browser
+	if browser == nil || done(browser.Done()) {
+		return nil, s.browserGeneration, false
+	}
+	return browser, s.browserGeneration, true
+}
+
+// ensureBrowser recreates the webpage Chromium only when the current instance
+// is absent or has exited. Concurrent workers that see the same dead instance
+// serialize on rebuildMu, so only the first one starts a replacement.
+func (s *WebpageService) ensureBrowser() (WebpageExecutor, uint64, error) {
+	if browser, generation, ok := s.currentBrowser(); ok {
+		return browser, generation, nil
+	}
+
+	s.rebuildMu.Lock()
+	defer s.rebuildMu.Unlock()
+
+	// Another worker may have completed recovery while this one waited.
+	if browser, generation, ok := s.currentBrowser(); ok {
+		return browser, generation, nil
+	}
+	if s.closed.Load() {
+		return nil, 0, errWebpageServiceClosed
+	}
+
+	s.browserMu.Lock()
+	old := s.browser
+	s.browser = nil
+	s.browserMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	if err := s.ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+
+	started, err := s.factory(s.ctx, s.browserConfig())
+	if err != nil {
+		return nil, 0, err
+	}
+	if s.closed.Load() {
+		_ = started.Close()
+		return nil, 0, errWebpageServiceClosed
+	}
+
+	s.browserMu.Lock()
+	if s.closed.Load() {
+		s.browserMu.Unlock()
+		_ = started.Close()
+		return nil, 0, errWebpageServiceClosed
+	}
+	s.browser = started
+	s.browserGeneration++
+	generation := s.browserGeneration
+	s.browserMu.Unlock()
+	return started, generation, nil
+}
+
+// invalidateBrowser discards the exact generation that failed, never a newer
+// replacement that another worker may already have installed.
+func (s *WebpageService) invalidateBrowser(generation uint64) {
+	s.rebuildMu.Lock()
+	defer s.rebuildMu.Unlock()
+
+	s.browserMu.Lock()
+	if generation != s.browserGeneration {
+		s.browserMu.Unlock()
+		return
+	}
+	old := s.browser
+	s.browser = nil
+	s.browserMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+}
+
+func (s *WebpageService) closeBrowser() error {
+	s.rebuildMu.Lock()
+	defer s.rebuildMu.Unlock()
+
+	s.browserMu.Lock()
+	browser := s.browser
+	s.browser = nil
+	s.browserMu.Unlock()
+	if browser == nil {
+		return nil
+	}
+	return browser.Close()
 }
 
 func (s *WebpageService) Done() <-chan struct{} { return s.ctx.Done() }
@@ -196,10 +306,22 @@ func (s *WebpageService) worker() {
 				job.done <- webpageResult{err: webpageServiceError(job.ctx.Err())}
 				continue
 			}
+			browser, generation, err := s.ensureBrowser()
+			if err != nil {
+				job.done <- webpageResult{err: webpageServiceError(err)}
+				continue
+			}
+			if job.ctx.Err() != nil {
+				job.done <- webpageResult{err: webpageServiceError(job.ctx.Err())}
+				continue
+			}
 			timeout := time.Duration(job.req.Options.TimeoutMS) * time.Millisecond
 			runCtx, cancel := context.WithTimeout(job.ctx, timeout)
-			response, err := s.browser.Inspect(runCtx, job.req)
+			response, err := browser.Inspect(runCtx, job.req)
 			cancel()
+			if done(browser.Done()) {
+				s.invalidateBrowser(generation)
+			}
 			if err == nil && len(response.Screenshot) > maxWebpageScreenshotBytes {
 				err = &api.Error{Code: api.CodeWebpageTooLarge, Message: "screenshot exceeds 8 MiB"}
 				response.Screenshot = nil
@@ -216,12 +338,11 @@ func (s *WebpageService) worker() {
 func (s *WebpageService) Close() error {
 	var closeErr error
 	s.closeOnce.Do(func() {
+		s.closed.Store(true)
 		s.ready.Store(false)
 		s.cancel()
 		s.workers.Wait()
-		if s.browser != nil {
-			closeErr = s.browser.Close()
-		}
+		closeErr = s.closeBrowser()
 	})
 	return closeErr
 }
@@ -390,7 +511,7 @@ func (p *webpageProbe) result(requestURL string) (int, string, []string) {
 
 func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequest) (api.WebpageResponse, error) {
 	if _, err := b.policy.ValidateURL(request.URL); err != nil {
-		if errors.Is(err, errSSRFBlockedAddress) {
+		if errors.Is(err, errSSRFBlockedAddress) || errors.Is(err, errSSRFBlockedPort) {
 			return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage target is blocked by the SSRF policy"}
 		}
 		return api.WebpageResponse{}, &api.Error{Code: api.CodeInvalidArgument, Message: "webpage target is invalid"}
@@ -540,8 +661,14 @@ func classifyWebpageError(ctx context.Context, err error) error {
 	if errors.As(err, &apiErr) {
 		return apiErr
 	}
+	if errors.Is(err, errSSRFBlockedAddress) || errors.Is(err, errSSRFBlockedPort) {
+		return &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage navigation was blocked by the SSRF policy"}
+	}
 	message := strings.ToLower(err.Error())
 	if strings.Contains(message, "err_blocked_by_client") || strings.Contains(message, "err_tunnel_connection_failed") {
+		return &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage navigation was blocked by the SSRF policy"}
+	}
+	if strings.Contains(message, "port is not in the allowed port list") || strings.Contains(message, "target port is not allowed") {
 		return &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage navigation was blocked by the SSRF policy"}
 	}
 	return &api.Error{Code: api.CodeInternal, Message: err.Error()}

@@ -1,11 +1,16 @@
-﻿# Otonashi 一键联调启动脚本（Windows PowerShell）
+# Otonashi 一键联调启动脚本（Windows PowerShell）
 #
 # 用法：在仓库根目录双击 scripts\start-otonashi.bat，或手动运行：
 #   powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-otonashi.ps1
+#   需要网页检查能力时追加 -AllowWebpage；默认不向 go-render 追加 -allow-webpage。
 #
 # 行为：先启动 bin\go-render.exe，轮询 /readyz 直至 HTTP 200（最多 15 秒），
 # 再启动 bin\otonashi.exe -config Otonashi\config.local.yaml。
 # Otonashi 退出或脚本被中断时，会清理本次启动的 go-render 进程树。
+
+param(
+    [switch]$AllowWebpage
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -68,6 +73,9 @@ $renderArguments = @(
     '-concurrency', '2',
     '-queue-size', '16'
 )
+if ($AllowWebpage) {
+    $renderArguments += '-allow-webpage'
+}
 $renderProc = Start-Process -FilePath $renderer -ArgumentList $renderArguments `
     -RedirectStandardOutput $renderStdout -RedirectStandardError $renderStderr `
     -WindowStyle Hidden -PassThru

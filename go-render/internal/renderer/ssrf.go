@@ -318,6 +318,11 @@ func (p *ssrfProxy) handleHTTP(w http.ResponseWriter, r *http.Request, transport
 	outbound.Close = false
 	response, err := transport.RoundTrip(outbound)
 	if err != nil {
+		if errors.Is(err, errSSRFBlockedAddress) || errors.Is(err, errSSRFBlockedPort) {
+			w.Header().Set("X-Otonashi-SSRF-Blocked", "1")
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		http.Error(w, "upstream request failed", http.StatusBadGateway)
 		return
 	}
@@ -355,6 +360,11 @@ func (p *ssrfProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	upstream, err := p.policy.DialContext(r.Context(), "tcp", target)
 	if err != nil {
+		if errors.Is(err, errSSRFBlockedAddress) || errors.Is(err, errSSRFBlockedPort) {
+			w.Header().Set("X-Otonashi-SSRF-Blocked", "1")
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		http.Error(w, "upstream connect failed", http.StatusBadGateway)
 		return
 	}

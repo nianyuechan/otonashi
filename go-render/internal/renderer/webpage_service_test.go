@@ -236,3 +236,78 @@ func TestWebpageRequestDecisionBlocksNonHTTPAndExtractAssets(t *testing.T) {
 		t.Fatal("screenshot mode must allow images")
 	}
 }
+
+func TestWebpageServiceRebuildsCrashedBrowser(t *testing.T) {
+	first := newFakeWebpageExecutor()
+	var mu sync.Mutex
+	created := 0
+	factory := func(_ context.Context, _ WebpageBrowserConfig) (WebpageExecutor, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		created++
+		if created == 1 {
+			return first, nil
+		}
+		replacement := newFakeWebpageExecutor()
+		close(replacement.release)
+		return replacement, nil
+	}
+	service := newWebpageService(context.Background(), WebpageServiceConfig{
+		AllowedPorts: []int{443}, Concurrency: 1, QueueSize: 4,
+	}, factory)
+	t.Cleanup(func() { _ = service.Close() })
+	if err := service.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	request := api.WebpageRequest{URL: "https://example.com/", Options: api.WebpageOptions{TimeoutMS: 10000}}
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := service.Inspect(context.Background(), request)
+		firstDone <- err
+	}()
+	select {
+	case <-first.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not start the first request")
+	}
+	close(first.release)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first request: %v", err)
+	}
+
+	// Simulate the page Chromium dying between requests.
+	_ = first.Close()
+
+	response, err := service.Inspect(context.Background(), request)
+	if err != nil {
+		t.Fatalf("request after browser crash: %v", err)
+	}
+	if response.StatusCode != 200 {
+		t.Fatalf("response after browser crash = %+v, want status 200", response)
+	}
+	mu.Lock()
+	got := created
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("browser factory calls = %d, want 2", got)
+	}
+
+	if _, err := service.Inspect(context.Background(), request); err != nil {
+		t.Fatalf("request after replacement: %v", err)
+	}
+	mu.Lock()
+	got = created
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("replacement browser was recreated needlessly: factory calls = %d", got)
+	}
+}
+
+func TestClassifyWebpageErrorMapsBlockedPortToWebpageBlocked(t *testing.T) {
+	err := classifyWebpageError(context.Background(), errSSRFBlockedPort)
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeWebpageBlocked {
+		t.Fatalf("blocked port error = %v, want webpage_blocked", err)
+	}
+}
