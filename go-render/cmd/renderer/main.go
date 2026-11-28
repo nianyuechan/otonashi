@@ -65,13 +65,19 @@ func main() {
 			logger.Error("invalid webpage port list", "error", err)
 			os.Exit(2)
 		}
+		upstreamProxy, err := renderer.ParseUpstreamProxy(cfg.WebpageProxy)
+		if err != nil {
+			logger.Error("invalid webpage upstream proxy", "error", err)
+			os.Exit(2)
+		}
 		webpageService = renderer.NewWebpageService(context.Background(), renderer.WebpageServiceConfig{
-			ChromiumPath: cfg.Chromium,
-			Concurrency:  cfg.WebpageConcurrency,
-			QueueSize:    cfg.WebpageQueueSize,
-			MaxTimeout:   cfg.MaxTimeout,
-			StartTimeout: cfg.BrowserStartTimeout,
-			AllowedPorts: ports,
+			ChromiumPath:  cfg.Chromium,
+			Concurrency:   cfg.WebpageConcurrency,
+			QueueSize:     cfg.WebpageQueueSize,
+			MaxTimeout:    cfg.MaxTimeout,
+			StartTimeout:  cfg.BrowserStartTimeout,
+			AllowedPorts:  ports,
+			UpstreamProxy: cfg.WebpageProxy,
 		})
 		if err := webpageService.Start(); err != nil {
 			logger.Error("webpage service startup failed", "error", err)
@@ -79,7 +85,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer func() { _ = webpageService.Close() }()
-		logger.Info("webpage inspection pool started", "concurrency", cfg.WebpageConcurrency, "queue_size", cfg.WebpageQueueSize)
+		logger.Info("webpage inspection pool started", "concurrency", cfg.WebpageConcurrency, "queue_size", cfg.WebpageQueueSize, "upstream_proxy_enabled", upstreamProxy != nil)
 	}
 
 	server := &http.Server{

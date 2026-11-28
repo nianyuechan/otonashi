@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ const (
 	msgUnavailable   = "网页检查服务暂不可用，请稍后重试。"
 	msgGenericError  = "网页请求失败，请检查链接或稍后重试。"
 	msgBadDomainCfg  = "网页域名策略配置无效，已拒绝本次请求。"
+	msgBadProxyCfg   = "网页代理配置无效，已拒绝本次请求。"
 )
 
 // Options injects the clock and the test-only port allowlist. Production
@@ -108,6 +110,8 @@ type settings struct {
 	BlockedDomains       []string
 	MasterBypassDomains  bool
 	DomainPolicyErr      error
+	ProxyURL             *url.URL
+	ProxyConfigErr       error
 }
 
 func loadSettings(view sdk.ConfigView) settings {
@@ -146,6 +150,16 @@ func loadSettingsWith(view sdk.ConfigView, defaultCooldown time.Duration) settin
 			runes = 20000
 		}
 		result.MaxTextRunes = runes
+	}
+	if raw, err := configStringOnly(view, "proxy_url"); err != nil {
+		result.ProxyConfigErr = err
+	} else {
+		proxyURL, err := parseProxyURL(raw)
+		if err != nil {
+			result.ProxyConfigErr = err
+		} else {
+			result.ProxyURL = proxyURL
+		}
 	}
 	var domainPolicyErr error
 	if raw, err := configStringArrayOnly(view, "allowed_domains"); err != nil {
@@ -189,6 +203,22 @@ func configBool(view sdk.ConfigView, key string, fallback bool) bool {
 	return value
 }
 
+func configStringOnly(view sdk.ConfigView, key string) (string, error) {
+	raw, ok := view.Get(key)
+	if !ok {
+		return "", nil
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", fmt.Errorf("%s must be a string", key)
+	}
+	text, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("%s must be a string", key)
+	}
+	return text, nil
+}
+
 func configInt(view sdk.ConfigView, key string, fallback int) int {
 	raw, ok := view.Get(key)
 	if !ok {
@@ -220,6 +250,9 @@ func (p *plugin) handleScreenshot(ctx context.Context, c *sdk.Context) (sdk.Resu
 	if config.DomainPolicyErr != nil {
 		return p.replyText(ctx, c, msgBadDomainCfg)
 	}
+	if config.ProxyConfigErr != nil {
+		return p.replyText(ctx, c, msgBadProxyCfg)
+	}
 	raw := commandURL(c)
 	result, err := p.core.inspect(ctx, c, config, raw, sdk.WebpageModeScreenshot)
 	if err != nil {
@@ -245,6 +278,9 @@ func (p *plugin) handleParse(ctx context.Context, c *sdk.Context) (sdk.Result, e
 	}
 	if config.DomainPolicyErr != nil {
 		return p.replyText(ctx, c, msgBadDomainCfg)
+	}
+	if config.ProxyConfigErr != nil {
+		return p.replyText(ctx, c, msgBadProxyCfg)
 	}
 	raw := commandURL(c)
 	result, err := p.core.extract(ctx, c, config, raw, config.AlwaysBrowserOnParse)
@@ -292,6 +328,9 @@ func (p *plugin) handleStatus(ctx context.Context, c *sdk.Context) (sdk.Result, 
 	}
 	if config.DomainPolicyErr != nil {
 		return p.replyText(ctx, c, msgBadDomainCfg)
+	}
+	if config.ProxyConfigErr != nil {
+		return p.replyText(ctx, c, msgBadProxyCfg)
 	}
 	raw := commandURL(c)
 	policy := p.core.targetPolicy(c, config)

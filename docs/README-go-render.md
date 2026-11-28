@@ -74,6 +74,15 @@ go build -o renderer.exe ./cmd/renderer
 | `-webpage-concurrency` | `1` | 网页检查池的并发数，必须大于 0；与卡片渲染池的 `-concurrency` 完全独立 |
 | `-webpage-queue-size` | `8` | 网页检查的等待队列上限；0 表示不缓冲排队 |
 | `-webpage-allow-ports` | `80,443` | 网页导航允许的目标端口，逗号分隔；仅允许 1–65535，默认拒绝非标端口 |
+| `-webpage-proxy` | 环境变量 `OTONASHI_RENDER_WEBPAGE_PROXY`（默认空，关闭） | 可选的网页链路上游 HTTP(S) 代理，例如 `http://127.0.0.1:7897`；仅用于 `POST /v1/webpage`，不影响 `POST /v1/render`、`-allow-network` 或卡片渲染池。配置后 Chromium 仍只连本地 SSRF 代理，由它级联到上游代理，并先拦截私网字面量 IP、内网主机名、非白名单端口与域名策略。非法值启动即失败 |
+
+### 网页检查可选上游代理
+
+`-allow-webpage=true` 时，网页检查链路可选地经部署者信任的上游 HTTP(S) 代理出站（典型为本机 Clash Verge `http://127.0.0.1:7897`）。该能力默认关闭：不配置 `-webpage-proxy` / `OTONASHI_RENDER_WEBPAGE_PROXY` 时，网页代理仍以 `Proxy: nil` 直连，保留完整的本地 DNS 校验、IP pinning 与连接时二次校验。
+
+配置上游代理后，Chromium 的 `--proxy-server` 仍然只指向本机 `ssrfProxy`，不会直连外部代理。`ssrfProxy` 对每个 HTTP 请求与 CONNECT 目标先执行同一套 `NetworkPolicy`，再把 HTTP 请求经 `http.Transport.Proxy` 转发、或把已校验的 CONNECT 隧道级联到上游。`localhost`、`*.localhost`、`*.local`、`*.internal`、`*.localdomain`、私网/保留字面量 IP、目标 URL 的 userinfo 与非白名单端口仍会在进入上游代理前被拒绝；代理 URL 的 userinfo 仅用于上游 Basic 认证。上游代理只承担远端域名解析与拨号，不能绕过本地校验。
+
+该代理是部署者显式选择的信任边界；若上游代理自身被攻陷，远端 DNS 解析结果可能被导向内网，因此不能把不受控代理当作安全边界。`POST /v1/render`、`-allow-network` 与 `egressSinkhole` 的离线语义不受本开关影响。
 
 ### 并发、排队与超时语义
 

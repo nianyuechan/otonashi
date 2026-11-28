@@ -190,6 +190,9 @@ plugins:
         always_browser_on_parse: false
         screenshot_timeout_seconds: 15
         max_text_runes: 1500
+        # 默认关闭。需经本机 Clash 等上游代理抓取时填 "http://127.0.0.1:7897"，
+        # 并同步给 go-render 启动参数加 -webpage-proxy http://127.0.0.1:7897。
+        proxy_url: ""
         allowed_domains: []
         blocked_domains: []
         master_bypass_domains: true
@@ -212,6 +215,8 @@ plugins:
         max_text_runes: 1500
         mode: extract
         reply_errors: false
+        # 与显式切片相同：默认关闭；需要本地代理时填 http://127.0.0.1:7897。
+        proxy_url: ""
         allowed_domains: []
         blocked_domains: []
         master_bypass_domains: true

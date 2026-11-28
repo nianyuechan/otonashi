@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"image/png"
 	"net/http"
+	"net/url"
+	"sync"
 	"time"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
+
+const staticTimeout = 8 * time.Second
 
 var (
 	errTargetNotHTML    = errors.New("webpage target is not HTML")
@@ -37,6 +41,9 @@ type pageCore struct {
 	allowed     []int
 	clientOpen  *http.Client
 	clientLocal *http.Client
+
+	proxyMu      sync.Mutex
+	proxyClients map[string]*http.Client
 }
 
 func newPageCore(options Options) pageCore {
@@ -46,10 +53,11 @@ func newPageCore(options Options) pageCore {
 	}
 	allowed := append([]int(nil), options.AllowedPorts...)
 	return pageCore{
-		now:         now,
-		allowed:     allowed,
-		clientOpen:  newSafeHTTPClient(newTargetPolicy(false, allowed)),
-		clientLocal: newSafeHTTPClient(newTargetPolicy(true, allowed)),
+		now:          now,
+		allowed:      allowed,
+		clientOpen:   newSafeHTTPClient(newTargetPolicy(false, allowed)),
+		clientLocal:  newSafeHTTPClient(newTargetPolicy(true, allowed)),
+		proxyClients: make(map[string]*http.Client),
 	}
 }
 
@@ -60,6 +68,12 @@ func (p *pageCore) close() {
 	if p.clientLocal != nil {
 		p.clientLocal.CloseIdleConnections()
 	}
+	p.proxyMu.Lock()
+	for _, client := range p.proxyClients {
+		client.CloseIdleConnections()
+	}
+	p.proxyClients = nil
+	p.proxyMu.Unlock()
 }
 
 func (p *pageCore) ready(c *sdk.Context, config settings) bool {
@@ -79,10 +93,28 @@ func (p *pageCore) ready(c *sdk.Context, config settings) bool {
 }
 
 func (p *pageCore) httpClient(config settings) *http.Client {
+	if config.ProxyURL != nil {
+		return p.proxyClient(config.ProxyURL)
+	}
 	if config.AllowPrivateHosts {
 		return p.clientLocal
 	}
 	return p.clientOpen
+}
+
+func (p *pageCore) proxyClient(proxyURL *url.URL) *http.Client {
+	key := proxyURL.String()
+	p.proxyMu.Lock()
+	defer p.proxyMu.Unlock()
+	if p.proxyClients == nil {
+		p.proxyClients = make(map[string]*http.Client)
+	}
+	if client, ok := p.proxyClients[key]; ok {
+		return client
+	}
+	client := newProxyHTTPClient(proxyURL)
+	p.proxyClients[key] = client
+	return client
 }
 
 func (p *pageCore) targetPolicy(c *sdk.Context, config settings) targetPolicy {
@@ -100,11 +132,15 @@ func (p *pageCore) inspect(ctx context.Context, c *sdk.Context, config settings,
 		return sdk.WebpageResult{}, err
 	}
 	allowed, blocked := effectiveDomainPolicy(c, config)
+	waitUntil := sdk.WebpageWaitLoad
+	if mode == sdk.WebpageModeExtract {
+		waitUntil = sdk.WebpageWaitDOMContentLoaded
+	}
 	result, err := c.Webpage.Inspect(ctx, sdk.WebpageRequest{
 		URL: parsed.String(), Mode: mode,
 		Options: sdk.WebpageOptions{
 			Width: 1280, Height: 900, Timeout: config.ScreenshotTimeout,
-			WaitUntil: sdk.WebpageWaitLoad, MaxTextRunes: config.MaxTextRunes,
+			WaitUntil: waitUntil, MaxTextRunes: config.MaxTextRunes,
 			AllowedDomains: allowed, BlockedDomains: blocked,
 		},
 	})
@@ -153,7 +189,9 @@ func (p *pageCore) staticResult(ctx context.Context, c *sdk.Context, config sett
 // non-2xx status) so each caller can choose its own reply policy.
 func (p *pageCore) extract(ctx context.Context, c *sdk.Context, config settings, raw string, alwaysBrowser bool) (sdk.WebpageResult, error) {
 	if !alwaysBrowser {
-		result, err := p.staticResult(ctx, c, config, raw)
+		staticCtx, cancel := context.WithTimeout(ctx, staticTimeout)
+		result, err := p.staticResult(staticCtx, c, config, raw)
+		cancel()
 		if err == nil {
 			return result, nil
 		}

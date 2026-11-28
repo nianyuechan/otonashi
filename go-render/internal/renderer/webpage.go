@@ -52,6 +52,7 @@ type WebpageServiceConfig struct {
 	StartTimeout         time.Duration
 	AllowedPorts         []int
 	AllowPrivateForTests bool
+	UpstreamProxy        string
 }
 
 type webpageJob struct {
@@ -79,6 +80,7 @@ type WebpageService struct {
 	startOnce sync.Once
 	closeOnce sync.Once
 	startErr  error
+	configErr error
 	ready     atomic.Bool
 	closed    atomic.Bool
 	jobs      chan webpageJob
@@ -117,14 +119,16 @@ func newWebpageService(parent context.Context, config WebpageServiceConfig, fact
 		allowed[80] = true
 		allowed[443] = true
 	}
+	upstreamProxy, proxyErr := ParseUpstreamProxy(config.UpstreamProxy)
 	ctx, cancel := context.WithCancel(parent)
 	service := &WebpageService{
-		config: config,
-		limits: api.WebpageLimits{MaxTimeout: config.MaxTimeout, AllowedPorts: allowed},
-		policy: NetworkPolicy{AllowedPorts: allowed, AllowPrivateHost: config.AllowPrivateForTests},
-		ctx:    ctx,
-		cancel: cancel,
-		jobs:   make(chan webpageJob, config.QueueSize),
+		config:    config,
+		limits:    api.WebpageLimits{MaxTimeout: config.MaxTimeout, AllowedPorts: allowed},
+		policy:    NetworkPolicy{AllowedPorts: allowed, AllowPrivateHost: config.AllowPrivateForTests, UpstreamProxy: upstreamProxy},
+		ctx:       ctx,
+		cancel:    cancel,
+		jobs:      make(chan webpageJob, config.QueueSize),
+		configErr: proxyErr,
 	}
 	service.factory = factory
 	if service.factory == nil {
@@ -137,6 +141,10 @@ func newWebpageService(parent context.Context, config WebpageServiceConfig, fact
 
 func (s *WebpageService) Start() error {
 	s.startOnce.Do(func() {
+		if s.configErr != nil {
+			s.startErr = fmt.Errorf("invalid webpage upstream proxy: %w", s.configErr)
+			return
+		}
 		if _, _, err := s.ensureBrowser(); err != nil {
 			s.startErr = fmt.Errorf("start webpage browser: %w", err)
 			return

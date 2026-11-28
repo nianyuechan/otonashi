@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 var (
@@ -20,6 +21,57 @@ var (
 	errTargetDomainBlocked = errors.New("webpage target domain is blocked")
 	errTargetTooLarge      = errors.New("webpage target response is too large")
 )
+
+// parseProxyURL applies the same fail-closed checks to the plugin-side
+// upstream proxy. Empty means the original direct client path is used.
+func parseProxyURL(raw string) (*url.URL, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if strings.TrimSpace(raw) != raw {
+		return nil, errors.New("proxy must not contain surrounding whitespace")
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			return nil, errors.New("proxy must not contain control characters")
+		}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || !parsed.IsAbs() || parsed.Host == "" {
+		return nil, errors.New("proxy must be an absolute http or https URL with a host")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+	default:
+		return nil, errors.New("proxy must use http or https")
+	}
+	if parsed.Hostname() == "" {
+		return nil, errors.New("proxy must contain a hostname")
+	}
+	if port := parsed.Port(); port != "" {
+		value, err := strconv.Atoi(port)
+		if err != nil || value < 1 || value > 65535 {
+			return nil, errors.New("proxy port must be between 1 and 65535")
+		}
+	}
+	if parsed.Fragment != "" {
+		return nil, errors.New("proxy must not contain a fragment")
+	}
+	return parsed, nil
+}
+
+func isInternalHostName(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return false
+	}
+	for _, suffix := range []string{"localhost", "local", "internal", "localdomain"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
 
 // targetPolicy is the plugin-side SSRF gate for the static HTTP path. The
 // browser path repeats the same address policy inside go-render, independently.
@@ -86,6 +138,9 @@ func (p targetPolicy) validate(raw string) (*url.URL, error) {
 	}
 	if domainDenied(parsed.Hostname(), p.allowedDomain, p.blockedDomain) {
 		return nil, fmt.Errorf("%w: domain %s is not allowed", errTargetDomainBlocked, parsed.Hostname())
+	}
+	if !p.allowPrivate && isInternalHostName(parsed.Hostname()) {
+		return nil, fmt.Errorf("%w: internal hostname %s is not allowed", errTargetBlocked, parsed.Hostname())
 	}
 	port := 80
 	if scheme == "https" {
@@ -157,6 +212,9 @@ func blockedV4(ip net.IP, allowPrivate bool) bool {
 }
 
 func (p targetPolicy) resolve(ctx context.Context, host string) ([]net.IP, error) {
+	if !p.allowPrivate && isInternalHostName(host) {
+		return nil, fmt.Errorf("%w: internal hostname %s is not allowed", errTargetBlocked, host)
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		if p.isBlocked(ip) {
 			return nil, fmt.Errorf("%w: address %s is not allowed", errTargetBlocked, ip)
@@ -194,7 +252,7 @@ func (p targetPolicy) dialContext(ctx context.Context, network, address string) 
 		return nil, err
 	}
 	dialer := &net.Dialer{
-		Timeout:   10 * time.Second,
+		Timeout:   4 * time.Second,
 		KeepAlive: 30 * time.Second,
 		Control: func(_, address string, _ syscall.RawConn) error {
 			targetHost, _, splitErr := net.SplitHostPort(address)
@@ -222,6 +280,28 @@ func newSafeHTTPClient(policy targetPolicy) *http.Client {
 	transport := &http.Transport{
 		Proxy:               nil,
 		DialContext:         policy.dialContext,
+		ForceAttemptHTTP2:   true,
+		MaxIdleConns:        16,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     60 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+	}
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// newProxyHTTPClient uses the deployment-trusted upstream proxy for target
+// dialing. The plugin still validates every target and every redirect hop
+// before this client is called; only the proxy address itself is dialed without
+// the target policy.
+func newProxyHTTPClient(proxyURL *url.URL) *http.Client {
+	transport := &http.Transport{
+		Proxy:               http.ProxyURL(proxyURL),
+		DialContext:         (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:   true,
 		MaxIdleConns:        16,
 		MaxIdleConnsPerHost: 4,

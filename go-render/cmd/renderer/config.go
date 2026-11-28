@@ -4,11 +4,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nianyuechan/otonashi/go-render/internal/observability"
+	"github.com/nianyuechan/otonashi/go-render/internal/renderer"
 )
 
 // envLookup 返回环境变量值；测试可注入替代。
@@ -34,6 +36,7 @@ type Config struct {
 	WebpageConcurrency  int
 	WebpageQueueSize    int
 	WebpageAllowedPorts string
+	WebpageProxy        string
 }
 
 // Defaults 返回不带任何命令行覆盖时的配置。Chromium 路径取自
@@ -43,6 +46,7 @@ type Config struct {
 // 取自 OTONASHI_RENDER_ALLOW_NETWORK，只有显式的 1/true/yes/on 才开启，其余
 // 值（包括拼写错误）保持安全的关闭状态。AllowWebpage 同理取自
 // OTONASHI_RENDER_ALLOW_WEBPAGE，默认 false；它与 AllowNetwork 相互独立。
+// WebpageProxy 取自 OTONASHI_RENDER_WEBPAGE_PROXY，默认空串（关闭）。
 func Defaults(env envLookup) Config {
 	if env == nil {
 		env = func(string) string { return "" }
@@ -64,6 +68,7 @@ func Defaults(env envLookup) Config {
 		WebpageConcurrency:  1,
 		WebpageQueueSize:    8,
 		WebpageAllowedPorts: "80,443",
+		WebpageProxy:        env("OTONASHI_RENDER_WEBPAGE_PROXY"),
 	}
 }
 
@@ -104,6 +109,7 @@ func (c *Config) registerFlags(fs flagBinder, base Config) {
 	fs.IntVar(&c.WebpageConcurrency, "webpage-concurrency", base.WebpageConcurrency, "number of concurrent webpage inspections in the independent page pool")
 	fs.IntVar(&c.WebpageQueueSize, "webpage-queue-size", base.WebpageQueueSize, "maximum number of queued webpage inspections")
 	fs.StringVar(&c.WebpageAllowedPorts, "webpage-allow-ports", base.WebpageAllowedPorts, "comma-separated destination ports allowed for webpage navigation")
+	fs.StringVar(&c.WebpageProxy, "webpage-proxy", base.WebpageProxy, "optional absolute http(s) upstream proxy for webpage egress (or OTONASHI_RENDER_WEBPAGE_PROXY); disabled when empty")
 }
 
 // ParseFlags 解析命令行参数并填充配置；解析失败或校验失败时返回错误。
@@ -164,10 +170,26 @@ func (c Config) Validate() error {
 	if _, err := c.WebpagePorts(); err != nil {
 		errs = append(errs, fmt.Sprintf(`flag "webpage-allow-ports": %v, got %q`, err, c.WebpageAllowedPorts))
 	}
+	if c.WebpageProxy != "" {
+		if _, err := renderer.ParseUpstreamProxy(c.WebpageProxy); err != nil {
+			errs = append(errs, fmt.Sprintf(`flag "webpage-proxy": %v, got %q`, err, redactProxyCredentials(c.WebpageProxy)))
+		}
+	}
 	if len(errs) == 0 {
 		return nil
 	}
 	return errors.New(strings.Join(errs, "; "))
+}
+
+// redactProxyCredentials keeps startup validation errors from echoing a proxy
+// password. Malformed values still include enough context to fix the flag.
+func redactProxyCredentials(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User == nil {
+		return raw
+	}
+	parsed.User = url.User("***")
+	return parsed.String()
 }
 
 // WebpagePorts parses the destination port allowlist. The list is required

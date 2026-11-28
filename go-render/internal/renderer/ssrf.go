@@ -1,7 +1,10 @@
 package renderer
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -13,12 +16,53 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 var (
 	errSSRFBlockedAddress = errors.New("target address is not allowed")
 	errSSRFBlockedPort    = errors.New("target port is not allowed")
 )
+
+// ParseUpstreamProxy validates the deployment-provided upstream proxy. Empty
+// means the original direct-egress path is used unchanged. A configured value
+// must be an absolute http(s) URL without surrounding whitespace, control
+// characters, or a fragment.
+func ParseUpstreamProxy(raw string) (*url.URL, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if strings.TrimSpace(raw) != raw {
+		return nil, errors.New("proxy must not contain surrounding whitespace")
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			return nil, errors.New("proxy must not contain control characters")
+		}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || !parsed.IsAbs() || parsed.Host == "" {
+		return nil, errors.New("proxy must be an absolute http or https URL with a host")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+	default:
+		return nil, errors.New("proxy must use http or https")
+	}
+	if parsed.Hostname() == "" {
+		return nil, errors.New("proxy must contain a hostname")
+	}
+	if port := parsed.Port(); port != "" {
+		value, err := strconv.Atoi(port)
+		if err != nil || value < 1 || value > 65535 {
+			return nil, errors.New("proxy port must be between 1 and 65535")
+		}
+	}
+	if parsed.Fragment != "" {
+		return nil, errors.New("proxy must not contain a fragment")
+	}
+	return parsed, nil
+}
 
 // NetworkPolicy is the single decision point for webpage egress. Production
 // callers allow only public addresses on the configured ports; the private
@@ -27,6 +71,10 @@ var (
 type NetworkPolicy struct {
 	AllowedPorts     map[int]bool
 	AllowPrivateHost bool
+	// UpstreamProxy is optional. When set, Chromium still talks only to the
+	// local ssrfProxy; that proxy validates every target first and then hands
+	// HTTP requests/CONNECT tunnels to this deployment-trusted upstream proxy.
+	UpstreamProxy *url.URL
 }
 
 // MatchDomainHost matches an exact host or a dot-prefixed subdomain. It never
@@ -90,12 +138,31 @@ func (p NetworkPolicy) validateHostPort(host string, port int) error {
 	if len(p.AllowedPorts) > 0 && !p.AllowedPorts[port] {
 		return fmt.Errorf("%w: port %d", errSSRFBlockedPort, port)
 	}
+	if !p.AllowPrivateHost && isInternalHostName(host) {
+		return fmt.Errorf("%w: internal hostname %s", errSSRFBlockedAddress, host)
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		if p.blocked(ip) {
 			return fmt.Errorf("%w: %s", errSSRFBlockedAddress, ip)
 		}
 	}
 	return nil
+}
+
+// isInternalHostName blocks names that commonly resolve to the local machine
+// or a private network. It is intentionally suffix-based and case-insensitive;
+// a trailing dot is ignored so "LOCALHOST." cannot bypass the check.
+func isInternalHostName(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return false
+	}
+	for _, suffix := range []string{"localhost", "local", "internal", "localdomain"} {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p NetworkPolicy) blocked(ip net.IP) bool {
@@ -285,6 +352,10 @@ func newSSRFProxy(policy NetworkPolicy) (*ssrfProxy, error) {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second,
 	}
+	if policy.UpstreamProxy != nil {
+		transport.Proxy = http.ProxyURL(policy.UpstreamProxy)
+		transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
 	proxy := &ssrfProxy{listener: listener, policy: policy}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
@@ -364,12 +435,13 @@ func (p *ssrfProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	hijacker, ok := w.(http.Hijacker)
-	if !ok {
-		http.Error(w, "CONNECT is unsupported", http.StatusInternalServerError)
-		return
+
+	var upstream net.Conn
+	if p.policy.UpstreamProxy != nil {
+		upstream, err = p.dialUpstreamProxy(r.Context(), target)
+	} else {
+		upstream, err = p.policy.DialContext(r.Context(), "tcp", target)
 	}
-	upstream, err := p.policy.DialContext(r.Context(), "tcp", target)
 	if err != nil {
 		if errors.Is(err, errSSRFBlockedAddress) || errors.Is(err, errSSRFBlockedPort) {
 			w.Header().Set("X-Otonashi-SSRF-Blocked", "1")
@@ -377,6 +449,13 @@ func (p *ssrfProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.Error(w, "upstream connect failed", http.StatusBadGateway)
+		return
+	}
+
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		_ = upstream.Close()
+		http.Error(w, "CONNECT is unsupported", http.StatusInternalServerError)
 		return
 	}
 	client, _, err := hijacker.Hijack()
@@ -388,6 +467,83 @@ func (p *ssrfProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
 	go relay(client, upstream)
 }
+
+// dialUpstreamProxy establishes the CONNECT tunnel to the configured upstream
+// proxy. The target has already passed validateHostPort. The upstream proxy is
+// deployment-trusted and is responsible for remote DNS resolution.
+func (p *ssrfProxy) dialUpstreamProxy(ctx context.Context, target string) (net.Conn, error) {
+	proxyURL := p.policy.UpstreamProxy
+	dialAddress := upstreamProxyAddress(proxyURL)
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	var conn net.Conn
+	var err error
+	if strings.EqualFold(proxyURL.Scheme, "https") {
+		conn, err = tls.DialWithDialer(dialer, "tcp", dialAddress, &tls.Config{
+			ServerName: proxyURL.Hostname(),
+			MinVersion: tls.VersionTLS12,
+		})
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", dialAddress)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("dial upstream proxy: %w", err)
+	}
+
+	var request strings.Builder
+	request.WriteString("CONNECT ")
+	request.WriteString(target)
+	request.WriteString(" HTTP/1.1\r\nHost: ")
+	request.WriteString(target)
+	request.WriteString("\r\n")
+	if proxyURL.User != nil {
+		username := proxyURL.User.Username()
+		password, _ := proxyURL.User.Password()
+		credentials := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+		request.WriteString("Proxy-Authorization: Basic ")
+		request.WriteString(credentials)
+		request.WriteString("\r\n")
+	}
+	request.WriteString("\r\n")
+	if _, err := conn.Write([]byte(request.String())); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("write upstream CONNECT: %w", err)
+	}
+
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect, Host: target})
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("read upstream CONNECT response: %w", err)
+	}
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		if response.Body != nil {
+			_ = response.Body.Close()
+		}
+		_ = conn.Close()
+		return nil, fmt.Errorf("upstream proxy CONNECT returned %d", response.StatusCode)
+	}
+	if reader.Buffered() > 0 {
+		return &bufferedConn{Conn: conn, reader: reader}, nil
+	}
+	return conn, nil
+}
+
+func upstreamProxyAddress(proxyURL *url.URL) string {
+	if proxyURL.Port() != "" {
+		return proxyURL.Host
+	}
+	if strings.EqualFold(proxyURL.Scheme, "https") {
+		return net.JoinHostPort(proxyURL.Hostname(), "443")
+	}
+	return net.JoinHostPort(proxyURL.Hostname(), "80")
+}
+
+type bufferedConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 
 func relay(left, right net.Conn) {
 	defer left.Close()

@@ -69,6 +69,23 @@
 
 阻断集合：非 `http`/`https`、userinfo、非白名单端口、loopback（`127.0.0.0/8`、`::1`）、RFC1918（`10/8`、`172.16/12`、`192.168/16`）、链路本地/云元数据（`169.254/16`、`fe80::/10`）、CGNAT（`100.64/10`）、ULA（`fc00::/7`）、组播（`224/4`、`ff00::/8`）、未指定地址（`0.0.0.0`、`::`），以及 IPv4-mapped IPv6 解包后的同一组地址。另拒绝文档/保留/基准网段（`192.0.2/24`、`198.51.100/24`、`203.0.113/24`、`198.18/15`、`240/4` 等），避免把测试网或保留地址当作公网目标。生产路径没有“允许私网”开关；仅测试构造函数可注入 `AllowPrivateForTests` 以访问 `httptest` 回环夹具。
 
+### 3.1 可选上游 HTTP 代理（默认关闭）
+
+为了绕过国内直连境外站点的丢包、慢握手与 DNS 污染，网页检查链路支持部署者显式配置一个受信任的上游 HTTP 代理（例如本机 Clash Verge `http://127.0.0.1:7897`）。该能力默认完全关闭，且只适用于独立网页链路。
+
+- **配置入口**：`go-render` 的 `-webpage-proxy` / `OTONASHI_RENDER_WEBPAGE_PROXY`，以及 Otonashi `webpage` / `webpage.auto` 的 `proxy_url`。默认值均为空字符串；空串表示不启用上游代理。
+- **默认行为不变**：未配置代理时，`ssrfProxy` 仍以 `Proxy: nil` 直连，保留全地址 DNS 校验、IP pinning 与 `Dialer.Control` 二次校验；浏览器仍只信任本地 `ssrfProxy`，插件静态抓取仍走原有 `clientOpen`/`clientLocal` 本地严校验路径。
+- **显式配置后的信任边界**：远端域名解析与最终出站拨号交由部署者信任的上游代理完成，以避开本机直连的 DNS 污染和慢链路。但双端仍在上游代理之前完成前置拦截：
+  - 仅允许 `http`/`https` 绝对 URL；目标 URL 仍禁止 userinfo，代理 URL 如携带 userinfo 只用于上游 `Proxy-Authorization: Basic` 认证，不会被拼进目标地址；端口仍限部署白名单（默认 `80,443`）；
+  - 域名白/黑名单仍按原语义执行；`allowed_domains` 不会因为启用代理而放宽；
+  - 字面量 loopback、RFC1918、链路本地/云元数据、CGNAT、ULA、组播、未指定及文档/保留/基准地址仍在 `ValidateURL` / `validateHostPort` 阶段拒绝；
+  - `localhost`、`*.localhost`、`*.local`、`*.internal`、`*.localdomain` 等内网主机名在双端均 fail-closed 拒绝，不能借助本地代理探测本机或内网；
+  - 每一跳 30x 重定向在插件侧重新校验；浏览器侧主框架跳转仍由本地 `ssrfProxy` 的 CONNECT/HTTP 校验与 CDP 域名策略覆盖。
+- **浏览器拓扑不变**：Chromium 的 `--proxy-server` 始终指向本地 `ssrfProxy`，绝不直接指向外部上游代理。`handleHTTP` 通过 `http.Transport.Proxy` 级联到上游；`handleConnect` 在本地完成目标校验后再与上游建立 CONNECT 隧道，并处理上游返回的 `2xx` 响应与已有缓冲数据。上游代理只承担远端解析/拨号，不能绕过本地端口、域名与内网字面量检查。
+- **配置失败即拒绝启动**：代理值必须是无首尾空白、无控制字符、无 `#fragment` 的绝对 `http`/`https` URL，主机名非空，显式端口在 `1..65535`；非法值在 `go-render` 启动校验阶段失败，在 Otonashi 插件中进入 `ProxyConfigErr` 并拒绝本次请求，绝不静默退化为无代理直连。
+- **卡片渲染完全隔离**：`POST /v1/render`、`-allow-network` 与 `egressSinkhole` 的默认离线策略一字不改；`-webpage-proxy` 只在 `-allow-webpage=true` 的网页服务块内解析和传递，绝不注入卡片渲染 `Service`。
+- 上游代理是部署者显式选择的信任边界；若上游代理本身被恶意控制，远端 DNS 解析结果可能被导向内网。因此本能力不承诺防御被攻陷的上游代理，只保证本地双端不会把私网/内网字面量与主机名送进该代理，也不会因启用代理而放宽任何既有 SSRF 规则。
+
 ### 4. SDK 与插件边界
 
 - 新增 `sdk.CapabilityWebpage = "webpage"`、`sdk.WebpageInspector`、`WebpageRequest/Options/Result`、`WebpageMode` 与 `ErrWebpageUnavailable/Disabled/Blocked/TooLarge`。

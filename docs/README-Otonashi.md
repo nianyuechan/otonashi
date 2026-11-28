@@ -46,7 +46,9 @@ Copy-Item config.example.yaml config.yaml
 
 ### 网页检查双切片（`plugins/webpage` 与 `plugins/webpage.auto`）
 
-`plugins.settings.webpage` 独立配置，默认 `enabled: false`、`master_only: true`。开启后注册三组命令：`#网页截图 <url>`、`#解析网页 <url>`、`#http状态` / `#http状态查询 <url>`。`#解析网页` 先走插件内标准库静态 HTTP 提取（2 MiB 响应上限、逐跳重定向校验、DNS 全地址校验与固定 IP 拨号），遇到 SPA 特征或静态请求失败再升级到 `go-render` 浏览器；`always_browser_on_parse: true` 可跳过静态路径。截图与浏览器解析需要 go-render 启动参数 `-allow-webpage=true`，否则返回明确禁用提示。`allow_private_hosts` 只影响插件静态路径，浏览器路径始终受 go-render 公网 SSRF 策略约束；生产默认 `false`。截图沿用 8 MiB 上限，超限只回文字。`screenshot_timeout_seconds` 默认 15、`max_text_runes` 默认 1500。
+`plugins.settings.webpage` 独立配置，默认 `enabled: false`、`master_only: true`。开启后注册三组命令：`#网页截图 <url>`、`#解析网页 <url>`、`#http状态` / `#http状态查询 <url>`。`#解析网页` 先走插件内标准库静态 HTTP 提取（2 MiB 响应上限、8 秒静态子超时、逐跳重定向校验、DNS 全地址校验与固定 IP 拨号），遇到 SPA 特征或静态请求失败再升级到 `go-render` 浏览器；`always_browser_on_parse: true` 可跳过静态路径。静态解析与纯 HTTP 状态在浏览器路径使用 `dom_content_loaded`，截图与 `both` 仍等待 `load`，避免正文提取被完整资源加载拖死。截图与浏览器解析需要 go-render 启动参数 `-allow-webpage=true`，否则返回明确禁用提示。`allow_private_hosts` 只影响插件静态路径，浏览器路径始终受 go-render 公网 SSRF 策略约束；生产默认 `false`。截图沿用 8 MiB 上限，超限只回文字。`screenshot_timeout_seconds` 默认 15、`max_text_runes` 默认 1500。
+
+`plugins.settings.webpage` 与 `["webpage.auto"]` 均支持 `proxy_url`，默认空字符串关闭。需要经本机 Clash Verge 等本地 HTTP 代理出站时填 `http://127.0.0.1:7897`，并同步给 go-render 加 `-webpage-proxy http://127.0.0.1:7897`；插件静态路径复用该代理的受控 `http.Client`，仍逐跳校验域名、端口与内网主机名。畸形代理值 fail-closed，不退化直连。
 
 `plugins.settings["webpage.auto"]` 是同一 webpage 包内的独立插件切片（`AutoPluginID = "webpage.auto"`、`AutoPriority = 5100`），默认 `enabled: false`；它与显式切片共享同一套 SSRF 策略、静态抓取、浏览器解析、格式化与截图尺寸校验，但拥有独立的生命周期、冷却和去重状态。开启后不需要命令前缀：从各 text 段拼接的整条消息中取首个 `http/https` 链接（只处理 text 段，忽略图片 JSON），按空白、ASCII `<>"'` 与中文全角标点划界，剥离 URL 尾部零散标点并按配平规则保留成对括号。`mode` 只接受 `extract` / `screenshot` / `both`，默认 `extract`；`cooldown_seconds` 默认 15（按账号+群+用户），`dedup_seconds` 默认 60（同群+规范化 URL，去 fragment，0 关闭），主人与普通成员共用去重。`reply_errors` 默认 `false`，网络失败、404/403、非 HTML、私网/域名拦截全部静默；开启后才对合法 URL 的超时、状态码或域名拦截发一句简短失败提示。域名、私网、大小与模式配置异常一律 fail-closed，不放行。
 

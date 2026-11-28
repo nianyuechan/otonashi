@@ -53,6 +53,8 @@ func TestDefaultsMatchOriginal(t *testing.T) {
 			return "true"
 		case "OTONASHI_RENDER_ALLOW_WEBPAGE":
 			return "true"
+		case "OTONASHI_RENDER_WEBPAGE_PROXY":
+			return "http://127.0.0.1:7897"
 		default:
 			return ""
 		}
@@ -71,6 +73,9 @@ func TestDefaultsMatchOriginal(t *testing.T) {
 	}
 	if !gotEnv.AllowWebpage {
 		t.Fatal("AllowWebpage default = false, want env OTONASHI_RENDER_ALLOW_WEBPAGE=true to enable it")
+	}
+	if gotEnv.WebpageProxy != "http://127.0.0.1:7897" {
+		t.Fatalf("WebpageProxy default = %q, want env OTONASHI_RENDER_WEBPAGE_PROXY value", gotEnv.WebpageProxy)
 	}
 	if Defaults(func(key string) string {
 		if key == "OTONASHI_RENDER_ALLOW_NETWORK" {
@@ -119,6 +124,7 @@ func TestParseFlagsAcceptsExplicitOverrides(t *testing.T) {
 		"-webpage-concurrency", "2",
 		"-webpage-queue-size", "5",
 		"-webpage-allow-ports", "443,8443",
+		"-webpage-proxy", "http://127.0.0.1:7897",
 	}
 	cfg, err := ParseFlags(args, func(string) string { return "" })
 	if err != nil {
@@ -128,12 +134,34 @@ func TestParseFlagsAcceptsExplicitOverrides(t *testing.T) {
 		cfg.MaxTimeout != 10*time.Second || cfg.BrowserStartTimeout != 5*time.Second ||
 		cfg.BodyLimit != 2048 || cfg.ShutdownTimeout != 7*time.Second ||
 		cfg.AuthToken != "cli-token" || !cfg.AllowNetwork || !cfg.AllowWebpage ||
-		cfg.WebpageConcurrency != 2 || cfg.WebpageQueueSize != 5 || cfg.WebpageAllowedPorts != "443,8443" {
+		cfg.WebpageConcurrency != 2 || cfg.WebpageQueueSize != 5 || cfg.WebpageAllowedPorts != "443,8443" ||
+		cfg.WebpageProxy != "http://127.0.0.1:7897" {
 		t.Fatalf("explicit overrides not applied: %+v", cfg)
 	}
 	ports, err := cfg.WebpagePorts()
 	if err != nil || len(ports) != 2 || ports[0] != 443 || ports[1] != 8443 {
 		t.Fatalf("WebpagePorts() = %v, %v", ports, err)
+	}
+}
+
+func TestWebpageProxyDefaultsToDisabled(t *testing.T) {
+	if got := Defaults(func(string) string { return "" }).WebpageProxy; got != "" {
+		t.Fatalf("WebpageProxy default = %q, want empty (disabled)", got)
+	}
+}
+
+func TestValidateProxyErrorRedactsCredentials(t *testing.T) {
+	cfg := Defaults(chromiumEnv)
+	cfg.WebpageProxy = "http://user:s3cret@127.0.0.1:0"
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("invalid proxy with credentials was accepted")
+	}
+	if strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("validation error leaked proxy password: %v", err)
+	}
+	if !strings.Contains(err.Error(), "webpage-proxy") {
+		t.Fatalf("validation error lost flag name: %v", err)
 	}
 }
 
@@ -253,6 +281,54 @@ func TestValidateRejectsEachInvalidField(t *testing.T) {
 			expected: "between 1 and 65535",
 			got:      `"443,abc"`,
 		},
+		{
+			name:     "webpage proxy surrounding whitespace",
+			mutate:   func(c *Config) { c.WebpageProxy = " http://127.0.0.1:7897" },
+			flagName: "webpage-proxy",
+			reason:   "surrounding whitespace",
+			expected: "must not contain surrounding whitespace",
+			got:      `" http://127.0.0.1:7897"`,
+		},
+		{
+			name:     "webpage proxy control character",
+			mutate:   func(c *Config) { c.WebpageProxy = "http://127.0.0.1:7897/\x01" },
+			flagName: "webpage-proxy",
+			reason:   "control characters",
+			expected: "must not contain control characters",
+			got:      `"http://127.0.0.1:7897/`,
+		},
+		{
+			name:     "webpage proxy non-http scheme",
+			mutate:   func(c *Config) { c.WebpageProxy = "socks5://127.0.0.1:7897" },
+			flagName: "webpage-proxy",
+			reason:   "must use http or https",
+			expected: "http",
+			got:      `"socks5://127.0.0.1:7897"`,
+		},
+		{
+			name:     "webpage proxy missing hostname",
+			mutate:   func(c *Config) { c.WebpageProxy = "http://" },
+			flagName: "webpage-proxy",
+			reason:   "absolute http or https URL with a host",
+			expected: "http",
+			got:      `"http://"`,
+		},
+		{
+			name:     "webpage proxy invalid port",
+			mutate:   func(c *Config) { c.WebpageProxy = "http://127.0.0.1:0" },
+			flagName: "webpage-proxy",
+			reason:   "proxy port must be between 1 and 65535",
+			expected: "between 1 and 65535",
+			got:      `"http://127.0.0.1:0"`,
+		},
+		{
+			name:     "webpage proxy fragment",
+			mutate:   func(c *Config) { c.WebpageProxy = "http://127.0.0.1:7897/#clash" },
+			flagName: "webpage-proxy",
+			reason:   "must not contain a fragment",
+			expected: "http",
+			got:      `"http://127.0.0.1:7897/#clash"`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -346,6 +422,9 @@ func TestConfigMatchesREADME(t *testing.T) {
 	}
 	if row, ok := rows["allow-webpage"]; !ok || !strings.Contains(row, "OTONASHI_RENDER_ALLOW_WEBPAGE") {
 		t.Fatalf("README allow-webpage 行未指向 OTONASHI_RENDER_ALLOW_WEBPAGE: %q", row)
+	}
+	if row, ok := rows["webpage-proxy"]; !ok || !strings.Contains(row, "OTONASHI_RENDER_WEBPAGE_PROXY") {
+		t.Fatalf("README webpage-proxy 行未指向 OTONASHI_RENDER_WEBPAGE_PROXY: %q", row)
 	}
 
 	// 反向守卫：代码注册的每个 flag 都必须出现在 README 表中。

@@ -112,8 +112,8 @@ func (p *autoPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Res
 	if c.Commands != nil && c.Commands.ClaimsHigherPriority(eventText(c.Event)) {
 		return sdk.Next, nil
 	}
-	if config.DomainPolicyErr != nil || config.ModeErr != nil {
-		if config.ReplyErrors {
+	if config.DomainPolicyErr != nil || config.ModeErr != nil || config.ProxyConfigErr != nil {
+		if config.ReplyErrors || config.ProxyConfigErr != nil {
 			return p.replyText(ctx, c, msgBadAutoCfg)
 		}
 		return sdk.Next, nil
@@ -128,11 +128,16 @@ func (p *autoPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Res
 		return p.failure(ctx, c, config, targetErrorText(err))
 	}
 	canonical := canonicalURL(parsed)
-	if !p.limiter.allow(p.core.now(),
-		rateEntry{key: "cooldown:" + autoCooldownKey(c), window: config.Cooldown},
-		rateEntry{key: "dedup:" + autoDedupKey(c, canonical), window: config.Dedup}) {
+	now := p.core.now()
+	cooldown := rateEntry{key: "cooldown:" + autoCooldownKey(c), window: config.Cooldown}
+	dedup := rateEntry{key: "dedup:" + autoDedupKey(c, canonical), window: config.Dedup}
+	if !p.limiter.check(now, cooldown, dedup) {
 		return sdk.Next, nil
 	}
+	// The user cooldown is consumed before execution to prevent retry storms;
+	// the group URL deduplication is only recorded after a successful reply so a
+	// timeout or 503 cannot suppress the next useful attempt for 60 seconds.
+	p.limiter.record(now, cooldown)
 	segments, err := p.execute(ctx, c, config, parsed.String())
 	if err != nil {
 		return p.failure(ctx, c, config, autoErrorText(err))
@@ -140,7 +145,11 @@ func (p *autoPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Res
 	if len(segments) == 0 {
 		return sdk.Next, nil
 	}
-	return p.reply(ctx, c, segments...)
+	result, replyErr := p.reply(ctx, c, segments...)
+	if replyErr == nil {
+		p.limiter.record(p.core.now(), dedup)
+	}
+	return result, replyErr
 }
 
 func (p *autoPlugin) execute(ctx context.Context, c *sdk.Context, config autoSettings, raw string) ([]sdk.Segment, error) {
