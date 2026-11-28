@@ -178,13 +178,13 @@ func (f *helpRenderFlows) finish(key string, flight *helpRenderFlight, image []b
 		flight.text = text
 		flight.err = err
 		flight.finished = true
-		close(flight.done)
 		// The result is published and this flight's render has already
 		// returned (a cache hit never started one), so its child context has
-		// no remaining consumer. Cancel it now instead of leaving it
-		// registered on the lifetime context until Stop. cancel is idempotent
+		// no remaining consumer. Cancel before waking waiters so a completion
+		// observer always sees the released context. cancel is idempotent
 		// with leave and close.
 		flight.cancel()
+		close(flight.done)
 	})
 	return cacheable
 }
