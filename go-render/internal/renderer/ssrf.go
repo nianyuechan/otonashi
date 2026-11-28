@@ -274,15 +274,14 @@ func newSSRFProxy(policy NetworkPolicy) (*ssrfProxy, error) {
 		ResponseHeaderTimeout: 20 * time.Second,
 	}
 	proxy := &ssrfProxy{listener: listener, policy: policy}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
 			proxy.handleConnect(w, r)
 			return
 		}
 		proxy.handleHTTP(w, r, transport)
 	})
-	proxy.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	proxy.server = &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = proxy.server.Serve(listener) }()
 	return proxy, nil
 }

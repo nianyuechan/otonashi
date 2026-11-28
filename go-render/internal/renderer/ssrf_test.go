@@ -2,6 +2,7 @@ package renderer
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -161,4 +162,39 @@ func TestSSRFProxyAllowsOnlyPolicyTargetsAndRevalidatesRedirects(t *testing.T) {
 			t.Fatalf("metadata redirect status = %d, want 403 from revalidation", second.StatusCode)
 		}
 	})
+}
+
+func TestSSRFProxyAllowsHTTPSConnectTunnel(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("connect-ok"))
+	}))
+	defer server.Close()
+	parsed, _ := url.Parse(server.URL)
+	port, _ := strconv.Atoi(parsed.Port())
+
+	proxy, err := newSSRFProxy(NetworkPolicy{
+		AllowedPorts:     map[int]bool{port: true},
+		AllowPrivateHost: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Close()
+	proxyURL, _ := url.Parse(proxy.proxyURL())
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			Proxy:           http.ProxyURL(proxyURL),
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // test-local certificate
+		},
+	}
+	response, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatalf("HTTPS CONNECT through proxy: %v", err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusOK || string(body) != "connect-ok" {
+		t.Fatalf("HTTPS CONNECT response = %d %q", response.StatusCode, body)
+	}
 }
