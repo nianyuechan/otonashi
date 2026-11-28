@@ -58,9 +58,40 @@ func main() {
 	}
 	cancelStart()
 
+	var webpageService *renderer.WebpageService
+	if cfg.AllowWebpage {
+		ports, err := cfg.WebpagePorts()
+		if err != nil {
+			logger.Error("invalid webpage port list", "error", err)
+			os.Exit(2)
+		}
+		webpageService = renderer.NewWebpageService(context.Background(), renderer.WebpageServiceConfig{
+			ChromiumPath: cfg.Chromium,
+			Concurrency:  cfg.WebpageConcurrency,
+			QueueSize:    cfg.WebpageQueueSize,
+			MaxTimeout:   cfg.MaxTimeout,
+			StartTimeout: cfg.BrowserStartTimeout,
+			AllowedPorts: ports,
+		})
+		if err := webpageService.Start(); err != nil {
+			logger.Error("webpage service startup failed", "error", err)
+			_ = webpageService.Close()
+			os.Exit(1)
+		}
+		defer func() { _ = webpageService.Close() }()
+		logger.Info("webpage inspection pool started", "concurrency", cfg.WebpageConcurrency, "queue_size", cfg.WebpageQueueSize)
+	}
+
 	server := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           httpapi.NewHandler(service, httpapi.Config{MaxTimeout: cfg.MaxTimeout, BodyLimit: cfg.BodyLimit, AuthToken: cfg.AuthToken, Logger: logger, Registry: registry}),
+		Addr: cfg.Addr,
+		Handler: httpapi.NewHandler(service, httpapi.Config{
+			MaxTimeout: cfg.MaxTimeout,
+			BodyLimit:  cfg.BodyLimit,
+			AuthToken:  cfg.AuthToken,
+			Logger:     logger,
+			Registry:   registry,
+			Webpage:    webpageService,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
@@ -83,9 +114,13 @@ func main() {
 	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancelShutdown()
 	shutdownErr := server.Shutdown(shutdownCtx)
+	var webpageCloseErr error
+	if webpageService != nil {
+		webpageCloseErr = webpageService.Close()
+	}
 	closeErr := service.Close(shutdownCtx)
-	if shutdownErr != nil || closeErr != nil || (serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed)) {
-		logger.Error("renderer stopped with errors", "http_shutdown_error", shutdownErr, "service_close_error", closeErr, "serve_error", serveErr)
+	if shutdownErr != nil || closeErr != nil || webpageCloseErr != nil || (serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed)) {
+		logger.Error("renderer stopped with errors", "http_shutdown_error", shutdownErr, "webpage_close_error", webpageCloseErr, "service_close_error", closeErr, "serve_error", serveErr)
 		os.Exit(1)
 	}
 	logger.Info("renderer stopped")

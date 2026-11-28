@@ -31,6 +31,10 @@ func TestDefaultsMatchOriginal(t *testing.T) {
 		BrowserStartTimeout: 20 * time.Second,
 		BodyLimit:           4 << 20,
 		ShutdownTimeout:     15 * time.Second,
+		AllowWebpage:        false,
+		WebpageConcurrency:  1,
+		WebpageQueueSize:    8,
+		WebpageAllowedPorts: "80,443",
 	}
 	if got != want {
 		t.Fatalf("Defaults() = %+v, want %+v", got, want)
@@ -46,6 +50,8 @@ func TestDefaultsMatchOriginal(t *testing.T) {
 		case "OTONASHI_RENDER_AUTH_TOKEN":
 			return "env-token"
 		case "OTONASHI_RENDER_ALLOW_NETWORK":
+			return "true"
+		case "OTONASHI_RENDER_ALLOW_WEBPAGE":
 			return "true"
 		default:
 			return ""
@@ -63,6 +69,9 @@ func TestDefaultsMatchOriginal(t *testing.T) {
 	if !gotEnv.AllowNetwork {
 		t.Fatal("AllowNetwork default = false, want env OTONASHI_RENDER_ALLOW_NETWORK=true to enable it")
 	}
+	if !gotEnv.AllowWebpage {
+		t.Fatal("AllowWebpage default = false, want env OTONASHI_RENDER_ALLOW_WEBPAGE=true to enable it")
+	}
 	if Defaults(func(key string) string {
 		if key == "OTONASHI_RENDER_ALLOW_NETWORK" {
 			return "typo"
@@ -70,6 +79,14 @@ func TestDefaultsMatchOriginal(t *testing.T) {
 		return ""
 	}).AllowNetwork {
 		t.Fatal("AllowNetwork accepted an unrecognized environment value")
+	}
+	if Defaults(func(key string) string {
+		if key == "OTONASHI_RENDER_ALLOW_WEBPAGE" {
+			return "typo"
+		}
+		return ""
+	}).AllowWebpage {
+		t.Fatal("AllowWebpage accepted an unrecognized environment value")
 	}
 }
 
@@ -98,6 +115,10 @@ func TestParseFlagsAcceptsExplicitOverrides(t *testing.T) {
 		"-shutdown-timeout", "7s",
 		"-auth-token", "cli-token",
 		"-allow-network",
+		"-allow-webpage",
+		"-webpage-concurrency", "2",
+		"-webpage-queue-size", "5",
+		"-webpage-allow-ports", "443,8443",
 	}
 	cfg, err := ParseFlags(args, func(string) string { return "" })
 	if err != nil {
@@ -106,8 +127,13 @@ func TestParseFlagsAcceptsExplicitOverrides(t *testing.T) {
 	if cfg.Addr != "127.0.0.1:18080" || cfg.Concurrency != 3 || cfg.QueueSize != 4 ||
 		cfg.MaxTimeout != 10*time.Second || cfg.BrowserStartTimeout != 5*time.Second ||
 		cfg.BodyLimit != 2048 || cfg.ShutdownTimeout != 7*time.Second ||
-		cfg.AuthToken != "cli-token" || !cfg.AllowNetwork {
+		cfg.AuthToken != "cli-token" || !cfg.AllowNetwork || !cfg.AllowWebpage ||
+		cfg.WebpageConcurrency != 2 || cfg.WebpageQueueSize != 5 || cfg.WebpageAllowedPorts != "443,8443" {
 		t.Fatalf("explicit overrides not applied: %+v", cfg)
+	}
+	ports, err := cfg.WebpagePorts()
+	if err != nil || len(ports) != 2 || ports[0] != 443 || ports[1] != 8443 {
+		t.Fatalf("WebpagePorts() = %v, %v", ports, err)
 	}
 }
 
@@ -203,6 +229,30 @@ func TestValidateRejectsEachInvalidField(t *testing.T) {
 			expected: "single-line bearer token",
 			got:      `"line1\nline2"`,
 		},
+		{
+			name:     "webpage concurrency zero",
+			mutate:   func(c *Config) { c.WebpageConcurrency = 0 },
+			flagName: "webpage-concurrency",
+			reason:   "must be > 0",
+			expected: "positive integer",
+			got:      "got 0",
+		},
+		{
+			name:     "webpage queue size negative",
+			mutate:   func(c *Config) { c.WebpageQueueSize = -1 },
+			flagName: "webpage-queue-size",
+			reason:   "must be >= 0",
+			expected: "non-negative integer",
+			got:      "got -1",
+		},
+		{
+			name:     "webpage ports malformed",
+			mutate:   func(c *Config) { c.WebpageAllowedPorts = "443,abc" },
+			flagName: "webpage-allow-ports",
+			reason:   "must be an integer between 1 and 65535",
+			expected: "between 1 and 65535",
+			got:      `"443,abc"`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -250,6 +300,9 @@ func TestConfigMatchesREADME(t *testing.T) {
 		"browser-start-timeout": base.BrowserStartTimeout.String(),
 		"body-limit":            strconv.FormatInt(base.BodyLimit, 10),
 		"shutdown-timeout":      base.ShutdownTimeout.String(),
+		"webpage-concurrency":   strconv.Itoa(base.WebpageConcurrency),
+		"webpage-queue-size":    strconv.Itoa(base.WebpageQueueSize),
+		"webpage-allow-ports":   base.WebpageAllowedPorts,
 	}
 
 	rows := map[string]string{}
@@ -290,6 +343,9 @@ func TestConfigMatchesREADME(t *testing.T) {
 	}
 	if row, ok := rows["allow-network"]; !ok || !strings.Contains(row, "OTONASHI_RENDER_ALLOW_NETWORK") {
 		t.Fatalf("README allow-network 行未指向 OTONASHI_RENDER_ALLOW_NETWORK: %q", row)
+	}
+	if row, ok := rows["allow-webpage"]; !ok || !strings.Contains(row, "OTONASHI_RENDER_ALLOW_WEBPAGE") {
+		t.Fatalf("README allow-webpage 行未指向 OTONASHI_RENDER_ALLOW_WEBPAGE: %q", row)
 	}
 
 	// 反向守卫：代码注册的每个 flag 都必须出现在 README 表中。

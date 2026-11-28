@@ -9,7 +9,7 @@
 | 位置 | 内容 | 入口 |
 |---|---|---|
 | `docs/*.md` | 计划、基线、审查、两个 README 的归档 | 本文件 §3 |
-| `docs/adr/` | 架构决策记录 0001–0012（固定结构：状态/背景/决定/后果/备选方案） | `docs/adr/` |
+| `docs/adr/` | 架构决策记录 0001–0013（固定结构：状态/背景/决定/后果/备选方案） | `docs/adr/` |
 | `docs/evidence/` | 文档结论的可复核快照（21 个文件，单文件 ≤ 50MB） | `docs/evidence-index.md` §2 |
 | `docs/evidence-index.md` | 归档清单、未归档清单、按 HEAD 取回与复算方法、归档选择规则 | — |
 | `docs/evidence-conventions.md` | 结果/日志命名、进库口径、Fast/Full 门禁、评审清单 | — |
@@ -30,6 +30,7 @@
 | `docs/adr/0010-plugin-renderer-contract-and-builtin-mounting.md` | 公开 `sdk.Renderer` 与 `scopedRenderer` 三层门控、`MaxRenderImageBytes`、内置业务插件默认装配与 `DisableBuiltinPlugins` 的 bench 纯净约定（M4 B2 前置批次） |
 | `docs/adr/0011-optional-group-member-list-query.md` | 群成员列表为什么作为可选 `GroupMemberLister` 而不是给稳定 `Querier` 加方法；门控顺序、空数组/损坏响应与切片隔离（M4 B3 前置） |
 | `docs/adr/0012-reverse-websocket-forward-and-poke.md` | OneBot v11 反向 WS 服务端、账号路由、合并转发与主动戳一戳的线格式和稳定边界（1.0 收口） |
+| `docs/adr/0013-webpage-inspection-and-ssrf-isolation.md` | 通用网页截图/正文解析为什么走独立 `POST /v1/webpage`、独立浏览器池与进程级 SSRF 代理，以及阻断集合和 SDK 扩展边界（路线 1） |
 | `docs/result-schema-v1.md` | `bench` 结果 v1 历史契约（`docs/evidence/` 中的旧结果口径） |
 | `docs/result-schema-v2.md` | `bench` 结果 v2 契约：开环口径、新增字段、分母完整性规则 |
 | `docs/evidence-index.md` | 证据索引：哪些进 `docs/evidence/`、哪些只留本机、怎么按 HEAD 取回 |

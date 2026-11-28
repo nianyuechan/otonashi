@@ -1,0 +1,93 @@
+# ADR 0013：通用网页截图/正文解析与独立 SSRF 隔离
+
+- 状态：已采纳（2026-11-28，路线 1 Batch 0）
+- 相关代码：`go-render/pkg/render/api/webpage.go`、`go-render/internal/renderer/ssrf.go`、`go-render/internal/renderer/webpage.go`、`go-render/internal/httpapi/handler.go`、`go-render/cmd/renderer/config.go`、`Otonashi/pkg/plugin/sdk/webpage.go`、`Otonashi/internal/render/client.go`、`Otonashi/internal/plugin/webpage.go`、`Otonashi/plugins/webpage/`
+- 相关测试：`go-render/pkg/render/api/webpage_test.go`、`go-render/internal/renderer/ssrf_test.go`、`go-render/internal/renderer/webpage_test.go`、`go-render/internal/httpapi/handler_test.go`、`go-render/cmd/renderer/config_test.go`、`Otonashi/pkg/plugin/sdk/webpage_test.go`、`Otonashi/pkg/plugin/sdk/stability_test.go`、`Otonashi/internal/render/webpage_test.go`、`Otonashi/internal/plugin/webpage_test.go`、`Otonashi/plugins/webpage/*_test.go`
+- 相关文档：`docs/plugin-development.md`、`docs/README-go-render.md`、`docs/README-Otonashi.md`
+- 取代关系：不取代 ADR 0006；ADR 0006 的默认 `POST /v1/render` egress sinkhole 语义保持不变
+
+## 背景
+
+既有 `POST /v1/render` 只接收 HTML，并把网络出站默认锁在 `egressSinkhole`：这是本地卡片模板的安全默认，不能为了网页抓取而放宽。另一方面，用户需要 `#网页截图`、`#解析网页` 与 `#http状态`，这些能力必须访问任意公网 http/https 目标，天然带有 SSRF、DNS rebinding、30x 跳转内网、浏览器资源泄漏与超大图片等风险。若把网页抓取塞进 `POST /v1/render`，就会迫使卡片渲染池获得外网能力，破坏 ADR 0006 的隔离边界。
+
+因此新增一条独立的网页检查链路：独立配置开关、独立端点、独立浏览器池与独立 SSRF 策略；SDK 也以新增能力与新增接口扩展，不修改稳定的 `sdk.Renderer`。
+
+## 决定
+
+### 1. 独立端点与默认关闭
+
+- `go-render` 新增 `POST /v1/webpage`，始终接入既有 `h.requireAuth(...)` Bearer 鉴权中间件。未配置 `-auth-token` 时与现有部署一致为免鉴权；配置后该端点与 `/v1/render` 使用同一 token 校验。
+- 新增 `-allow-webpage` / `OTONASHI_RENDER_ALLOW_WEBPAGE`，默认 `false`。为 `false` 时不创建外网浏览器实例、不启动网页代理；端点返回 `webpage_disabled`（HTTP 503），而不是 500。
+- `POST /v1/render`、`-allow-network` 与 `egressSinkhole` 的默认策略一字不改。网页能力不使用卡片浏览器池，也不借用 `-allow-network`。
+- `/healthz` 保持纯进程存活；`/readyz` 仍只报告卡片渲染池。网页池未开启或网页池单独不可用都不改变既有就绪语义，避免未启用网页功能的部署被探针误杀。
+
+### 2. `POST /v1/webpage` 契约
+
+请求：
+
+```json
+{
+  "url": "https://example.com/article",
+  "mode": "both",
+  "options": {
+    "width": 1280,
+    "height": 900,
+    "device_scale_factor": 1,
+    "timeout_ms": 15000,
+    "wait_until": "load",
+    "max_text_runes": 6000
+  }
+}
+```
+
+- `mode`：`extract`（默认，只要正文/元信息）、`screenshot`、`both`。
+- `url`：≤2048 字节；必须含 host；仅 `http`/`https`；禁止 URL 内嵌 `userinfo`；端口必须在部署白名单内（默认 `80,443`）。
+- `width`：1–4096；`height`：1–4096（截图高度上限 4096）。默认 1280×900。
+- `timeout_ms`：>0，且不超过服务端 `-max-timeout`；默认 15000。
+- `wait_until`：`load`、`dom_content_loaded`、`network_idle` 三者之一；不支持卡片专用的 `document_stable`。
+- `max_text_runes`：0 表示默认 6000，上限 20000；正文超限时截断并在响应中标记 `text_truncated=true`。
+
+响应为 JSON，含 `url`、`final_url`、`title`、`description`、`keywords`、`text`、`text_truncated`、`status_code`、`redirects` 与可选 `screenshot`（PNG 的 base64 JSON 字段）。错误码沿用 `api.Error`，新增 `webpage_disabled`、`webpage_blocked`、`webpage_too_large`。
+
+### 3. 独立浏览器池与 SSRF 双层策略
+
+`WebpageService` 只在 `-allow-webpage=true` 时创建；默认并发 1、队列 8，独立于卡片 `Service`。浏览器实例由独立进程参数启动，不复用卡片浏览器。
+
+每次请求：
+
+1. 先从浏览器进程级 HTTP/CONNECT 代理出站；代理对每个 HTTP 请求与 CONNECT 目标调用同一个 `NetworkPolicy`。
+2. 解析域名后校验**所有**返回地址；只要有一个落在阻断集合就拒绝，防止“一个公网 A 记录 + 一个内网 A 记录”的混拨。
+3. `net.Dialer` 只拨号已校验的具体 IP，而不是再次按域名解析，关闭 DNS rebinding 的时间窗；`Dialer.Control` 在真正建连时再次检查对端地址。
+4. CDP `Fetch.enable` 对页内子请求做第二层判定：除 `http/https` 与 `data/about/blob` 外一律失败；`extract` 模式额外按资源类型屏蔽 `image`/`font`/`media`，减少无关流量与时间。
+5. 每次请求使用独立临时匿名 `BrowserContext`（`chromedp.WithNewBrowserContext`，`DisposeOnDetach`），`defer` 取消目标并释放上下文；请求结束不残留页面或 Cookie。
+6. 302/301 等跳转由浏览器重新发起，因此每一跳都会经过代理与 DNS/端口校验；不存在“只校验首跳”的绕过。
+
+阻断集合：非 `http`/`https`、userinfo、非白名单端口、loopback（`127.0.0.0/8`、`::1`）、RFC1918（`10/8`、`172.16/12`、`192.168/16`）、链路本地/云元数据（`169.254/16`、`fe80::/10`）、CGNAT（`100.64/10`）、ULA（`fc00::/7`）、组播（`224/4`、`ff00::/8`）、未指定地址（`0.0.0.0`、`::`），以及 IPv4-mapped IPv6 解包后的同一组地址。另拒绝文档/保留/基准网段（`192.0.2/24`、`198.51.100/24`、`203.0.113/24`、`198.18/15`、`240/4` 等），避免把测试网或保留地址当作公网目标。生产路径没有“允许私网”开关；仅测试构造函数可注入 `AllowPrivateForTests` 以访问 `httptest` 回环夹具。
+
+### 4. SDK 与插件边界
+
+- 新增 `sdk.CapabilityWebpage = "webpage"`、`sdk.WebpageInspector`、`WebpageRequest/Options/Result`、`WebpageMode` 与 `ErrWebpageUnavailable/Disabled/Blocked/TooLarge`。
+- `sdk.Context.Webpage` 与 `sdk.TaskContext.Webpage` 始终为非 nil 门面，三层门控顺序为运行代次 → `CapabilityWebpage` → 后端注入；门面深拷贝截图字节，并复用 `sdk.MaxRenderImageBytes` 拒绝超限图片。
+- 现有 `sdk.Renderer` 接口不新增方法、不改字段，所有既有插件继续编译；新能力不进入旧 `Renderer` 的语义。
+- `Otonashi/plugins/webpage` 仅依赖标准库、`sdk` 与 `pluginkit`，不 import 任何 `internal/*`，不新增第三方 Go 依赖；静态提取使用标准库实现，浏览器路径只经 `WebpageInspector`。
+- 插件配置 `plugins.settings["webpage"]` 的 `defaults`/`user`/`groups` 分层读取；`enabled=false`、`master_only=true` 是安全默认。`app.go` 仅在通用内置插件尾部挂载，不写插件 ID 特判或专用字段。
+
+## 后果
+
+- 默认部署行为不变：不开启 `-allow-webpage` 时不会多一个浏览器进程，卡片渲染仍完全离线，网页端点明确返回禁用。
+- 显式开启网页能力后，卡片池与网页池故障隔离：网页浏览器崩溃不影响卡片 `/readyz`；卡片池也不获得外网权限。
+- SSRF 策略在代理层统一执行，能覆盖主框架、子资源、重定向、Worker 普通 HTTP 请求；但 WebRTC/STUN、Direct Sockets、QUIC/WebTransport 等不走 HTTP 代理的通道仍不在证明范围，需网络层控制才能宣称全协议隔离。
+- 网页截图为视口截图，不会自动拼接整页，最大高度 4096；超过 8 MiB 的 PNG 由 SDK 门面拒绝，插件文本降级。
+- `#解析网页` 的 Go 静态路径与浏览器路径使用同一套阻断地址集合；`#http状态` 最多 5 跳，每跳重新校验，不发起 Chromium。
+
+## 备选方案与被否原因
+
+| 方案 | 为什么不用 |
+|---|---|
+| 复用 `POST /v1/render` 并打开 `-allow-network` | 直接把外网能力授予本地卡片模板，破坏 ADR 0006 的安全默认；无法区分“可信卡片”和“任意用户 URL”。 |
+| 只在 Go 侧校验 URL 后让浏览器自由访问 | DNS rebinding 与 30x 跳转会在校验后再次解析；必须有连接层与代理层校验。 |
+| 只靠 `Fetch` 拦截 | 主框架导航与部分 Worker 路径不经过页面级 Fetch；且无法锁定实际拨号 IP。 |
+| 只在 HTTP 客户端 `CheckRedirect` 校验 | 浏览器自行跟随跳转，插件/服务拿不到每一跳；必须让所有出站都经代理。 |
+| 每次请求新建整个浏览器进程 | 启动成本高、崩溃恢复复杂；独立浏览器进程复用 + 每请求临时 BrowserContext 已满足隔离与回收。 |
+| 把网页方法加到 `sdk.Renderer` | 破坏既有接口实现者；新增能力不会自动获得，且会让所有渲染插件暴露网页网络语义。 |
+| 允许生产配置打开私网 | 网页抓取的用户输入不可信，私网开关会成为内网探测入口；测试夹具走显式测试注入，不进入生产配置。 |

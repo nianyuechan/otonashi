@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,10 @@ type Config struct {
 	ShutdownTimeout     time.Duration
 	AuthToken           string
 	AllowNetwork        bool
+	AllowWebpage        bool
+	WebpageConcurrency  int
+	WebpageQueueSize    int
+	WebpageAllowedPorts string
 }
 
 // Defaults 返回不带任何命令行覆盖时的配置。Chromium 路径取自
@@ -36,7 +41,8 @@ type Config struct {
 // Validate 拒绝。PprofAddr 取自 OTONASHI_RENDER_PPROF_ADDR，默认空串（关闭）。
 // AuthToken 取自 OTONASHI_RENDER_AUTH_TOKEN，默认空串（不鉴权）。AllowNetwork
 // 取自 OTONASHI_RENDER_ALLOW_NETWORK，只有显式的 1/true/yes/on 才开启，其余
-// 值（包括拼写错误）保持安全的关闭状态。
+// 值（包括拼写错误）保持安全的关闭状态。AllowWebpage 同理取自
+// OTONASHI_RENDER_ALLOW_WEBPAGE，默认 false；它与 AllowNetwork 相互独立。
 func Defaults(env envLookup) Config {
 	if env == nil {
 		env = func(string) string { return "" }
@@ -54,6 +60,10 @@ func Defaults(env envLookup) Config {
 		ShutdownTimeout:     15 * time.Second,
 		AuthToken:           env("OTONASHI_RENDER_AUTH_TOKEN"),
 		AllowNetwork:        envFlag(env("OTONASHI_RENDER_ALLOW_NETWORK")),
+		AllowWebpage:        envFlag(env("OTONASHI_RENDER_ALLOW_WEBPAGE")),
+		WebpageConcurrency:  1,
+		WebpageQueueSize:    8,
+		WebpageAllowedPorts: "80,443",
 	}
 }
 
@@ -88,8 +98,12 @@ func (c *Config) registerFlags(fs flagBinder, base Config) {
 	fs.DurationVar(&c.BrowserStartTimeout, "browser-start-timeout", base.BrowserStartTimeout, "browser and page startup timeout")
 	fs.Int64Var(&c.BodyLimit, "body-limit", base.BodyLimit, "maximum JSON request body size in bytes")
 	fs.DurationVar(&c.ShutdownTimeout, "shutdown-timeout", base.ShutdownTimeout, "graceful shutdown timeout")
-	fs.StringVar(&c.AuthToken, "auth-token", base.AuthToken, "optional bearer token required by POST /v1/render (or OTONASHI_RENDER_AUTH_TOKEN); authentication is disabled when empty")
+	fs.StringVar(&c.AuthToken, "auth-token", base.AuthToken, "optional bearer token required by POST /v1/render and POST /v1/webpage (or OTONASHI_RENDER_AUTH_TOKEN); authentication is disabled when empty")
 	fs.BoolVar(&c.AllowNetwork, "allow-network", base.AllowNetwork, "allow page subresources to reach http(s)/ws(s) networks (or OTONASHI_RENDER_ALLOW_NETWORK); data/about/blob stay allowed, file and other schemes stay blocked")
+	fs.BoolVar(&c.AllowWebpage, "allow-webpage", base.AllowWebpage, "enable the independent POST /v1/webpage pool and external page egress (or OTONASHI_RENDER_ALLOW_WEBPAGE); disabled by default and does not affect /v1/render")
+	fs.IntVar(&c.WebpageConcurrency, "webpage-concurrency", base.WebpageConcurrency, "number of concurrent webpage inspections in the independent page pool")
+	fs.IntVar(&c.WebpageQueueSize, "webpage-queue-size", base.WebpageQueueSize, "maximum number of queued webpage inspections")
+	fs.StringVar(&c.WebpageAllowedPorts, "webpage-allow-ports", base.WebpageAllowedPorts, "comma-separated destination ports allowed for webpage navigation")
 }
 
 // ParseFlags 解析命令行参数并填充配置；解析失败或校验失败时返回错误。
@@ -141,8 +155,45 @@ func (c Config) Validate() error {
 	if c.AuthToken != "" && (strings.TrimSpace(c.AuthToken) != c.AuthToken || strings.ContainsAny(c.AuthToken, "\r\n")) {
 		errs = append(errs, fmt.Sprintf(`flag "auth-token": must not contain surrounding whitespace or line breaks, expected a single-line bearer token, got %q`, c.AuthToken))
 	}
+	if c.WebpageConcurrency <= 0 {
+		errs = append(errs, fmt.Sprintf(`flag "webpage-concurrency": must be > 0, expected a positive integer, got %d`, c.WebpageConcurrency))
+	}
+	if c.WebpageQueueSize < 0 {
+		errs = append(errs, fmt.Sprintf(`flag "webpage-queue-size": must be >= 0, expected a non-negative integer, got %d`, c.WebpageQueueSize))
+	}
+	if _, err := c.WebpagePorts(); err != nil {
+		errs = append(errs, fmt.Sprintf(`flag "webpage-allow-ports": %v, got %q`, err, c.WebpageAllowedPorts))
+	}
 	if len(errs) == 0 {
 		return nil
 	}
 	return errors.New(strings.Join(errs, "; "))
+}
+
+// WebpagePorts parses the destination port allowlist. The list is required
+// even when the webpage pool is disabled so a typo fails at startup instead
+// of surfacing only after someone enables the feature.
+func (c Config) WebpagePorts() ([]int, error) {
+	parts := strings.Split(c.WebpageAllowedPorts, ",")
+	ports := make([]int, 0, len(parts))
+	seen := make(map[int]bool, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, errors.New("must be a comma-separated list of ports")
+		}
+		port, err := strconv.Atoi(part)
+		if err != nil || port <= 0 || port > 65535 {
+			return nil, fmt.Errorf("port %q must be an integer between 1 and 65535", part)
+		}
+		if seen[port] {
+			continue
+		}
+		seen[port] = true
+		ports = append(ports, port)
+	}
+	if len(ports) == 0 {
+		return nil, errors.New("must contain at least one port")
+	}
+	return ports, nil
 }

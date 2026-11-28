@@ -68,8 +68,12 @@ go build -o renderer.exe ./cmd/renderer
 | `-browser-start-timeout` | `20s` | 每次浏览器或页面创建/恢复的超时 |
 | `-body-limit` | `4194304` | JSON 请求体上限，单位字节 |
 | `-shutdown-timeout` | `15s` | HTTP 与渲染服务优雅关闭总期限 |
-| `-auth-token` | 环境变量 `OTONASHI_RENDER_AUTH_TOKEN`（默认空，关闭） | 可选的共享 Bearer token；设置后 `POST /v1/render` 要求 `Authorization: Bearer <token>`，`/healthz` 与 `/metrics` 保持免鉴权 |
-| `-allow-network` | `false`（或环境变量 `OTONASHI_RENDER_ALLOW_NETWORK`） | 允许页面子资源访问 `http(s)`/`ws(s)`；默认关闭。`data:`/`about:`/`blob:` 始终放行，`file:` 与其他 scheme 始终阻止 |
+| `-auth-token` | 环境变量 `OTONASHI_RENDER_AUTH_TOKEN`（默认空，关闭） | 可选的共享 Bearer token；设置后 `POST /v1/render` 与 `POST /v1/webpage` 都要求 `Authorization: Bearer <token>`，`/healthz` 与 `/metrics` 保持免鉴权 |
+| `-allow-network` | `false`（或环境变量 `OTONASHI_RENDER_ALLOW_NETWORK`） | 允许页面子资源访问 `http(s)`/`ws(s)`；默认关闭。`data:`/`about:`/`blob:` 始终放行，`file:` 与其他 scheme 始终阻止；不适用于 `POST /v1/webpage` |
+| `-allow-webpage` | `false`（或环境变量 `OTONASHI_RENDER_ALLOW_WEBPAGE`） | 显式开启独立的 `POST /v1/webpage` 网页检查池与外网访问；关闭时不启动网页浏览器，端点返回 503 `webpage_disabled`。与 `-allow-network` 相互独立 |
+| `-webpage-concurrency` | `1` | 网页检查池的并发数，必须大于 0；与卡片渲染池的 `-concurrency` 完全独立 |
+| `-webpage-queue-size` | `8` | 网页检查的等待队列上限；0 表示不缓冲排队 |
+| `-webpage-allow-ports` | `80,443` | 网页导航允许的目标端口，逗号分隔；仅允许 1–65535，默认拒绝非标端口 |
 
 ### 并发、排队与超时语义
 

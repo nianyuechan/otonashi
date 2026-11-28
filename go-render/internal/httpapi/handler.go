@@ -21,6 +21,13 @@ type Renderer interface {
 	Render(context.Context, api.Request) ([]byte, error)
 }
 
+// WebpageRenderer is the optional, independent webpage inspection pool. A nil
+// implementation means the feature is administratively disabled; the endpoint
+// still exists and returns webpage_disabled rather than 404 or 500.
+type WebpageRenderer interface {
+	Inspect(context.Context, api.WebpageRequest) (api.WebpageResponse, error)
+}
+
 // readinessReporter is the optional pool surface behind GET /readyz. The
 // production render service implements it; a renderer without it is reported
 // as not ready rather than being assumed healthy.
@@ -34,10 +41,12 @@ type Config struct {
 	AuthToken  string
 	Logger     *slog.Logger
 	Registry   *prometheus.Registry
+	Webpage    WebpageRenderer
 }
 
 type handler struct {
 	renderer  Renderer
+	webpage   WebpageRenderer
 	maxTime   time.Duration
 	bodyLimit int64
 	authToken string
@@ -51,6 +60,7 @@ func NewHandler(renderer Renderer, cfg Config) http.Handler {
 	}
 	h := &handler{
 		renderer:  renderer,
+		webpage:   cfg.Webpage,
 		maxTime:   cfg.MaxTimeout,
 		bodyLimit: cfg.BodyLimit,
 		authToken: cfg.AuthToken,
@@ -58,6 +68,7 @@ func NewHandler(renderer Renderer, cfg Config) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/render", h.requireAuth(h.render))
+	mux.HandleFunc("POST /v1/webpage", h.requireAuth(h.webpageInspect))
 	// /healthz stays a pure liveness probe: it answers 200 even while Chromium
 	// is restarting, so an orchestrator does not restart a process that is
 	// merely not ready yet. /readyz is the traffic gate.
@@ -109,6 +120,55 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(image)
 }
 
+func (h *handler) webpageInspect(w http.ResponseWriter, r *http.Request) {
+	if h.webpage == nil {
+		writeWebpageError(w, &api.Error{Code: api.CodeWebpageDisabled, Message: "webpage inspection is disabled; start go-render with -allow-webpage"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, h.bodyLimit)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var req api.WebpageRequest
+	if err := decoder.Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeWebpageError(w, &api.Error{Code: api.CodeInvalidArgument, Message: "request body too large"})
+			return
+		}
+		writeWebpageError(w, &api.Error{Code: api.CodeInvalidArgument, Message: "invalid JSON request"})
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeWebpageError(w, &api.Error{Code: api.CodeInvalidArgument, Message: "request must contain one JSON object"})
+		return
+	}
+	if err := req.Validate(api.WebpageLimits{MaxTimeout: h.maxTime}); err != nil {
+		writeWebpageError(w, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(req.Options.TimeoutMS)*time.Millisecond)
+	defer cancel()
+	response, err := h.webpage.Inspect(ctx, req)
+	if err != nil {
+		var apiErr *api.Error
+		if !errors.As(err, &apiErr) {
+			h.logger.Error("webpage inspection failed", "error", err)
+			apiErr = &api.Error{Code: api.CodeUnavailable, Message: "webpage inspection failed"}
+		}
+		writeWebpageError(w, apiErr)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, response)
+}
+
+func writeWebpageError(w http.ResponseWriter, err *api.Error) {
+	if err.Code == api.CodeInternal {
+		err = &api.Error{Code: api.CodeInternal, Message: "webpage inspection failed"}
+	}
+	writeError(w, err)
+}
+
 // readyz serves the traffic readiness probe. It answers 503 whenever the pool
 // is unusable: the service is not accepting work, Chromium is not running, or
 // the renderer cannot report its state at all.
@@ -152,6 +212,12 @@ func writeError(w http.ResponseWriter, err *api.Error) {
 		status = http.StatusBadGateway
 	case api.CodeQueueFull:
 		status = http.StatusTooManyRequests
+	case api.CodeWebpageDisabled:
+		status = http.StatusServiceUnavailable
+	case api.CodeWebpageBlocked:
+		status = http.StatusForbidden
+	case api.CodeWebpageTooLarge:
+		status = http.StatusRequestEntityTooLarge
 	case api.CodeUnavailable:
 		status = http.StatusServiceUnavailable
 	case api.CodeInternal:

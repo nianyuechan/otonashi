@@ -1,0 +1,238 @@
+package renderer
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/fetch"
+	"github.com/chromedp/cdproto/network"
+
+	"github.com/nianyuechan/otonashi/go-render/pkg/render/api"
+)
+
+type fakeWebpageExecutor struct {
+	mu      sync.Mutex
+	calls   []api.WebpageRequest
+	respond func(context.Context, api.WebpageRequest) (api.WebpageResponse, error)
+	started chan struct{}
+	release chan struct{}
+	done    chan struct{}
+	closed  bool
+}
+
+func newFakeWebpageExecutor() *fakeWebpageExecutor {
+	return &fakeWebpageExecutor{started: make(chan struct{}, 8), release: make(chan struct{}), done: make(chan struct{})}
+}
+
+func (f *fakeWebpageExecutor) Inspect(ctx context.Context, req api.WebpageRequest) (api.WebpageResponse, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, req)
+	respond := f.respond
+	f.mu.Unlock()
+	if f.started != nil {
+		select {
+		case f.started <- struct{}{}:
+		default:
+		}
+	}
+	if respond != nil {
+		return respond(ctx, req)
+	}
+	select {
+	case <-f.release:
+	case <-ctx.Done():
+		return api.WebpageResponse{}, ctx.Err()
+	}
+	return api.WebpageResponse{URL: req.URL, FinalURL: req.URL, StatusCode: 200, Text: "fake"}, nil
+}
+
+func (f *fakeWebpageExecutor) Done() <-chan struct{} { return f.done }
+
+func (f *fakeWebpageExecutor) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.closed {
+		f.closed = true
+		close(f.done)
+	}
+	return nil
+}
+
+func startFakeWebpageService(t *testing.T, config WebpageServiceConfig, fake *fakeWebpageExecutor) *WebpageService {
+	t.Helper()
+	service := newWebpageService(context.Background(), config, func(context.Context, WebpageBrowserConfig) (WebpageExecutor, error) {
+		return fake, nil
+	})
+	if err := service.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	return service
+}
+
+func TestWebpageServiceRequiresStartAndValidatesPorts(t *testing.T) {
+	service := newWebpageService(context.Background(), WebpageServiceConfig{AllowedPorts: []int{8443}}, nil)
+	_, err := service.Inspect(context.Background(), api.WebpageRequest{URL: "https://example.com:8443/"})
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeUnavailable {
+		t.Fatalf("unstarted Inspect error = %v, want unavailable", err)
+	}
+
+	fake := newFakeWebpageExecutor()
+	close(fake.release)
+	service = startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{8443}}, fake)
+	_, err = service.Inspect(context.Background(), api.WebpageRequest{URL: "https://example.com/"})
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeInvalidArgument {
+		t.Fatalf("port-whitelist error = %v, want invalid_argument", err)
+	}
+	response, err := service.Inspect(context.Background(), api.WebpageRequest{URL: "https://example.com:8443/"})
+	if err != nil || response.StatusCode != 200 {
+		t.Fatalf("allowed request = %+v, %v", response, err)
+	}
+}
+
+func TestWebpageServiceRejectsOversizedScreenshot(t *testing.T) {
+	fake := newFakeWebpageExecutor()
+	fake.respond = func(_ context.Context, req api.WebpageRequest) (api.WebpageResponse, error) {
+		return api.WebpageResponse{Screenshot: make([]byte, maxWebpageScreenshotBytes+1)}, nil
+	}
+	service := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{443}}, fake)
+	_, err := service.Inspect(context.Background(), api.WebpageRequest{URL: "https://example.com/", Mode: api.ModeScreenshot})
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeWebpageTooLarge {
+		t.Fatalf("oversized screenshot error = %v, want webpage_too_large", err)
+	}
+}
+
+func TestWebpageServiceQueueFullAndTimeout(t *testing.T) {
+	fake := newFakeWebpageExecutor()
+	service := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{443}, Concurrency: 1, QueueSize: 1}, fake)
+	request := api.WebpageRequest{URL: "https://example.com/", Options: api.WebpageOptions{TimeoutMS: 10000}}
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := service.Inspect(context.Background(), request)
+		firstDone <- err
+	}()
+	select {
+	case <-fake.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not start the first request")
+	}
+	secondDone := make(chan error, 1)
+	go func() {
+		_, err := service.Inspect(context.Background(), request)
+		secondDone <- err
+	}()
+	// Give the second request time to occupy the single queue slot.
+	time.Sleep(20 * time.Millisecond)
+	_, err := service.Inspect(context.Background(), request)
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeQueueFull {
+		t.Fatalf("third request error = %v, want queue_full", err)
+	}
+	close(fake.release)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first request: %v", err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatalf("second request: %v", err)
+	}
+
+	fake2 := newFakeWebpageExecutor()
+	service2 := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{443}, Concurrency: 1, QueueSize: 1}, fake2)
+	timeoutRequest := api.WebpageRequest{URL: "https://example.com/", Options: api.WebpageOptions{TimeoutMS: 1}}
+	_, err = service2.Inspect(context.Background(), timeoutRequest)
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeTimeout {
+		t.Fatalf("timeout error = %v, want timeout", err)
+	}
+}
+
+func TestWebpageServiceBlocksLiteralPrivateTargets(t *testing.T) {
+	fake := newFakeWebpageExecutor()
+	close(fake.release)
+	service := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{80}}, fake)
+	_, err := service.Inspect(context.Background(), api.WebpageRequest{URL: "http://127.0.0.1/"})
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeWebpageBlocked {
+		t.Fatalf("loopback error = %v, want webpage_blocked", err)
+	}
+	fake.mu.Lock()
+	calls := len(fake.calls)
+	fake.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("blocked target reached executor %d times", calls)
+	}
+
+	fixtureFake := newFakeWebpageExecutor()
+	close(fixtureFake.release)
+	fixture := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{80}, AllowPrivateForTests: true}, fixtureFake)
+	if _, err := fixture.Inspect(context.Background(), api.WebpageRequest{URL: "http://127.0.0.1/"}); err != nil {
+		t.Fatalf("fixture loopback should be allowed: %v", err)
+	}
+}
+
+func TestWebpageProbeTracksRedirectChainAndBlockedHeader(t *testing.T) {
+	frame := cdp.FrameID("frame")
+	probe := newWebpageProbe(frame, "https://a.example/")
+	probe.recordRequest(&network.EventRequestWillBeSent{
+		FrameID: frame, Type: network.ResourceTypeDocument,
+		Request:          &network.Request{URL: "https://b.example/"},
+		RedirectResponse: &network.Response{URL: "https://a.example/"},
+	})
+	probe.recordResponse(&network.EventResponseReceived{
+		FrameID: frame, Type: network.ResourceTypeDocument,
+		Response: &network.Response{
+			URL: "https://b.example/final", Status: 200,
+			Headers: network.Headers{"X-Otonashi-SSRF-Blocked": "1"},
+		},
+	})
+	status, finalURL, redirects := probe.result("https://a.example/")
+	if status != 200 || finalURL != "https://b.example/final" {
+		t.Fatalf("status=%d final=%q", status, finalURL)
+	}
+	want := []string{"https://a.example/", "https://b.example/", "https://b.example/final"}
+	if len(redirects) != len(want) {
+		t.Fatalf("redirects = %v, want %v", redirects, want)
+	}
+	for index := range want {
+		if redirects[index] != want[index] {
+			t.Fatalf("redirects = %v, want %v", redirects, want)
+		}
+	}
+	if !probe.wasBlocked() {
+		t.Fatal("SSRF blocked response header was not recorded")
+	}
+}
+
+func TestWebpageRequestDecisionBlocksNonHTTPAndExtractAssets(t *testing.T) {
+	request := api.WebpageRequest{Mode: api.ModeExtract}
+	cases := []struct {
+		url      string
+		resource string
+		allowed  bool
+		block    bool
+	}{
+		{url: "https://example.com/a.png", resource: "Image", allowed: false, block: true},
+		{url: "https://example.com/a.css", resource: "Stylesheet", allowed: true},
+		{url: "data:image/png;base64,AA==", resource: "Image", allowed: true},
+		{url: "file:///etc/passwd", resource: "Other", allowed: false, block: false},
+		{url: "wss://example.com/socket", resource: "WebSocket", allowed: false, block: false},
+	}
+	for _, tc := range cases {
+		event := &fetch.EventRequestPaused{Request: &network.Request{URL: tc.url}, ResourceType: network.ResourceType(tc.resource)}
+		allowed, block := webpageRequestDecision(request, event)
+		if allowed != tc.allowed || block != tc.block {
+			t.Errorf("decision(%s, %s) = %v,%v want %v,%v", tc.url, tc.resource, allowed, block, tc.allowed, tc.block)
+		}
+	}
+	if allowed, _ := webpageRequestDecision(api.WebpageRequest{Mode: api.ModeScreenshot}, &fetch.EventRequestPaused{
+		Request: &network.Request{URL: "https://example.com/a.png"}, ResourceType: network.ResourceTypeImage,
+	}); !allowed {
+		t.Fatal("screenshot mode must allow images")
+	}
+}

@@ -1,0 +1,548 @@
+package renderer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/fetch"
+	"github.com/chromedp/cdproto/network"
+	cdpage "github.com/chromedp/cdproto/page"
+	"github.com/chromedp/chromedp"
+
+	"github.com/nianyuechan/otonashi/go-render/pkg/render/api"
+)
+
+const maxWebpageScreenshotBytes = 8 << 20
+
+// WebpageExecutor is the browser-level webpage inspection surface. The
+// service owns queueing and lifecycle; tests inject a fake executor.
+type WebpageExecutor interface {
+	Inspect(ctx context.Context, req api.WebpageRequest) (api.WebpageResponse, error)
+	Done() <-chan struct{}
+	Close() error
+}
+
+type WebpageBrowserConfig struct {
+	ChromiumPath string
+	Policy       NetworkPolicy
+	StartTimeout time.Duration
+	AllowNetwork bool
+}
+
+type WebpageFactory func(ctx context.Context, cfg WebpageBrowserConfig) (WebpageExecutor, error)
+
+// WebpageServiceConfig is the deployment-facing policy for the independent
+// page pool. It deliberately has no "allow private hosts" switch: only tests
+// may set AllowPrivateForTests.
+type WebpageServiceConfig struct {
+	ChromiumPath         string
+	Concurrency          int
+	QueueSize            int
+	MaxTimeout           time.Duration
+	StartTimeout         time.Duration
+	AllowedPorts         []int
+	AllowPrivateForTests bool
+}
+
+type webpageJob struct {
+	ctx  context.Context
+	req  api.WebpageRequest
+	done chan webpageResult
+}
+
+type webpageResult struct {
+	response api.WebpageResponse
+	err      error
+}
+
+// WebpageService is a bounded, independent worker pool. It never shares the
+// card-render Service's browser, queue, or readiness signal.
+type WebpageService struct {
+	config  WebpageServiceConfig
+	limits  api.WebpageLimits
+	policy  NetworkPolicy
+	factory WebpageFactory
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	startOnce sync.Once
+	closeOnce sync.Once
+	startErr  error
+	ready     atomic.Bool
+	jobs      chan webpageJob
+	workers   sync.WaitGroup
+	browser   WebpageExecutor
+}
+
+func NewWebpageService(parent context.Context, config WebpageServiceConfig) *WebpageService {
+	return newWebpageService(parent, config, nil)
+}
+
+func newWebpageService(parent context.Context, config WebpageServiceConfig, factory WebpageFactory) *WebpageService {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if config.Concurrency <= 0 {
+		config.Concurrency = 1
+	}
+	if config.QueueSize <= 0 {
+		config.QueueSize = 8
+	}
+	if config.StartTimeout <= 0 {
+		config.StartTimeout = 30 * time.Second
+	}
+	allowed := make(map[int]bool, len(config.AllowedPorts))
+	for _, port := range config.AllowedPorts {
+		if port > 0 && port <= 65535 {
+			allowed[port] = true
+		}
+	}
+	if len(allowed) == 0 {
+		allowed[80] = true
+		allowed[443] = true
+	}
+	ctx, cancel := context.WithCancel(parent)
+	service := &WebpageService{
+		config: config,
+		limits: api.WebpageLimits{MaxTimeout: config.MaxTimeout, AllowedPorts: allowed},
+		policy: NetworkPolicy{AllowedPorts: allowed, AllowPrivateHost: config.AllowPrivateForTests},
+		ctx:    ctx,
+		cancel: cancel,
+		jobs:   make(chan webpageJob, config.QueueSize),
+	}
+	service.factory = factory
+	if service.factory == nil {
+		service.factory = func(ctx context.Context, cfg WebpageBrowserConfig) (WebpageExecutor, error) {
+			return newChromedpWebpageBrowser(ctx, cfg)
+		}
+	}
+	return service
+}
+
+func (s *WebpageService) Start() error {
+	s.startOnce.Do(func() {
+		s.browser, s.startErr = s.factory(s.ctx, WebpageBrowserConfig{
+			ChromiumPath: s.config.ChromiumPath,
+			Policy:       s.policy,
+			StartTimeout: s.config.StartTimeout,
+		})
+		if s.startErr != nil {
+			s.startErr = fmt.Errorf("start webpage browser: %w", s.startErr)
+			return
+		}
+		for index := 0; index < s.config.Concurrency; index++ {
+			s.workers.Add(1)
+			go s.worker()
+		}
+		s.ready.Store(true)
+	})
+	return s.startErr
+}
+
+func (s *WebpageService) Done() <-chan struct{} { return s.ctx.Done() }
+
+func (s *WebpageService) Inspect(ctx context.Context, request api.WebpageRequest) (api.WebpageResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := request.Validate(s.limits); err != nil {
+		return api.WebpageResponse{}, err
+	}
+	if _, err := s.policy.ValidateURL(request.URL); err != nil {
+		if errors.Is(err, errSSRFBlockedAddress) {
+			return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage target is blocked by the SSRF policy"}
+		}
+		return api.WebpageResponse{}, &api.Error{Code: api.CodeInvalidArgument, Message: "webpage target is invalid"}
+	}
+	if !s.ready.Load() || s.ctx.Err() != nil {
+		return api.WebpageResponse{}, webpageServiceError(errors.New("webpage service is not started"))
+	}
+	job := webpageJob{ctx: ctx, req: request, done: make(chan webpageResult, 1)}
+	select {
+	case s.jobs <- job:
+	case <-ctx.Done():
+		return api.WebpageResponse{}, webpageServiceError(ctx.Err())
+	case <-s.ctx.Done():
+		return api.WebpageResponse{}, webpageServiceError(errors.New("webpage service is stopped"))
+	default:
+		return api.WebpageResponse{}, &api.Error{Code: api.CodeQueueFull, Message: "webpage queue is full"}
+	}
+	select {
+	case result := <-job.done:
+		return result.response, result.err
+	case <-ctx.Done():
+		return api.WebpageResponse{}, webpageServiceError(ctx.Err())
+	case <-s.ctx.Done():
+		return api.WebpageResponse{}, webpageServiceError(errors.New("webpage service is stopped"))
+	}
+}
+
+func (s *WebpageService) worker() {
+	defer s.workers.Done()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case job := <-s.jobs:
+			if job.ctx.Err() != nil {
+				job.done <- webpageResult{err: webpageServiceError(job.ctx.Err())}
+				continue
+			}
+			timeout := time.Duration(job.req.Options.TimeoutMS) * time.Millisecond
+			runCtx, cancel := context.WithTimeout(job.ctx, timeout)
+			response, err := s.browser.Inspect(runCtx, job.req)
+			cancel()
+			if err == nil && len(response.Screenshot) > maxWebpageScreenshotBytes {
+				err = &api.Error{Code: api.CodeWebpageTooLarge, Message: "screenshot exceeds 8 MiB"}
+				response.Screenshot = nil
+			}
+			var apiErr *api.Error
+			if err != nil && !errors.As(err, &apiErr) {
+				err = webpageServiceError(err)
+			}
+			job.done <- webpageResult{response: response, err: err}
+		}
+	}
+}
+
+func (s *WebpageService) Close() error {
+	var closeErr error
+	s.closeOnce.Do(func() {
+		s.ready.Store(false)
+		s.cancel()
+		s.workers.Wait()
+		if s.browser != nil {
+			closeErr = s.browser.Close()
+		}
+	})
+	return closeErr
+}
+
+func webpageServiceError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &api.Error{Code: api.CodeTimeout, Message: "webpage request timed out"}
+	}
+	if errors.Is(err, context.Canceled) {
+		return &api.Error{Code: api.CodeUnavailable, Message: "webpage request was canceled"}
+	}
+	return &api.Error{Code: api.CodeUnavailable, Message: err.Error()}
+}
+
+type webpageBrowser struct {
+	ctx         context.Context
+	allocCancel context.CancelFunc
+	proxy       *ssrfProxy
+	policy      NetworkPolicy
+}
+
+func newChromedpWebpageBrowser(parent context.Context, config WebpageBrowserConfig) (WebpageExecutor, error) {
+	proxy, err := newSSRFProxy(config.Policy)
+	if err != nil {
+		return nil, fmt.Errorf("start webpage ssrf proxy: %w", err)
+	}
+	opts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
+	opts = append(opts,
+		chromedp.ExecPath(config.ChromiumPath),
+		chromedp.DisableGPU,
+		chromedp.ProxyServer(proxy.proxyURL()),
+		chromedp.Flag("proxy-bypass-list", "<-loopback>"),
+	)
+	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
+	browserCtx, browserCancel := chromedp.NewContext(allocCtx)
+	startCtx, startCancel := context.WithTimeout(parent, config.StartTimeout)
+	defer startCancel()
+	if err := initializeTarget(startCtx, browserCtx); err != nil {
+		browserCancel()
+		allocCancel()
+		_ = proxy.Close()
+		return nil, err
+	}
+	return &webpageBrowser{ctx: browserCtx, allocCancel: allocCancel, proxy: proxy, policy: config.Policy}, nil
+}
+
+func (b *webpageBrowser) Done() <-chan struct{} { return b.ctx.Done() }
+
+func (b *webpageBrowser) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := chromedp.Cancel(ctx)
+	b.allocCancel()
+	if b.proxy != nil {
+		if proxyErr := b.proxy.Close(); err == nil {
+			err = proxyErr
+		}
+	}
+	return err
+}
+
+type webpagePageInfo struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Keywords    string `json:"keywords"`
+	Text        string `json:"text"`
+	Truncated   bool   `json:"truncated"`
+}
+
+const webpageExtractExpression = `(() => {
+  const trim = (value) => (value || '').replace(/\s+/g, ' ').trim();
+  const meta = (name) => {
+    const element = document.querySelector('meta[name="' + name + '"]');
+    return element ? trim(element.getAttribute('content')) : '';
+  };
+  let text = '';
+  if (document.body) {
+    text = document.body.innerText || '';
+  }
+  text = text.replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  const runes = Array.from(text);
+  const truncated = runes.length > MAX_TEXT_RUNES;
+  if (truncated) { text = runes.slice(0, MAX_TEXT_RUNES).join(''); }
+  return {
+    title: trim(document.title),
+    description: meta('description') || meta('og:description'),
+    keywords: meta('keywords'),
+    text: text,
+    truncated: truncated
+  };
+})()`
+
+type webpageProbe struct {
+	mu        sync.Mutex
+	frameID   cdp.FrameID
+	status    int
+	finalURL  string
+	redirects []string
+	blocked   bool
+	network   *networkTracker
+}
+
+func newWebpageProbe(frameID cdp.FrameID, initialURL string) *webpageProbe {
+	return &webpageProbe{frameID: frameID, redirects: []string{initialURL}, network: newNetworkTracker()}
+}
+
+func (p *webpageProbe) recordRequest(event *network.EventRequestWillBeSent) {
+	if event == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if event.RedirectResponse != nil && event.FrameID == p.frameID && event.Type == network.ResourceTypeDocument {
+		next := ""
+		if event.Request != nil {
+			next = event.Request.URL
+		}
+		if next == "" {
+			next = event.RedirectResponse.URL
+		}
+		if len(p.redirects) == 0 || p.redirects[len(p.redirects)-1] != next {
+			p.redirects = append(p.redirects, next)
+		}
+	}
+}
+
+func (p *webpageProbe) recordResponse(event *network.EventResponseReceived) {
+	if event == nil || event.Response == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if event.FrameID == p.frameID && event.Type == network.ResourceTypeDocument {
+		p.status = int(event.Response.Status)
+		p.finalURL = event.Response.URL
+		if event.Response.Headers != nil {
+			if _, ok := event.Response.Headers["X-Otonashi-SSRF-Blocked"]; ok {
+				p.blocked = true
+			}
+		}
+	}
+}
+
+func (p *webpageProbe) wasBlocked() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.blocked
+}
+
+func (p *webpageProbe) result(requestURL string) (int, string, []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	finalURL := p.finalURL
+	if finalURL == "" {
+		finalURL = requestURL
+	}
+	redirects := append([]string(nil), p.redirects...)
+	if len(redirects) > 0 && redirects[len(redirects)-1] != finalURL {
+		redirects = append(redirects, finalURL)
+	}
+	return p.status, finalURL, redirects
+}
+
+func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequest) (api.WebpageResponse, error) {
+	if _, err := b.policy.ValidateURL(request.URL); err != nil {
+		if errors.Is(err, errSSRFBlockedAddress) {
+			return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage target is blocked by the SSRF policy"}
+		}
+		return api.WebpageResponse{}, &api.Error{Code: api.CodeInvalidArgument, Message: "webpage target is invalid"}
+	}
+	pageCtx, pageCancel := chromedp.NewContext(b.ctx, chromedp.WithNewBrowserContext())
+	defer pageCancel()
+	startCtx, startCancel := context.WithTimeout(parent, 20*time.Second)
+	defer startCancel()
+	if err := initializeTarget(startCtx, pageCtx); err != nil {
+		return api.WebpageResponse{}, classifyWebpageError(parent, err)
+	}
+	frameTree, err := cdp.Call(pageCtx, chromedp.FromContext(pageCtx).Target, cdpage.GetFrameTree, cdp.Empty{})
+	if err != nil {
+		return api.WebpageResponse{}, classifyWebpageError(parent, err)
+	}
+	probe := newWebpageProbe(frameTree.FrameTree.Frame.ID, request.URL)
+	if err := chromedp.Listen(pageCtx, func(event any) {
+		b.handlePageEvent(pageCtx, request, probe, event)
+	}); err != nil {
+		return api.WebpageResponse{}, classifyWebpageError(parent, err)
+	}
+	actions := []chromedp.Action[chromedp.Void]{
+		protocolAction(network.Enable, network.EnableParams{}),
+		protocolAction(fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{{URLPattern: "*"}}}),
+		protocolAction(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
+			Width:             int64(request.Options.Width),
+			Height:            int64(request.Options.Height),
+			DeviceScaleFactor: request.Options.DeviceScaleFactor,
+			Mobile:            false,
+		}),
+		protocolAction(cdpage.Navigate, cdpage.NavigateParams{URL: request.URL}),
+	}
+	if err := chromedp.Do(pageCtx, actions...); err != nil {
+		return api.WebpageResponse{}, classifyWebpageError(parent, err)
+	}
+	ready := "document.readyState === 'complete'"
+	if request.Options.WaitUntil == api.WaitDOMContentLoaded {
+		ready = "document.readyState !== 'loading'"
+	}
+	_, err = chromedp.Run(pageCtx, chromedp.Poll[bool](ready,
+		chromedp.WithPollingInterval(20*time.Millisecond),
+		chromedp.WithPollingTimeout(0),
+	))
+	if err != nil {
+		return api.WebpageResponse{}, classifyWebpageError(parent, err)
+	}
+	if request.Options.WaitUntil == api.WaitNetworkIdle {
+		if err := probe.network.wait(parent, 500*time.Millisecond); err != nil {
+			return api.WebpageResponse{}, classifyWebpageError(parent, err)
+		}
+	}
+	if probe.wasBlocked() {
+		return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage redirect was blocked by the SSRF policy"}
+	}
+
+	response := api.WebpageResponse{URL: request.URL}
+	expression := strings.ReplaceAll(webpageExtractExpression, "MAX_TEXT_RUNES", fmt.Sprintf("%d", request.Options.MaxTextRunes))
+	info, err := chromedp.Run(pageCtx, chromedp.Evaluate[webpagePageInfo](expression))
+	if err != nil {
+		return api.WebpageResponse{}, classifyWebpageError(parent, err)
+	}
+	status, finalURL, redirects := probe.result(request.URL)
+	response.Title = info.Title
+	response.Description = info.Description
+	response.Keywords = info.Keywords
+	response.Text = info.Text
+	response.TextTruncated = info.Truncated
+	response.FinalURL = finalURL
+	response.StatusCode = status
+	response.Redirects = redirects
+	if status == 0 {
+		return api.WebpageResponse{}, &api.Error{Code: api.CodeUnavailable, Message: "page did not return an HTTP response"}
+	}
+	if request.Mode == api.ModeScreenshot || request.Mode == api.ModeBoth {
+		image, err := chromedp.Run(pageCtx, chromedp.CaptureScreenshot())
+		if err != nil {
+			return api.WebpageResponse{}, classifyWebpageError(parent, err)
+		}
+		response.Screenshot = image
+	}
+	return response, nil
+}
+
+func (b *webpageBrowser) handlePageEvent(ctx context.Context, request api.WebpageRequest, probe *webpageProbe, event any) {
+	switch typed := event.(type) {
+	case *network.EventRequestWillBeSent:
+		probe.network.requestStarted(typed)
+		probe.recordRequest(typed)
+	case *network.EventResponseReceived:
+		probe.recordResponse(typed)
+	case *network.EventLoadingFinished:
+		probe.network.requestFinished(typed.RequestID)
+	case *network.EventLoadingFailed:
+		probe.network.requestFinished(typed.RequestID)
+	case *fetch.EventRequestPaused:
+		allowed, block := webpageRequestDecision(request, typed)
+		go func() {
+			if block {
+				_ = chromedp.Do(ctx, protocolAction(fetch.FailRequest, fetch.FailRequestParams{
+					RequestID: typed.RequestID, ErrorReason: network.ErrorReasonBlockedByClient,
+				}))
+				return
+			}
+			if !allowed {
+				_ = chromedp.Do(ctx, protocolAction(fetch.FailRequest, fetch.FailRequestParams{
+					RequestID: typed.RequestID, ErrorReason: network.ErrorReasonAborted,
+				}))
+				return
+			}
+			_ = chromedp.Do(ctx, protocolAction(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: typed.RequestID}))
+		}()
+	}
+}
+
+func webpageRequestDecision(request api.WebpageRequest, event *fetch.EventRequestPaused) (allowed bool, block bool) {
+	if event.Request == nil {
+		return false, false
+	}
+	raw := event.Request.URL
+	scheme := strings.ToLower(raw)
+	if strings.HasPrefix(scheme, "data:") || strings.HasPrefix(scheme, "about:") || strings.HasPrefix(scheme, "blob:") {
+		return true, false
+	}
+	if !strings.HasPrefix(scheme, "http://") && !strings.HasPrefix(scheme, "https://") {
+		return false, false
+	}
+	if request.Mode == api.ModeExtract {
+		switch event.ResourceType {
+		case network.ResourceTypeImage, network.ResourceTypeFont, network.ResourceTypeMedia:
+			return false, true
+		}
+	}
+	return true, false
+}
+
+func classifyWebpageError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &api.Error{Code: api.CodeTimeout, Message: "webpage request timed out"}
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+		return &api.Error{Code: api.CodeUnavailable, Message: "webpage browser is unavailable"}
+	}
+	var apiErr *api.Error
+	if errors.As(err, &apiErr) {
+		return apiErr
+	}
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "err_blocked_by_client") || strings.Contains(message, "err_tunnel_connection_failed") {
+		return &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage navigation was blocked by the SSRF policy"}
+	}
+	return &api.Error{Code: api.CodeInternal, Message: err.Error()}
+}
