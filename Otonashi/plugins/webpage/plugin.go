@@ -31,12 +31,14 @@ const (
 )
 
 const (
-	msgDisabled     = "网页检查未开启，请让管理员在 go-render 启动参数中加 -allow-webpage。"
-	msgBlocked      = "该地址被 SSRF 策略阻止：仅允许公网 http/https 与白名单端口。"
-	msgInvalidURL   = "链接无效：仅支持 http/https 公网地址，默认端口 80/443。"
-	msgTooLarge     = "页面内容或截图超过大小上限，已停止处理。"
-	msgUnavailable  = "网页检查服务暂不可用，请稍后重试。"
-	msgGenericError = "网页请求失败，请检查链接或稍后重试。"
+	msgDisabled      = "网页检查未开启，请让管理员在 go-render 启动参数中加 -allow-webpage。"
+	msgBlocked       = "该地址被网页访问策略阻止：请检查 SSRF、端口或域名策略。"
+	msgDomainBlocked = "该域名不在允许列表，或已被域名黑名单拦截。"
+	msgInvalidURL    = "链接无效：仅支持 http/https 公网地址，默认端口 80/443。"
+	msgTooLarge      = "页面内容或截图超过大小上限，已停止处理。"
+	msgUnavailable   = "网页检查服务暂不可用，请稍后重试。"
+	msgGenericError  = "网页请求失败，请检查链接或稍后重试。"
+	msgBadDomainCfg  = "网页域名策略配置无效，已拒绝本次请求。"
 )
 
 // Options injects the clock and the test-only port allowlist. Production
@@ -116,6 +118,10 @@ type settings struct {
 	AlwaysBrowserOnParse bool
 	ScreenshotTimeout    time.Duration
 	MaxTextRunes         int
+	AllowedDomains       []string
+	BlockedDomains       []string
+	MasterBypassDomains  bool
+	DomainPolicyErr      error
 }
 
 func loadSettings(view sdk.ConfigView) settings {
@@ -123,6 +129,7 @@ func loadSettings(view sdk.ConfigView) settings {
 		Enabled: false, MasterOnly: true, Cooldown: 10 * time.Second,
 		AllowPrivateHosts: false, AlwaysBrowserOnParse: false,
 		ScreenshotTimeout: defaultTimeoutSecond * time.Second, MaxTextRunes: defaultTextRunes,
+		MasterBypassDomains: true,
 	}
 	if view == nil {
 		return result
@@ -149,6 +156,33 @@ func loadSettings(view sdk.ConfigView) settings {
 		}
 		result.MaxTextRunes = runes
 	}
+	var domainPolicyErr error
+	if raw, err := configStringArrayOnly(view, "allowed_domains"); err != nil {
+		domainPolicyErr = err
+	} else if allowed, err := normalizeDomainPatterns("allowed_domains", raw); err != nil {
+		domainPolicyErr = err
+	} else {
+		result.AllowedDomains = allowed
+	}
+	if raw, err := configStringArrayOnly(view, "blocked_domains"); err != nil {
+		if domainPolicyErr == nil {
+			domainPolicyErr = err
+		}
+	} else if blocked, err := normalizeDomainPatterns("blocked_domains", raw); err != nil {
+		if domainPolicyErr == nil {
+			domainPolicyErr = err
+		}
+	} else {
+		result.BlockedDomains = blocked
+	}
+	if bypass, err := configBoolOnly(view, "master_bypass_domains", true); err != nil {
+		if domainPolicyErr == nil {
+			domainPolicyErr = err
+		}
+	} else {
+		result.MasterBypassDomains = bypass
+	}
+	result.DomainPolicyErr = domainPolicyErr
 	return result
 }
 
@@ -222,8 +256,12 @@ func (p *plugin) handleScreenshot(ctx context.Context, c *sdk.Context) (sdk.Resu
 	if p.coolingDown(c, config) {
 		return sdk.Next, nil
 	}
+	if config.DomainPolicyErr != nil {
+		return p.replyText(ctx, c, msgBadDomainCfg)
+	}
 	raw := commandURL(c)
-	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed)
+	allowed, blocked := effectiveDomainPolicy(c, config)
+	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed).withDomains(allowed, blocked)
 	parsed, err := policy.validate(raw)
 	if err != nil {
 		return p.replyText(ctx, c, targetErrorText(err))
@@ -233,10 +271,14 @@ func (p *plugin) handleScreenshot(ctx context.Context, c *sdk.Context) (sdk.Resu
 		Options: sdk.WebpageOptions{
 			Width: 1280, Height: 900, Timeout: config.ScreenshotTimeout,
 			WaitUntil: sdk.WebpageWaitLoad, MaxTextRunes: config.MaxTextRunes,
+			AllowedDomains: allowed, BlockedDomains: blocked,
 		},
 	})
 	if err != nil {
 		return p.replyText(ctx, c, webpageErrorText(err))
+	}
+	if err := policy.validateResultDomains(result.FinalURL, result.Redirects); err != nil {
+		return p.replyText(ctx, c, targetErrorText(err))
 	}
 	if len(result.Screenshot) == 0 {
 		return p.replyText(ctx, c, "网页截图返回为空，请稍后重试。")
@@ -261,8 +303,12 @@ func (p *plugin) handleParse(ctx context.Context, c *sdk.Context) (sdk.Result, e
 	if p.coolingDown(c, config) {
 		return sdk.Next, nil
 	}
+	if config.DomainPolicyErr != nil {
+		return p.replyText(ctx, c, msgBadDomainCfg)
+	}
 	raw := commandURL(c)
-	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed)
+	allowed, blocked := effectiveDomainPolicy(c, config)
+	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed).withDomains(allowed, blocked)
 	parsed, err := policy.validate(raw)
 	if err != nil {
 		return p.replyText(ctx, c, targetErrorText(err))
@@ -279,7 +325,7 @@ func (p *plugin) handleParse(ctx context.Context, c *sdk.Context) (sdk.Result, e
 		if errors.Is(err, errTargetTooLarge) {
 			return p.replyText(ctx, c, msgTooLarge)
 		}
-		if errors.Is(err, errTargetBlocked) || errors.Is(err, errTargetInvalid) {
+		if errors.Is(err, errTargetBlocked) || errors.Is(err, errTargetInvalid) || errors.Is(err, errTargetDomainBlocked) {
 			return p.replyText(ctx, c, targetErrorText(err))
 		}
 		// TLS handshakes, HTTP/2 quirks and compressed/JS-only responses can
@@ -305,15 +351,25 @@ func (p *plugin) handleParse(ctx context.Context, c *sdk.Context) (sdk.Result, e
 }
 
 func (p *plugin) browserParse(ctx context.Context, c *sdk.Context, config settings, raw string) (sdk.Result, error) {
+	allowed, blocked := effectiveDomainPolicy(c, config)
+	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed).withDomains(allowed, blocked)
+	parsed, err := policy.validate(raw)
+	if err != nil {
+		return p.replyText(ctx, c, targetErrorText(err))
+	}
 	result, err := c.Webpage.Inspect(ctx, sdk.WebpageRequest{
-		URL: raw, Mode: sdk.WebpageModeExtract,
+		URL: parsed.String(), Mode: sdk.WebpageModeExtract,
 		Options: sdk.WebpageOptions{
 			Width: 1280, Height: 900, Timeout: config.ScreenshotTimeout,
 			WaitUntil: sdk.WebpageWaitLoad, MaxTextRunes: config.MaxTextRunes,
+			AllowedDomains: allowed, BlockedDomains: blocked,
 		},
 	})
 	if err != nil {
 		return p.replyText(ctx, c, webpageErrorText(err))
+	}
+	if err := policy.validateResultDomains(result.FinalURL, result.Redirects); err != nil {
+		return p.replyText(ctx, c, targetErrorText(err))
 	}
 	return p.replyText(ctx, c, formatParse(result, config.MaxTextRunes))
 }
@@ -326,8 +382,12 @@ func (p *plugin) handleStatus(ctx context.Context, c *sdk.Context) (sdk.Result, 
 	if p.coolingDown(c, config) {
 		return sdk.Next, nil
 	}
+	if config.DomainPolicyErr != nil {
+		return p.replyText(ctx, c, msgBadDomainCfg)
+	}
 	raw := commandURL(c)
-	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed)
+	allowed, blocked := effectiveDomainPolicy(c, config)
+	policy := newTargetPolicy(config.AllowPrivateHosts, p.allowed).withDomains(allowed, blocked)
 	parsed, err := policy.validate(raw)
 	if err != nil {
 		return p.replyText(ctx, c, targetErrorText(err))
@@ -386,8 +446,19 @@ func eventText(event *sdk.Event) string {
 	return builder.String()
 }
 
+func effectiveDomainPolicy(c *sdk.Context, config settings) (allowed, blocked []string) {
+	allowed = append([]string(nil), config.AllowedDomains...)
+	blocked = append([]string(nil), config.BlockedDomains...)
+	if config.MasterBypassDomains && c != nil && c.Permissions.IsMaster {
+		allowed = nil
+	}
+	return allowed, blocked
+}
+
 func targetErrorText(err error) string {
 	switch {
+	case errors.Is(err, errTargetDomainBlocked):
+		return msgDomainBlocked
 	case errors.Is(err, errTargetBlocked):
 		return msgBlocked
 	case errors.Is(err, errTargetInvalid):

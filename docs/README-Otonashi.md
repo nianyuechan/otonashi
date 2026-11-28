@@ -46,7 +46,9 @@ Copy-Item config.example.yaml config.yaml
 
 ### 网页检查插件（`plugins/webpage`）
 
-`plugins.settings.webpage` 独立配置，默认 `enabled: false`、`master_only: true`。开启后注册三组命令：`#网页截图 <url>`、`#解析网页 <url>`、`#http状态` / `#http状态查询 <url>`。`#解析网页` 先走插件内标准库静态 HTTP 提取（2 MiB 响应上限、逐跳重定向校验、DNS 全地址校验与固定 IP 拨号），遇到 SPA 特征或静态请求失败再升级到 `go-render` 浏览器；`always_browser_on_parse: true` 可跳过静态路径。截图与浏览器解析需要 go-render 启动参数 `-allow-webpage=true`，否则返回明确禁用提示。`allow_private_hosts` 只影响插件静态路径，浏览器路径始终受 go-render 公网 SSRF 策略约束；生产默认 `false`。截图沿用 8 MiB 上限，超限只回文字。`screenshot_timeout_seconds` 默认 15、`max_text_runes` 默认 1500。详细契约与阻断集合见 ADR 0013。
+`plugins.settings.webpage` 独立配置，默认 `enabled: false`、`master_only: true`。开启后注册三组命令：`#网页截图 <url>`、`#解析网页 <url>`、`#http状态` / `#http状态查询 <url>`。`#解析网页` 先走插件内标准库静态 HTTP 提取（2 MiB 响应上限、逐跳重定向校验、DNS 全地址校验与固定 IP 拨号），遇到 SPA 特征或静态请求失败再升级到 `go-render` 浏览器；`always_browser_on_parse: true` 可跳过静态路径。截图与浏览器解析需要 go-render 启动参数 `-allow-webpage=true`，否则返回明确禁用提示。`allow_private_hosts` 只影响插件静态路径，浏览器路径始终受 go-render 公网 SSRF 策略约束；生产默认 `false`。截图沿用 8 MiB 上限，超限只回文字。`screenshot_timeout_seconds` 默认 15、`max_text_runes` 默认 1500。
+
+域名策略支持 `defaults`/`user`/`groups` 浅覆盖：`allowed_domains` 默认 `[]` 表示不限制域名，非空时只放行精确域名与 `.` 前缀子域（`github.com` 匹配 `github.com`、`gist.github.com`，不匹配 `evilgithub.com`）；`blocked_domains` 默认 `[]`，优先于白名单与主人豁免；`master_bypass_domains` 默认 `true`，主人仅绕过白名单，黑名单始终生效。静态路径对初始 URL 与每次 30x 跳转都校验，浏览器路径在完成后再复核 `final_url` 与 `redirects`。主文档域名拦截映射为 `webpage_blocked`（HTTP 403）；浏览器只拦主文档导航/重定向，不拦页面加载的 CSS/JS/图片等 CDN 资源，以免破坏截图排版。畸形数组、非字符串项、通配符或非法域名会让命令入口明确拒绝，不会静默退化成全放行。显式 `#网页截图` / `#解析网页` / `#http状态` 与 `rconsole` 的五个被动链接入口通过 `CommandArbiter` 仲裁，不会双回复；裸链接仍由 `rconsole` 处理。详细契约与阻断集合见 ADR 0013。
 
 **三态语义（缺省 / 空值 / 显式 false 或 0）**：YAML 中 `debug.enabled` 缺省与显式 `enabled: false` 等价，都为 `false`；只有显式 `enabled: true` 才开启。整数字段缺省取默认值，显式 `0` 会覆盖默认值并由正数校验拒绝；字符串字段缺省与显式空串都为空，必填校验同样拒绝。`cmd/Otonashi-bench` 的 `-store` 是标准库 `flag.Bool`：标准库无法区分“未设置”与“显式 `-store=false`”，二者等价为 `false`，本实现不引入三态区分；若将来需要区分缺省与显式 false，必须改用指针型解析，而不是在现有 bool 上改变行为。
 

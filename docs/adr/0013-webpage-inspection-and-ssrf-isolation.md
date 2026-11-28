@@ -35,7 +35,9 @@
     "device_scale_factor": 1,
     "timeout_ms": 15000,
     "wait_until": "load",
-    "max_text_runes": 6000
+    "max_text_runes": 6000,
+    "allowed_domains": ["example.com"],
+    "blocked_domains": ["ads.example.com"]
   }
 }
 ```
@@ -46,6 +48,8 @@
 - `timeout_ms`：>0，且不超过服务端 `-max-timeout`；默认 15000。
 - `wait_until`：`load`、`dom_content_loaded`、`network_idle` 三者之一；不支持卡片专用的 `document_stable`。
 - `max_text_runes`：0 表示默认 6000，上限 20000；正文超限时截断并在响应中标记 `text_truncated=true`。
+- `allowed_domains` / `blocked_domains`：可选字符串数组（`omitempty`，缺省为空，兼容旧客户端），单次请求最多 64 条、单条 ≤253 字节；服务端统一小写、去首尾空白与末尾 `.`，拒绝含 `/`、`*`、空白或非法标签的条目并返回 `invalid_argument`。匹配是严格完整域名或 `.` 前缀子域，`github.com` 不匹配 `evilgithub.com`。`blocked_domains` 优先于 `allowed_domains`；`allowed_domains` 为空表示不限制域名。
+- 域名策略只作用于**主框架文档导航与其 30x 重定向**（`fetch.EventRequestPaused` 的 `ResourceTypeDocument` 且命中主 frame）；CSS/JS/图片/字体等子资源不套用域名白名单，避免严格白名单误杀 CDN 而破坏截图排版。被域名策略拦截的主文档请求以 `BlockedByClient` 失败，并映射为 `webpage_blocked`（HTTP 403）。
 
 响应为 JSON，含 `url`、`final_url`、`title`、`description`、`keywords`、`text`、`text_truncated`、`status_code`、`redirects` 与可选 `screenshot`（PNG 的 base64 JSON 字段）。错误码沿用 `api.Error`，新增 `webpage_disabled`、`webpage_blocked`、`webpage_too_large`。
 
@@ -58,9 +62,10 @@
 1. 先从浏览器进程级 HTTP/CONNECT 代理出站；代理对每个 HTTP 请求与 CONNECT 目标调用同一个 `NetworkPolicy`。
 2. 解析域名后校验**所有**返回地址；只要有一个落在阻断集合就拒绝，防止“一个公网 A 记录 + 一个内网 A 记录”的混拨。
 3. `net.Dialer` 只拨号已校验的具体 IP，而不是再次按域名解析，关闭 DNS rebinding 的时间窗；`Dialer.Control` 在真正建连时再次检查对端地址。
-4. CDP `Fetch.enable` 对页内子请求做第二层判定：除 `http/https` 与 `data/about/blob` 外一律失败；`extract` 模式额外按资源类型屏蔽 `image`/`font`/`media`，减少无关流量与时间。
+4. CDP `Fetch.enable` 对页内子请求做第二层判定：除 `http/https` 与 `data/about/blob` 外一律失败；`extract` 模式额外按资源类型屏蔽 `image`/`font`/`media`，减少无关流量与时间。主框架文档请求另做域名策略判断；子资源不套用域名白名单，避免严格白名单误杀 CDN。
 5. 每次请求使用独立临时匿名 `BrowserContext`（`chromedp.WithNewBrowserContext`，`DisposeOnDetach`），`defer` 取消目标并释放上下文；请求结束不残留页面或 Cookie。
-6. 302/301 等跳转由浏览器重新发起，因此每一跳都会经过代理与 DNS/端口校验；不存在“只校验首跳”的绕过。
+6. 302/301 等跳转由浏览器重新发起，因此每一跳都会经过代理与 DNS/端口校验；主框架跳转同时受域名策略约束。不存在“只校验首跳”的绕过。
+7. 插件静态路径在初始 URL 与每一跳 `CheckRedirect` 都套用同一域名策略；浏览器路径拿到结果后再复核 `final_url` 与 `redirects`，形成插件侧的第二道域名断言。
 
 阻断集合：非 `http`/`https`、userinfo、非白名单端口、loopback（`127.0.0.0/8`、`::1`）、RFC1918（`10/8`、`172.16/12`、`192.168/16`）、链路本地/云元数据（`169.254/16`、`fe80::/10`）、CGNAT（`100.64/10`）、ULA（`fc00::/7`）、组播（`224/4`、`ff00::/8`）、未指定地址（`0.0.0.0`、`::`），以及 IPv4-mapped IPv6 解包后的同一组地址。另拒绝文档/保留/基准网段（`192.0.2/24`、`198.51.100/24`、`203.0.113/24`、`198.18/15`、`240/4` 等），避免把测试网或保留地址当作公网目标。生产路径没有“允许私网”开关；仅测试构造函数可注入 `AllowPrivateForTests` 以访问 `httptest` 回环夹具。
 
@@ -70,7 +75,8 @@
 - `sdk.Context.Webpage` 与 `sdk.TaskContext.Webpage` 始终为非 nil 门面，三层门控顺序为运行代次 → `CapabilityWebpage` → 后端注入；门面深拷贝截图字节，并复用 `sdk.MaxRenderImageBytes` 拒绝超限图片。
 - 现有 `sdk.Renderer` 接口不新增方法、不改字段，所有既有插件继续编译；新能力不进入旧 `Renderer` 的语义。
 - `Otonashi/plugins/webpage` 仅依赖标准库、`sdk` 与 `pluginkit`，不 import 任何 `internal/*`，不新增第三方 Go 依赖；静态提取使用标准库实现，浏览器路径只经 `WebpageInspector`。
-- 插件配置 `plugins.settings["webpage"]` 的 `defaults`/`user`/`groups` 分层读取；`enabled=false`、`master_only=true` 是安全默认。`app.go` 仅在通用内置插件尾部挂载，不写插件 ID 特判或专用字段。
+- 插件配置 `plugins.settings["webpage"]` 的 `defaults`/`user`/`groups` 分层读取；`enabled=false`、`master_only=true` 是安全默认。新增 `allowed_domains`（默认 `[]`，空表示不限）、`blocked_domains`（默认 `[]`，优先级最高）与 `master_bypass_domains`（默认 `true`，主人只绕过白名单，不绕过黑名单）。畸形类型、非字符串数组项、通配符或非法域名会让该次配置冻结为错误状态，插件在命令入口明确拒绝，绝不静默退化为全放行。`app.go` 仅在通用内置插件尾部挂载，不写插件 ID 特判或专用字段。
+- `plugins/rconsole` 的 B站/抖音/小红书/米游社/小黑盒五个被动链接入口统一通过 `sdk.CommandArbiter.ClaimsHigherPriority` 让行：显式 `#网页截图`/`#解析网页`/`#http状态` 由 `webpage` 接管时不双回复，裸链接仍由 `rconsole` 正常处理。
 
 ## 后果
 

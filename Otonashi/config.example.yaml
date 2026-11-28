@@ -170,6 +170,17 @@ plugins:
     # #http状态 仍可工作，截图/#解析网页 的浏览器路径返回明确提示。
     # allow_private_hosts 只影响本地静态 HTTP 路径，浏览器路径始终受
     # go-render 的公网 SSRF 策略约束；生产不建议开启。
+    #
+    # 域名策略（三层浅覆盖同样适用）：
+    # - allowed_domains 为空表示不限制；非空时只放行精确域名及 "." 前缀子域，
+    #   不会把 evilgithub.com 当作 github.com 的子域。
+    # - blocked_domains 优先于白名单和主人豁免，命中的域名及子域一律拒绝。
+    # - 浏览器路径只对主文档导航/重定向套用域名策略，CSS/JS/图片等 CDN
+    #   静态资源不拦，避免严格白名单破坏截图排版。
+    # 推荐给群聊放开时复制的零重叠安全站点（按需增删）：
+    #   github.com, pkg.go.dev, arxiv.org, mp.weixin.qq.com, sspai.com,
+    #   wikipedia.org, zh.moegirl.org.cn, bgm.tv, store.steampowered.com,
+    #   wiki.biligame.com
     webpage:
       defaults:
         enabled: false
@@ -179,3 +190,6 @@ plugins:
         always_browser_on_parse: false
         screenshot_timeout_seconds: 15
         max_text_runes: 1500
+        allowed_domains: []
+        blocked_domains: []
+        master_bypass_domains: true

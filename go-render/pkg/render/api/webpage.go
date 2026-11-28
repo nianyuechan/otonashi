@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Webpage mode values accepted by POST /v1/webpage.
@@ -26,6 +27,8 @@ const (
 	maxWebpageViewportSide  = 4096
 	maxWebpageTextRunes     = 20000
 	defaultWebpageTextRunes = 6000
+	maxWebpageDomainCount   = 64
+	maxWebpageDomainLength  = 253
 )
 
 // WebpageRequest describes one externally fetched page. It is deliberately
@@ -44,6 +47,13 @@ type WebpageOptions struct {
 	TimeoutMS         int     `json:"timeout_ms,omitempty"`
 	WaitUntil         string  `json:"wait_until,omitempty"`
 	MaxTextRunes      int     `json:"max_text_runes,omitempty"`
+	// AllowedDomains, when non-empty, restricts the main-frame document and
+	// every redirect hop to an exact domain or one of its dot-prefixed
+	// subdomains. Empty means no domain allowlist. Static subresources are not
+	// filtered by this list so CDN assets can keep the screenshot layout intact.
+	AllowedDomains []string `json:"allowed_domains,omitempty"`
+	// BlockedDomains always wins over the allowlist and over a master bypass.
+	BlockedDomains []string `json:"blocked_domains,omitempty"`
 }
 
 // WebpageResponse is the JSON body returned by POST /v1/webpage. Screenshot is
@@ -101,6 +111,16 @@ func (r *WebpageRequest) Validate(limits WebpageLimits) *Error {
 	if len(limits.AllowedPorts) > 0 && !limits.AllowedPorts[port] {
 		return invalidWebpage("url port is not in the allowed port list")
 	}
+	allowedDomains, message := normalizeWebpageDomains("allowed_domains", r.Options.AllowedDomains)
+	if message != "" {
+		return invalidWebpage(message)
+	}
+	blockedDomains, message := normalizeWebpageDomains("blocked_domains", r.Options.BlockedDomains)
+	if message != "" {
+		return invalidWebpage(message)
+	}
+	r.Options.AllowedDomains = allowedDomains
+	r.Options.BlockedDomains = blockedDomains
 
 	switch r.Mode {
 	case "":
@@ -172,6 +192,65 @@ func webpagePort(parsed *url.URL) (int, error) {
 		return 0, fmt.Errorf("url port must be an integer between 1 and 65535")
 	}
 	return number, nil
+}
+
+func normalizeWebpageDomains(field string, patterns []string) ([]string, string) {
+	if len(patterns) > maxWebpageDomainCount {
+		return nil, fmt.Sprintf("%s must not contain more than %d entries", field, maxWebpageDomainCount)
+	}
+	normalized := make([]string, 0, len(patterns))
+	seen := make(map[string]struct{}, len(patterns))
+	for _, raw := range patterns {
+		domain, err := normalizeWebpageDomain(raw)
+		if err != nil {
+			return nil, fmt.Sprintf("%s: %s", field, err)
+		}
+		if _, duplicate := seen[domain]; duplicate {
+			continue
+		}
+		seen[domain] = struct{}{}
+		normalized = append(normalized, domain)
+	}
+	return normalized, ""
+}
+
+func normalizeWebpageDomain(raw string) (string, error) {
+	value := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	if value == "" {
+		return "", fmt.Errorf("domain must not be empty")
+	}
+	if len(value) > maxWebpageDomainLength {
+		return "", fmt.Errorf("domain must not exceed %d bytes", maxWebpageDomainLength)
+	}
+	if strings.HasPrefix(value, ".") {
+		return "", fmt.Errorf("domain must not start with a dot")
+	}
+	if strings.Contains(value, "..") {
+		return "", fmt.Errorf("domain must not contain empty labels")
+	}
+	if strings.ContainsAny(value, "*/") {
+		return "", fmt.Errorf("domain must not contain wildcard or path characters")
+	}
+	if strings.IndexFunc(value, unicode.IsSpace) >= 0 {
+		return "", fmt.Errorf("domain must not contain whitespace")
+	}
+	for _, label := range strings.Split(value, ".") {
+		if label == "" || len(label) > 63 {
+			return "", fmt.Errorf("domain labels must be between 1 and 63 bytes")
+		}
+		if strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return "", fmt.Errorf("domain labels must not start or end with a hyphen")
+		}
+		for _, character := range label {
+			if (character >= 'a' && character <= 'z') ||
+				(character >= '0' && character <= '9') ||
+				character == '-' || character == '_' {
+				continue
+			}
+			return "", fmt.Errorf("domain contains unsupported characters")
+		}
+	}
+	return value, nil
 }
 
 func invalidWebpage(message string) *Error {

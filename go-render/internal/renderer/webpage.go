@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -266,6 +267,9 @@ func (s *WebpageService) Inspect(ctx context.Context, request api.WebpageRequest
 	if err := request.Validate(s.limits); err != nil {
 		return api.WebpageResponse{}, err
 	}
+	if webpageDomainDenied(request.URL, request.Options.AllowedDomains, request.Options.BlockedDomains) {
+		return api.WebpageResponse{}, webpageDomainBlockedError()
+	}
 	if _, err := s.policy.ValidateURL(request.URL); err != nil {
 		if errors.Is(err, errSSRFBlockedAddress) {
 			return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage target is blocked by the SSRF policy"}
@@ -439,13 +443,14 @@ const webpageExtractExpression = `(() => {
 })()`
 
 type webpageProbe struct {
-	mu        sync.Mutex
-	frameID   cdp.FrameID
-	status    int
-	finalURL  string
-	redirects []string
-	blocked   bool
-	network   *networkTracker
+	mu            sync.Mutex
+	frameID       cdp.FrameID
+	status        int
+	finalURL      string
+	redirects     []string
+	blocked       bool
+	domainBlocked bool
+	network       *networkTracker
 }
 
 func newWebpageProbe(frameID cdp.FrameID, initialURL string) *webpageProbe {
@@ -495,6 +500,18 @@ func (p *webpageProbe) wasBlocked() bool {
 	return p.blocked
 }
 
+func (p *webpageProbe) markDomainBlocked() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.domainBlocked = true
+}
+
+func (p *webpageProbe) wasDomainBlocked() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.domainBlocked
+}
+
 func (p *webpageProbe) result(requestURL string) (int, string, []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -510,6 +527,9 @@ func (p *webpageProbe) result(requestURL string) (int, string, []string) {
 }
 
 func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequest) (api.WebpageResponse, error) {
+	if webpageDomainDenied(request.URL, request.Options.AllowedDomains, request.Options.BlockedDomains) {
+		return api.WebpageResponse{}, webpageDomainBlockedError()
+	}
 	if _, err := b.policy.ValidateURL(request.URL); err != nil {
 		if errors.Is(err, errSSRFBlockedAddress) || errors.Is(err, errSSRFBlockedPort) {
 			return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage target is blocked by the SSRF policy"}
@@ -545,6 +565,9 @@ func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequ
 		protocolAction(cdpage.Navigate, cdpage.NavigateParams{URL: request.URL}),
 	}
 	if err := chromedp.Do(pageCtx, actions...); err != nil {
+		if probe.wasDomainBlocked() {
+			return api.WebpageResponse{}, webpageDomainBlockedError()
+		}
 		return api.WebpageResponse{}, classifyWebpageError(parent, err)
 	}
 	ready := "document.readyState === 'complete'"
@@ -562,6 +585,9 @@ func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequ
 		if err := probe.network.wait(parent, 500*time.Millisecond); err != nil {
 			return api.WebpageResponse{}, classifyWebpageError(parent, err)
 		}
+	}
+	if probe.wasDomainBlocked() {
+		return api.WebpageResponse{}, webpageDomainBlockedError()
 	}
 	if probe.wasBlocked() {
 		return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage redirect was blocked by the SSRF policy"}
@@ -607,7 +633,10 @@ func (b *webpageBrowser) handlePageEvent(ctx context.Context, request api.Webpag
 	case *network.EventLoadingFailed:
 		probe.network.requestFinished(typed.RequestID)
 	case *fetch.EventRequestPaused:
-		allowed, block := webpageRequestDecision(request, typed)
+		allowed, block := webpageRequestDecision(request, typed, probe.frameID)
+		if block && typed.ResourceType == network.ResourceTypeDocument && typed.FrameID == probe.frameID {
+			probe.markDomainBlocked()
+		}
 		go func() {
 			if block {
 				_ = chromedp.Do(ctx, protocolAction(fetch.FailRequest, fetch.FailRequestParams{
@@ -626,7 +655,7 @@ func (b *webpageBrowser) handlePageEvent(ctx context.Context, request api.Webpag
 	}
 }
 
-func webpageRequestDecision(request api.WebpageRequest, event *fetch.EventRequestPaused) (allowed bool, block bool) {
+func webpageRequestDecision(request api.WebpageRequest, event *fetch.EventRequestPaused, mainFrame cdp.FrameID) (allowed bool, block bool) {
 	if event.Request == nil {
 		return false, false
 	}
@@ -638,6 +667,20 @@ func webpageRequestDecision(request api.WebpageRequest, event *fetch.EventReques
 	if !strings.HasPrefix(scheme, "http://") && !strings.HasPrefix(scheme, "https://") {
 		return false, false
 	}
+	// Domain policy applies only to main-frame document navigation and its
+	// redirect hops. Subresources keep loading from third-party CDNs so a strict
+	// allowlist cannot break the page's visual layout.
+	if event.ResourceType == network.ResourceTypeDocument && event.FrameID == mainFrame {
+		if len(request.Options.AllowedDomains) > 0 || len(request.Options.BlockedDomains) > 0 {
+			parsed, err := url.Parse(raw)
+			if err != nil || parsed.Hostname() == "" {
+				return true, true
+			}
+			if webpageDomainDenied(parsed.String(), request.Options.AllowedDomains, request.Options.BlockedDomains) {
+				return true, true
+			}
+		}
+	}
 	if request.Mode == api.ModeExtract {
 		switch event.ResourceType {
 		case network.ResourceTypeImage, network.ResourceTypeFont, network.ResourceTypeMedia:
@@ -645,6 +688,32 @@ func webpageRequestDecision(request api.WebpageRequest, event *fetch.EventReques
 		}
 	}
 	return true, false
+}
+
+func webpageDomainDenied(raw string, allowedDomains, blockedDomains []string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Hostname() == "" {
+		return false
+	}
+	host := parsed.Hostname()
+	for _, domain := range blockedDomains {
+		if MatchDomainHost(host, domain) {
+			return true
+		}
+	}
+	if len(allowedDomains) == 0 {
+		return false
+	}
+	for _, domain := range allowedDomains {
+		if MatchDomainHost(host, domain) {
+			return false
+		}
+	}
+	return true
+}
+
+func webpageDomainBlockedError() error {
+	return &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage navigation was blocked by the domain policy"}
 }
 
 func classifyWebpageError(ctx context.Context, err error) error {

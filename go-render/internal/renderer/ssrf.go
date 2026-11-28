@@ -29,6 +29,18 @@ type NetworkPolicy struct {
 	AllowPrivateHost bool
 }
 
+// MatchDomainHost matches an exact host or a dot-prefixed subdomain. It never
+// treats a bare suffix as a match, so "evilgithub.com" is not covered by
+// "github.com".
+func MatchDomainHost(host, pattern string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	pattern = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(pattern)), ".")
+	if host == "" || pattern == "" {
+		return false
+	}
+	return host == pattern || strings.HasSuffix(host, "."+pattern)
+}
+
 func (p NetworkPolicy) ValidateURL(raw string) (*url.URL, error) {
 	if len(raw) > 2048 {
 		return nil, errors.New("url is too long")

@@ -23,11 +23,13 @@ func (p pluginWebpage) Inspect(ctx context.Context, request sdk.WebpageRequest) 
 		URL:  request.URL,
 		Mode: string(request.Mode),
 		Options: renderclient.WebpageOptions{
-			Width:        request.Options.Width,
-			Height:       request.Options.Height,
-			TimeoutMS:    timeoutMilliseconds(request.Options.Timeout),
-			WaitUntil:    request.Options.WaitUntil,
-			MaxTextRunes: request.Options.MaxTextRunes,
+			Width:          request.Options.Width,
+			Height:         request.Options.Height,
+			TimeoutMS:      timeoutMilliseconds(request.Options.Timeout),
+			WaitUntil:      request.Options.WaitUntil,
+			MaxTextRunes:   request.Options.MaxTextRunes,
+			AllowedDomains: append([]string(nil), request.Options.AllowedDomains...),
+			BlockedDomains: append([]string(nil), request.Options.BlockedDomains...),
 		},
 	})
 	if err != nil {

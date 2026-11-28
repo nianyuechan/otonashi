@@ -95,6 +95,38 @@ func TestWebpageServiceRequiresStartAndValidatesPorts(t *testing.T) {
 	}
 }
 
+func TestWebpageServiceRejectsDomainPolicyBeforeBrowser(t *testing.T) {
+	fake := newFakeWebpageExecutor()
+	close(fake.release)
+	service := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{443}}, fake)
+	_, err := service.Inspect(context.Background(), api.WebpageRequest{
+		URL: "https://evil.test/",
+		Options: api.WebpageOptions{
+			AllowedDomains: []string{"example.com"},
+			BlockedDomains: []string{"ads.example.com"},
+		},
+	})
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeWebpageBlocked {
+		t.Fatalf("domain-policy error = %v, want webpage_blocked", err)
+	}
+	if len(fake.calls) != 0 {
+		t.Fatalf("blocked request reached the browser: %+v", fake.calls)
+	}
+}
+
+func TestWebpageServiceAllowsSubdomainWithinDomainPolicy(t *testing.T) {
+	fake := newFakeWebpageExecutor()
+	close(fake.release)
+	service := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{443}}, fake)
+	response, err := service.Inspect(context.Background(), api.WebpageRequest{
+		URL: "https://gist.github.com/", Options: api.WebpageOptions{AllowedDomains: []string{"github.com"}},
+	})
+	if err != nil || response.StatusCode != 200 || len(fake.calls) != 1 {
+		t.Fatalf("allowed subdomain = %+v, %v, browser calls=%d", response, err, len(fake.calls))
+	}
+}
+
 func TestWebpageServiceRejectsOversizedScreenshot(t *testing.T) {
 	fake := newFakeWebpageExecutor()
 	fake.respond = func(_ context.Context, req api.WebpageRequest) (api.WebpageResponse, error) {
@@ -211,6 +243,7 @@ func TestWebpageProbeTracksRedirectChainAndBlockedHeader(t *testing.T) {
 
 func TestWebpageRequestDecisionBlocksNonHTTPAndExtractAssets(t *testing.T) {
 	request := api.WebpageRequest{Mode: api.ModeExtract}
+	const mainFrame = cdp.FrameID("main")
 	cases := []struct {
 		url      string
 		resource string
@@ -224,15 +257,15 @@ func TestWebpageRequestDecisionBlocksNonHTTPAndExtractAssets(t *testing.T) {
 		{url: "wss://example.com/socket", resource: "WebSocket", allowed: false, block: false},
 	}
 	for _, tc := range cases {
-		event := &fetch.EventRequestPaused{Request: &network.Request{URL: tc.url}, ResourceType: network.ResourceType(tc.resource)}
-		allowed, block := webpageRequestDecision(request, event)
+		event := &fetch.EventRequestPaused{Request: &network.Request{URL: tc.url}, ResourceType: network.ResourceType(tc.resource), FrameID: mainFrame}
+		allowed, block := webpageRequestDecision(request, event, mainFrame)
 		if allowed != tc.allowed || block != tc.block {
 			t.Errorf("decision(%s, %s) = %v,%v want %v,%v", tc.url, tc.resource, allowed, block, tc.allowed, tc.block)
 		}
 	}
 	if allowed, _ := webpageRequestDecision(api.WebpageRequest{Mode: api.ModeScreenshot}, &fetch.EventRequestPaused{
-		Request: &network.Request{URL: "https://example.com/a.png"}, ResourceType: network.ResourceTypeImage,
-	}); !allowed {
+		Request: &network.Request{URL: "https://example.com/a.png"}, ResourceType: network.ResourceTypeImage, FrameID: mainFrame,
+	}, mainFrame); !allowed {
 		t.Fatal("screenshot mode must allow images")
 	}
 }

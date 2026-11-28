@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,4 +69,55 @@ func TestWebpageValidatePortWhitelist(t *testing.T) {
 			t.Fatalf("%s was not rejected by port whitelist: %v", raw, err)
 		}
 	}
+}
+
+func TestWebpageValidateNormalizesDomainPolicies(t *testing.T) {
+	request := WebpageRequest{
+		URL: "https://example.com/",
+		Options: WebpageOptions{
+			AllowedDomains: []string{" Example.COM. ", "example.com", "news.example.com"},
+			BlockedDomains: []string{"ADS.Example.COM."},
+		},
+	}
+	if err := request.Validate(DefaultWebpageLimits(30 * time.Second)); err != nil {
+		t.Fatalf("valid domain policy rejected: %v", err)
+	}
+	if got := request.Options.AllowedDomains; len(got) != 2 || got[0] != "example.com" || got[1] != "news.example.com" {
+		t.Fatalf("allowed domains = %#v", got)
+	}
+	if got := request.Options.BlockedDomains; len(got) != 1 || got[0] != "ads.example.com" {
+		t.Fatalf("blocked domains = %#v", got)
+	}
+
+	cases := []struct {
+		name string
+		opts WebpageOptions
+		want string
+	}{
+		{name: "wildcard", opts: WebpageOptions{AllowedDomains: []string{"*.example.com"}}, want: "wildcard"},
+		{name: "path", opts: WebpageOptions{BlockedDomains: []string{"example.com/path"}}, want: "wildcard or path"},
+		{name: "empty", opts: WebpageOptions{AllowedDomains: []string{"  "}}, want: "empty"},
+		{name: "leading dot", opts: WebpageOptions{AllowedDomains: []string{".example.com"}}, want: "start with a dot"},
+		{name: "double dot", opts: WebpageOptions{AllowedDomains: []string{"example..com"}}, want: "empty labels"},
+		{name: "whitespace", opts: WebpageOptions{AllowedDomains: []string{"exa mple.com"}}, want: "whitespace"},
+		{name: "hyphen edge", opts: WebpageOptions{AllowedDomains: []string{"-example.com"}}, want: "hyphen"},
+		{name: "too many", opts: WebpageOptions{AllowedDomains: manyDomains(65)}, want: "64"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := WebpageRequest{URL: "https://example.com/", Options: tc.opts}
+			err := req.Validate(DefaultWebpageLimits(30 * time.Second))
+			if err == nil || err.Code != CodeInvalidArgument || !strings.Contains(err.Message, tc.want) {
+				t.Fatalf("error = %+v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func manyDomains(count int) []string {
+	result := make([]string, 0, count)
+	for index := 0; index < count; index++ {
+		result = append(result, "d"+strconv.Itoa(index)+".example.com")
+	}
+	return result
 }

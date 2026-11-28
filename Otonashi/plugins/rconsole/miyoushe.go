@@ -1850,6 +1850,9 @@ func (p *plugin) handleMiyousheMessage(ctx context.Context, c *sdk.Context) (sdk
 	if len(refs) == 0 {
 		return sdk.Next, nil
 	}
+	if rconsoleYields(c, event) {
+		return sdk.Next, nil
+	}
 	if !p.allowCooldown(cooldownKey(c) + ":mys") {
 		return sdk.Stop, nil
 	}

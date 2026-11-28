@@ -1867,6 +1867,9 @@ func (p *plugin) handleXiaohongshuMessage(ctx context.Context, c *sdk.Context) (
 	if len(refs) == 0 {
 		return sdk.Next, nil
 	}
+	if rconsoleYields(c, event) {
+		return sdk.Next, nil
+	}
 	if !p.allowCooldown(cooldownKey(c) + ":xhs") {
 		return sdk.Stop, nil
 	}

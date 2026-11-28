@@ -22,11 +22,13 @@ type WebpageRequest struct {
 }
 
 type WebpageOptions struct {
-	Width        int    `json:"width,omitempty"`
-	Height       int    `json:"height,omitempty"`
-	TimeoutMS    int    `json:"timeout_ms,omitempty"`
-	WaitUntil    string `json:"wait_until,omitempty"`
-	MaxTextRunes int    `json:"max_text_runes,omitempty"`
+	Width          int      `json:"width,omitempty"`
+	Height         int      `json:"height,omitempty"`
+	TimeoutMS      int      `json:"timeout_ms,omitempty"`
+	WaitUntil      string   `json:"wait_until,omitempty"`
+	MaxTextRunes   int      `json:"max_text_runes,omitempty"`
+	AllowedDomains []string `json:"allowed_domains,omitempty"`
+	BlockedDomains []string `json:"blocked_domains,omitempty"`
 }
 
 type WebpageResult struct {

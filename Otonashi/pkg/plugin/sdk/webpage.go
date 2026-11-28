@@ -47,11 +47,13 @@ type WebpageRequest struct {
 }
 
 type WebpageOptions struct {
-	Width        int
-	Height       int
-	Timeout      time.Duration
-	WaitUntil    string
-	MaxTextRunes int
+	Width          int
+	Height         int
+	Timeout        time.Duration
+	WaitUntil      string
+	MaxTextRunes   int
+	AllowedDomains []string
+	BlockedDomains []string
 }
 
 // WebpageResult is a detached copy owned by the plugin. Screenshot bytes are

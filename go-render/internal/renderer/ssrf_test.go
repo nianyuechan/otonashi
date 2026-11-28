@@ -35,6 +35,27 @@ func TestIsBlockedIPCoverage(t *testing.T) {
 	}
 }
 
+func TestMatchDomainHostRequiresExactDomainOrDotSubdomain(t *testing.T) {
+	cases := []struct {
+		host   string
+		domain string
+		want   bool
+	}{
+		{host: "example.com", domain: "example.com", want: true},
+		{host: "EXAMPLE.COM.", domain: "example.com", want: true},
+		{host: "news.example.com", domain: "example.com", want: true},
+		{host: "deep.news.example.com", domain: "example.com", want: true},
+		{host: "notexample.com", domain: "example.com", want: false},
+		{host: "example.com.evil.test", domain: "example.com", want: false},
+		{host: "example.co", domain: "example.com", want: false},
+	}
+	for _, tc := range cases {
+		if got := MatchDomainHost(tc.host, tc.domain); got != tc.want {
+			t.Errorf("MatchDomainHost(%q, %q) = %v, want %v", tc.host, tc.domain, got, tc.want)
+		}
+	}
+}
+
 func TestNetworkPolicyValidateURLPortAndCredentials(t *testing.T) {
 	policy := NetworkPolicy{AllowedPorts: map[int]bool{80: true, 443: true}}
 	if _, err := policy.ValidateURL("https://example.com/a"); err != nil {

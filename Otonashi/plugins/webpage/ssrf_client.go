@@ -15,16 +15,19 @@ import (
 )
 
 var (
-	errTargetInvalid  = errors.New("webpage target is invalid")
-	errTargetBlocked  = errors.New("webpage target is blocked")
-	errTargetTooLarge = errors.New("webpage target response is too large")
+	errTargetInvalid       = errors.New("webpage target is invalid")
+	errTargetBlocked       = errors.New("webpage target is blocked")
+	errTargetDomainBlocked = errors.New("webpage target domain is blocked")
+	errTargetTooLarge      = errors.New("webpage target response is too large")
 )
 
 // targetPolicy is the plugin-side SSRF gate for the static HTTP path. The
 // browser path repeats the same address policy inside go-render, independently.
 type targetPolicy struct {
-	allowedPorts map[int]bool
-	allowPrivate bool
+	allowedPorts  map[int]bool
+	allowPrivate  bool
+	allowedDomain []string
+	blockedDomain []string
 }
 
 func newTargetPolicy(allowPrivate bool, allowedPorts []int) targetPolicy {
@@ -39,6 +42,28 @@ func newTargetPolicy(allowPrivate bool, allowedPorts []int) targetPolicy {
 		ports[443] = true
 	}
 	return targetPolicy{allowedPorts: ports, allowPrivate: allowPrivate}
+}
+
+func (p targetPolicy) withDomains(allowed, blocked []string) targetPolicy {
+	p.allowedDomain = append([]string(nil), allowed...)
+	p.blockedDomain = append([]string(nil), blocked...)
+	return p
+}
+
+func (p targetPolicy) validateResultDomains(finalURL string, redirects []string) error {
+	for _, raw := range append([]string{finalURL}, redirects...) {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			return fmt.Errorf("%w: browser result URL is invalid", errTargetInvalid)
+		}
+		if parsed.Hostname() != "" && domainDenied(parsed.Hostname(), p.allowedDomain, p.blockedDomain) {
+			return fmt.Errorf("%w: redirected domain is not allowed", errTargetDomainBlocked)
+		}
+	}
+	return nil
 }
 
 func (p targetPolicy) validate(raw string) (*url.URL, error) {
@@ -58,6 +83,9 @@ func (p targetPolicy) validate(raw string) (*url.URL, error) {
 	}
 	if parsed.Host == "" || parsed.Hostname() == "" {
 		return nil, fmt.Errorf("%w: url must contain a host", errTargetInvalid)
+	}
+	if domainDenied(parsed.Hostname(), p.allowedDomain, p.blockedDomain) {
+		return nil, fmt.Errorf("%w: domain %s is not allowed", errTargetDomainBlocked, parsed.Hostname())
 	}
 	port := 80
 	if scheme == "https" {

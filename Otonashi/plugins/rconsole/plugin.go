@@ -987,6 +987,9 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 	if len(refs) == 0 {
 		return sdk.Next, nil
 	}
+	if rconsoleYields(c, event) {
+		return sdk.Next, nil
+	}
 	if !p.allowCooldown(cooldownKey(c)) {
 		return sdk.Stop, nil
 	}
@@ -1161,6 +1164,9 @@ func (p *plugin) handleDouyinMessage(ctx context.Context, c *sdk.Context) (sdk.R
 	if len(refs) == 0 {
 		return sdk.Next, nil
 	}
+	if rconsoleYields(c, event) {
+		return sdk.Next, nil
+	}
 	if !p.allowCooldown(cooldownKey(c) + ":douyin") {
 		return sdk.Stop, nil
 	}
@@ -1284,6 +1290,9 @@ func (p *plugin) handleXiaoheiheMessage(ctx context.Context, c *sdk.Context) (sd
 	}
 	refs := parseXiaoheiheRefsFromSegments(event.Message)
 	if len(refs) == 0 {
+		return sdk.Next, nil
+	}
+	if rconsoleYields(c, event) {
 		return sdk.Next, nil
 	}
 	if !p.allowCooldown(cooldownKey(c) + ":xhh") {
@@ -1725,6 +1734,29 @@ func hasJSONSegment(segments []sdk.Segment) bool {
 		}
 	}
 	return false
+}
+
+func rconsoleYields(c *sdk.Context, event *sdk.Event) bool {
+	if c == nil || c.Commands == nil {
+		return false
+	}
+	return c.Commands.ClaimsHigherPriority(rconsoleEventText(event))
+}
+
+func rconsoleEventText(event *sdk.Event) string {
+	if event == nil {
+		return ""
+	}
+	var builder strings.Builder
+	for _, segment := range event.Message {
+		if segment.Type != "text" {
+			continue
+		}
+		if text, ok := segment.Data["text"].(string); ok {
+			builder.WriteString(text)
+		}
+	}
+	return builder.String()
 }
 
 func accountID(c *sdk.Context) int64 {

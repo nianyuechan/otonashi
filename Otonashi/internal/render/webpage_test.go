@@ -46,7 +46,10 @@ func TestInspectWebpageCallsIndependentEndpointAndDecodesResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := client.InspectWebpage(context.Background(), WebpageRequest{
-		URL: "https://example.com/", Mode: "both", Options: WebpageOptions{Width: 1024, Height: 768},
+		URL: "https://example.com/", Mode: "both", Options: WebpageOptions{
+			Width: 1024, Height: 768,
+			AllowedDomains: []string{"example.com"}, BlockedDomains: []string{"ads.example.com"},
+		},
 	})
 	if err != nil {
 		t.Fatalf("InspectWebpage() error = %v", err)
@@ -59,6 +62,10 @@ func TestInspectWebpageCallsIndependentEndpointAndDecodesResult(t *testing.T) {
 	}
 	if gotBody.Mode != "both" || gotBody.Options.TimeoutMS != 2000 || gotBody.Options.MaxTextRunes != 6000 {
 		t.Fatalf("request defaults = %+v", gotBody)
+	}
+	if len(gotBody.Options.AllowedDomains) != 1 || gotBody.Options.AllowedDomains[0] != "example.com" ||
+		len(gotBody.Options.BlockedDomains) != 1 || gotBody.Options.BlockedDomains[0] != "ads.example.com" {
+		t.Fatalf("domain policy not transmitted: %+v", gotBody.Options)
 	}
 	if result.FinalURL != "https://example.com/final" || result.Description != "描述" || result.StatusCode != 200 ||
 		len(result.Screenshot) == 0 || len(result.Redirects) != 2 {
