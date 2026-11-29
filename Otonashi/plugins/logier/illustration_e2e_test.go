@@ -272,7 +272,7 @@ plugins:
 					renderedMu.Unlock()
 					return decoded
 				}
-				if kind == "fortune" && strings.Contains(decoded, "今日运势 · OTONASHI") {
+				if kind == "fortune" && strings.Contains(decoded, "今日运势 · LOGIER") {
 					renderedMu.Unlock()
 					return decoded
 				}

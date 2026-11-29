@@ -45,7 +45,7 @@ background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight
   <section class="paper">
     {{.Corners}}
     <header class="card-header">
-      <span class="source-badge"><span class="dot"></span>今日运势 · OTONASHI</span>
+      <span class="source-badge"><span class="dot"></span>今日运势 · LOGIER</span>
       <div class="date">{{.Date}}</div>
     </header>
     <section class="hero-banner">

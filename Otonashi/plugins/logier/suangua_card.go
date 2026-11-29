@@ -51,7 +51,7 @@ color:#E0E5FF}
 </head>
 <body>
 <div class="card">
-<div class="header"><span>六 十 四 卦 · 算 一 卦</span><span>OTONASHI</span></div>
+<div class="header"><span>六 十 四 卦 · 算 一 卦</span><span>卜卦问心</span></div>
 <div class="requester"><strong>{{.Requester}}</strong> 心中所念</div>
 {{if .HasQuestion}}<div class="question{{if .QuestionClass}} {{.QuestionClass}}{{end}}">“{{.Question}}”</div>{{else}}<div class="quiet">未言明所问，以心起卦</div>{{end}}
 <div class="divider"></div>

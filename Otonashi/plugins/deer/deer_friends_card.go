@@ -36,7 +36,7 @@ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:
 </head>
 <body>
 <div class="card" id="ready">
-<div class="header"><span>鹿 友 名 册</span><span>OTONASHI</span></div>
+<div class="header"><span>鹿 友 名 册</span><span>DEER</span></div>
 <div class="title">{{.Title}}</div>
 <div class="subtitle">{{.Subtitle}}</div>
 <div class="range">{{.Range}}</div>

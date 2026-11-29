@@ -248,7 +248,7 @@ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:
 </head>
 <body>
 <div class="card" id="ready">
-<div class="header"><span>{{.Label}}</span><span>OTONASHI</span></div>
+<div class="header"><span>{{.Label}}</span><span>DEER</span></div>
 <div class="title">{{.Title}}</div>
 <div class="range">{{.Range}}（同次数按用户 ID 升序）</div>
 <div class="columns"><span>名次</span><span>成员</span><span>本月次数</span></div>

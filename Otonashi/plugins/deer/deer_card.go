@@ -49,7 +49,7 @@ font-size:12px;color:#6E779E}
 </head>
 <body>
 <div class="card" id="ready">
-<div class="header"><span>鹿 月 历</span><span>OTONASHI</span></div>
+<div class="header"><span>鹿 月 历</span><span>DEER</span></div>
 <div class="title">{{.Title}}</div>
 <div class="name{{if .NameLong}} name-long{{end}}">{{.Name}}</div>
 <div class="status">{{.Status}}</div>

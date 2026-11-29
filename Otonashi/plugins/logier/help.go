@@ -26,7 +26,7 @@ const (
 	HelpPriority = 37
 
 	helpTitle    = "音无帮助"
-	helpSubtitle = "Otonashi · 离线功能菜单"
+	helpSubtitle = "离线功能菜单"
 	helpFooter   = "Otonashi · 音无"
 
 	helpEmptyText  = "当前没有已运行且启用的功能。"
