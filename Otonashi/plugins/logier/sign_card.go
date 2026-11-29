@@ -46,7 +46,7 @@ background-image:var(--poster);background-repeat:no-repeat;background-size:conta
 mask-image:linear-gradient(180deg,#000 0%,#000 72%,rgba(0,0,0,.62) 88%,transparent 100%)}
 .poster-veil{inset:0;z-index:2;background:linear-gradient(180deg,
 rgba(252,250,255,0) 0%,rgba(252,250,255,0) 62%,rgba(252,250,255,.03) 70%,rgba(252,250,255,.20) 82%,rgba(252,250,255,.55) 94%,rgba(252,250,255,.78) 100%)}
-.journal-corner{z-index:7;opacity:.78;filter:drop-shadow(0 0 3px rgba(255,255,255,.62)) drop-shadow(0 1px 2px rgba(65,50,110,.24))}
+.journal-corner{z-index:7;opacity:1;filter:drop-shadow(0 0 3px rgba(255,255,255,.62)) drop-shadow(0 0 1px rgba(65,50,110,.90))}
 .poster-head{position:absolute;left:0;right:0;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;
 gap:12px;padding:18px 50px 26px;background:linear-gradient(180deg,rgba(252,251,255,.88) 0%,rgba(252,251,255,.40) 58%,rgba(252,251,255,0) 100%)}
 .poster-head .source-badge{background:rgba(255,253,255,.84);border-color:rgba(160,146,220,.34);color:#4F5EC7;
@@ -57,7 +57,7 @@ box-shadow:0 8px 20px rgba(90,74,130,.13);backdrop-filter:none;-webkit-backdrop-
 margin:0 14px 14px;padding:24px 20px 14px;border-radius:26px;overflow:visible;
 border:1px solid rgba(179,167,230,.46);
 background:linear-gradient(180deg,rgba(255,253,255,.94) 0%,rgba(250,248,255,.955) 55%,rgba(247,244,255,.97) 100%);
-box-shadow:0 24px 54px rgba(86,72,130,.22),inset 0 1px 0 rgba(255,255,255,.96),inset 0 0 0 1px rgba(255,255,255,.36)}
+box-shadow:0 20px 40px rgba(86,72,130,.20),inset 0 1px 0 rgba(255,255,255,.96),inset 0 0 0 1px rgba(255,255,255,.36)}
 .poster-status{position:absolute;top:-15px;left:20px;z-index:5;display:inline-flex;align-items:center;
 padding:6px 14px;border-radius:999px;background:rgba(255,253,255,.94);border:1px solid var(--accent-line);
 color:var(--accent-ink);font-size:11.5px;line-height:1.45;letter-spacing:.04em;white-space:nowrap;
