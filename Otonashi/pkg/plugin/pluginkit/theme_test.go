@@ -174,6 +174,22 @@ func TestJournalCornersAreSelfContained(t *testing.T) {
 	}
 }
 
+func TestSharedHeroKeepsPortraitHeadAndCornersClearOfHeader(t *testing.T) {
+	css := CardDesignCSS(ThemeMediaLight)
+	for _, want := range []string{
+		".hero-banner img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top}",
+		".journal-corner{position:absolute;width:30px;height:30px",
+		".journal-corner--tl{left:3px;top:3px}",
+		".journal-corner--tr{right:3px;top:3px;transform:scaleX(-1)}",
+		".journal-corner--bl{left:3px;bottom:3px;transform:scaleY(-1)}",
+		".journal-corner--br{right:3px;bottom:3px;transform:scale(-1,-1)}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("shared card geometry missing %q", want)
+		}
+	}
+}
+
 func TestCardThemeClassFallsBackToMediaLight(t *testing.T) {
 	if got := CardThemeClass(ThemeMysticDark); got != "theme-mystic-dark" {
 		t.Fatalf("theme class = %q", got)

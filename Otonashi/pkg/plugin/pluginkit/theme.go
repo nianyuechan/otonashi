@@ -53,11 +53,11 @@ border-radius:18px;border:1px solid var(--line);background:var(--paper);backdrop
 -webkit-backdrop-filter:var(--paper-filter,none);box-shadow:var(--shadow)}
 .paper::before{content:"";position:absolute;inset:0;pointer-events:none;background:var(--paper-glow)}
 .paper>*{position:relative;z-index:1}
-.journal-corner{position:absolute;width:42px;height:42px;color:var(--corner);opacity:.62;pointer-events:none;z-index:0}
-.journal-corner--tl{left:8px;top:8px}
-.journal-corner--tr{right:8px;top:8px;transform:scaleX(-1)}
-.journal-corner--bl{left:8px;bottom:8px;transform:scaleY(-1)}
-.journal-corner--br{right:8px;bottom:8px;transform:scale(-1,-1)}`
+.journal-corner{position:absolute;width:30px;height:30px;color:var(--corner);opacity:.62;pointer-events:none;z-index:0}
+.journal-corner--tl{left:3px;top:3px}
+.journal-corner--tr{right:3px;top:3px;transform:scaleX(-1)}
+.journal-corner--bl{left:3px;bottom:3px;transform:scaleY(-1)}
+.journal-corner--br{right:3px;bottom:3px;transform:scale(-1,-1)}`
 
 // CardComponentsCSS is the shared component layer. A card only supplies its
 // content-specific sizing on top; class names, radii, badges and typography
@@ -71,7 +71,7 @@ background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-i
 background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink);font-size:12px;line-height:1.2;white-space:nowrap}
 .pill--accent{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-ink)}
 .hero-banner{position:relative;width:100%;border-radius:14px;overflow:hidden;background:var(--hero-bg);border:1px solid var(--line-strong);box-shadow:var(--hero-shadow)}
-.hero-banner img{display:block;width:100%;height:100%;object-fit:cover}
+.hero-banner img{display:block;width:100%;height:100%;object-fit:cover;object-position:center top}
 .hero-banner .placeholder{display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-size:26px;font-weight:700;letter-spacing:.24em;color:var(--accent-ink)}
 .hero-banner .hero-tint{position:absolute;inset:0;pointer-events:none;background:var(--hero-tint)}
 .hero-banner .hero-caption{position:absolute;left:16px;bottom:14px;display:flex;align-items:center;gap:8px}

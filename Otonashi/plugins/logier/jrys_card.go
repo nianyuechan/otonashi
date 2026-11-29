@@ -11,6 +11,7 @@ const fortuneCardTemplate = `<!DOCTYPE html>
 <meta charset="utf-8">
 <style>
 {{.DesignCSS}}
+.paper{display:flex;flex-direction:column}
 .hero-banner{margin-top:14px;height:354px}
 .hero-banner img{height:100%}
 .hero-banner .hero-tint{background:
@@ -20,15 +21,17 @@ radial-gradient(circle at 82% 20%,rgba(220,227,255,.55) 0 1px,transparent 2px),
 radial-gradient(circle at 92% 58%,rgba(220,227,255,.42) 0 1px,transparent 2px),
 linear-gradient(180deg,rgba(10,12,26,.22) 0%,rgba(10,12,26,.48) 62%,rgba(10,12,26,.68) 100%)}
 .hero-caption{position:relative;z-index:2}
-.identity{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-top:16px}
+.card-header{padding:0 14px}
+.identity{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px}
 .name{flex:1;min-width:0;font-size:23px;line-height:1.25;font-weight:700;color:var(--ink);word-break:break-all;overflow-wrap:anywhere}
 .status{flex:0 0 auto;max-width:280px;padding:6px 12px;border-radius:999px;background:var(--accent-soft);
 border:1px solid var(--accent-line);color:var(--accent-ink);font-size:11.5px;line-height:1.45;text-align:center;word-break:break-all}
-.fortune-stats{margin-top:14px;grid-template-columns:1.1fr 1.9fr}
+.fortune-stats{margin-top:14px;grid-template-columns:1fr 1fr}
+.fortune-stats .stat-card{display:flex;flex-direction:column;justify-content:space-between}
 .level{font-size:31px;line-height:1.1;font-weight:760;letter-spacing:.08em;color:var(--accent-ink);white-space:nowrap}
-.stars{font-size:19px;line-height:1.2;letter-spacing:.12em;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stars{font-size:22px;line-height:1.2;letter-spacing:.12em;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .luck-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
-.luck-pill{display:flex;align-items:flex-start;gap:8px;min-height:58px;padding:10px 13px;white-space:normal;
+.luck-pill{display:flex;align-items:center;gap:8px;min-height:46px;padding:8px 13px;white-space:normal;
 border-radius:14px;background:var(--stat-bg);border:1px solid var(--line)}
 .luck-pill .tag{flex:0 0 26px;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;
 background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight:700;border:1px solid var(--accent-line)}
@@ -37,6 +40,7 @@ background:var(--accent-soft);color:var(--accent-ink);font-size:12px;font-weight
 .verse{font-size:14.5px;line-height:1.8;color:var(--ink);word-break:break-all;overflow-wrap:anywhere}
 .verse-caption{margin-top:8px;font-size:10px;letter-spacing:.16em;color:var(--muted)}
 .date{font-size:11px;letter-spacing:.1em;color:var(--muted);white-space:nowrap}
+.card-footer{margin-top:auto;padding-left:14px;padding-right:14px}
 #ready{}
 </style>
 </head>

@@ -34,6 +34,8 @@ func TestSignCardUsesWarmLightJournalTheme(t *testing.T) {
 		`class="note-box note"`,
 		`class="pill pill--accent"`,
 		`journal-corner--tl`,
+		`.card-header{padding:0 14px}`,
+		`.card-footer{padding-left:14px;padding-right:14px}`,
 	} {
 		if !strings.Contains(request.HTML, want) {
 			t.Fatalf("sign HTML missing %q", want)
@@ -57,7 +59,7 @@ func TestFortuneCardUsesMysticDarkJournalTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := renderer.last()
-	if request.Options.Width != 700 || request.Options.Height != 860 ||
+	if request.Options.Width != 700 || request.Options.Height != 807 ||
 		request.Options.DeviceScaleFactor != 1.0 ||
 		request.Options.WaitUntil != sdk.WaitDocumentStable || request.Options.WaitSelector != "#ready" {
 		t.Fatalf("fortune render options = %+v", request.Options)
@@ -70,6 +72,13 @@ func TestFortuneCardUsesMysticDarkJournalTheme(t *testing.T) {
 		`class="luck-row"`,
 		`class="note-box verse-note"`,
 		`journal-corner--tl`,
+		`.paper{display:flex;flex-direction:column}`,
+		`.fortune-stats{margin-top:14px;grid-template-columns:1fr 1fr}`,
+		`.fortune-stats .stat-card{display:flex;flex-direction:column;justify-content:space-between}`,
+		`.luck-pill{display:flex;align-items:center;gap:8px;min-height:46px;padding:8px 13px`,
+		`.identity{display:flex;align-items:center`,
+		`.card-footer{margin-top:auto;padding-left:14px;padding-right:14px}`,
+		`object-position:center top`,
 	} {
 		if !strings.Contains(request.HTML, want) {
 			t.Fatalf("fortune HTML missing %q", want)

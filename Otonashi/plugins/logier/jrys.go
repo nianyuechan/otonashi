@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
@@ -31,6 +32,14 @@ const (
 	FortunePriority = 31
 
 	fortuneDateLayout = "2006-01-02"
+
+	// The base frame is measured on the normal one-line nickname at the 700px
+	// card width. Each extra wrapped nickname line adds one 23px/1.25 line box;
+	// the cap keeps pathological display names from producing a huge viewport.
+	fortuneCardBaseHeight   = 807
+	fortuneCardLineHeight   = 29
+	fortuneNameRunesPerLine = 20
+	fortuneMaxNameLines     = 4
 
 	fortuneUnavailableText = "运势记录暂时不可用，请稍后重试。"
 	fortuneRedrawnStatus   = "异象骤生，运势已改"
@@ -364,7 +373,7 @@ func (p *fortunePlugin) replyCard(ctx context.Context, c *sdk.Context, data fort
 	outcome := c.Render.RenderWithFallback(ctx, sdk.RenderRequest{
 		HTML: html,
 		Options: sdk.RenderOptions{
-			Width: 700, Height: 860, DeviceScaleFactor: 1.0,
+			Width: 700, Height: fortuneCardHeight(data), DeviceScaleFactor: 1.0,
 			WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready",
 		},
 	})
@@ -377,6 +386,22 @@ func (p *fortunePlugin) replyCard(ctx context.Context, c *sdk.Context, data fort
 		return sdk.Stop, err
 	}
 	return p.replyText(ctx, c, fortuneText(data, outcome.Text))
+}
+
+// fortuneCardHeight keeps the measured one-line frame, then grows by whole
+// wrapped nickname lines so a long group card never clips the footer. The
+// estimate is intentionally conservative: a CJK nickname is wider than Latin
+// text at the same rune count, and a small surplus only leaves a gap above the
+// bottom-anchored footer when the name happens to fit on fewer lines.
+func fortuneCardHeight(data fortuneCardData) int {
+	lines := (utf8.RuneCountInString(strings.TrimSpace(data.Name)) + fortuneNameRunesPerLine - 1) / fortuneNameRunesPerLine
+	if lines < 1 {
+		lines = 1
+	}
+	if lines > fortuneMaxNameLines {
+		lines = fortuneMaxNameLines
+	}
+	return fortuneCardBaseHeight + (lines-1)*fortuneCardLineHeight
 }
 
 func (p *fortunePlugin) replyText(ctx context.Context, c *sdk.Context, text string) (sdk.Result, error) {

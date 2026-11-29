@@ -18,6 +18,7 @@ const signCardTemplate = `<!DOCTYPE html>
 #content{}
 .hero-banner{margin-top:14px;height:{{.IllustrationHeight}}px}
 .hero-banner img{height:100%}
+.card-header{padding:0 14px}
 .profile-row{display:flex;align-items:center;gap:14px;margin-top:16px;min-height:78px}
 .avatar{width:58px;height:58px;border-radius:50%;flex:0 0 58px;display:flex;align-items:center;justify-content:center;
 background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;font-size:23px;font-weight:700;
@@ -35,6 +36,7 @@ img.avatar{display:block;object-fit:cover;box-shadow:0 0 0 3px var(--accent-soft
 .note{margin-top:14px}
 .quote{font-size:15px;line-height:1.65;color:var(--ink);word-break:break-all;overflow-wrap:anywhere}
 .quote-long{font-size:13px;line-height:1.55}
+.card-footer{padding-left:14px;padding-right:14px}
 #ready{}
 </style>
 </head>
