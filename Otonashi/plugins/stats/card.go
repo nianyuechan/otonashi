@@ -156,7 +156,7 @@ func detailNameLines(name string) int {
 
 func buildRankCard(window Window, snapshot Snapshot, rows []Entry, settings settings) cardData {
 	data := newCardData()
-	data.Badge = "触发统计 · STATS"
+	data.Badge = "音无 · 聆听统计"
 	data.Title = "本群指令排行"
 	data.Subtitle = fmt.Sprintf("%s · 前 %d 名 · 仅统计本群", window.Label(), settings.topN)
 	if window == WindowTotal {
@@ -179,10 +179,10 @@ func buildRankCard(window Window, snapshot Snapshot, rows []Entry, settings sett
 	data.RowsTitle = window.Label() + "榜单"
 	if len(rows) == 0 {
 		data.Empty = true
-		data.EmptyHint = "本群还没有可统计的触发，先发几条指令暖暖场吧。"
+		data.EmptyHint = "群里还很安静，先发几条指令唤醒音无吧。"
 	}
 	if settings.showFootnotes {
-		data.Footnote = "调度中心实时采集 · 仅记录计数，不保存消息内容"
+		data.Footnote = "音无静默计次 · 仅记录触发数，不保存对话内容"
 	}
 	if data.Empty {
 		data.Height = cardEmptyHeight
@@ -194,9 +194,9 @@ func buildRankCard(window Window, snapshot Snapshot, rows []Entry, settings sett
 
 func buildGlobalCard(selected Window, day, month, total Snapshot, rows []Entry, overview Overview, settings settings) cardData {
 	data := newCardData()
-	data.Badge = "触发统计 · 全局"
+	data.Badge = "音无 · 全局聆听"
 	data.Title = "全局指令统计"
-	data.Subtitle = "全账号合并 · 仅主人可见"
+	data.Subtitle = "音无全账号汇总 · 仅主人可见"
 	anomalies := overview.Failed + overview.Denied + overview.Cooldown
 	data.Stats = []cardStat{
 		{Value: formatCount(total.Total), Label: "累计触发"},
@@ -215,7 +215,7 @@ func buildGlobalCard(selected Window, day, month, total Snapshot, rows []Entry, 
 	data.RowsTitle = selected.Label() + "榜单"
 	if len(rows) == 0 {
 		data.Empty = true
-		data.EmptyHint = selected.Label() + "窗口还没有任何触发记录。"
+		data.EmptyHint = selected.Label() + "这里还没有指令回响。"
 	}
 	if settings.showFootnotes {
 		data.Footnote = fmt.Sprintf("失败 %d · 拒绝 %d · 冷却 %d（本进程）",
@@ -232,7 +232,7 @@ func buildGlobalCard(selected Window, day, month, total Snapshot, rows []Entry, 
 func buildInspectCard(query string, window Window, snapshot Snapshot, matches []Entry, settings settings) cardData {
 	data := newCardData()
 	primary := matches[0]
-	data.Badge = "触发统计 · 明细"
+	data.Badge = "音无 · 指令明细"
 	data.Detail = true
 	data.Title = "指令统计"
 	data.Subtitle = fmt.Sprintf("关键词「%s」· %s · 命中 %d 条", query, window.Label(), len(matches))
@@ -255,7 +255,7 @@ func buildInspectCard(query string, window Window, snapshot Snapshot, matches []
 		data.Rows = buildRows(rest, snapshot.Max)
 	}
 	if settings.showFootnotes {
-		data.Footnote = "调度中心实时采集 · 仅记录计数，不保存消息内容"
+		data.Footnote = "音无静默计次 · 仅记录触发数，不保存对话内容"
 	}
 	data.Height = detailHeightFor(len(data.Rows), detailNameLines(primary.DisplayName()))
 	return data
@@ -297,7 +297,7 @@ func globalFallback(selected Window, day, month, total Snapshot, rows []Entry, o
 	fmt.Fprintf(&builder, "拦截与异常：失败 %d · 拒绝 %d · 冷却 %d\n",
 		overview.Failed, overview.Denied, overview.Cooldown)
 	if len(rows) == 0 {
-		fmt.Fprintf(&builder, "%s窗口还没有任何触发记录。", selected.Label())
+		fmt.Fprintf(&builder, "%s这里还没有指令回响。", selected.Label())
 		return builder.String()
 	}
 	fmt.Fprintf(&builder, "%s榜单：\n", selected.Label())

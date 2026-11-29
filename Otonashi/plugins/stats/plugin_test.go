@@ -493,7 +493,7 @@ func TestRankAllZeroRepliesText(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("result = %v err = %v", result, err)
 	}
-	if sender.count() != 1 || !strings.Contains(sender.lastText(), "还没有触发记录") {
+	if sender.count() != 1 || !strings.Contains(sender.lastText(), "唤醒音无") {
 		t.Fatalf("replies = %d text = %q", sender.count(), sender.lastText())
 	}
 }
@@ -528,7 +528,7 @@ func TestGlobalAllZeroRepliesText(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("result = %v err = %v", result, err)
 	}
-	if sender.count() != 1 || !strings.Contains(sender.lastText(), "还没有任何触发记录") {
+	if sender.count() != 1 || !strings.Contains(sender.lastText(), "还没有任何指令回响") {
 		t.Fatalf("replies = %d text = %q", sender.count(), sender.lastText())
 	}
 }

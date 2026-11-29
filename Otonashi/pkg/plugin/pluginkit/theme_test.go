@@ -104,7 +104,7 @@ func TestCardDesignCSSProvidesFrostedStatPanel(t *testing.T) {
 		".stat-num{font-size:22px;line-height:1.15;font-weight:800;color:#28324b;font-variant-numeric:tabular-nums",
 		".stat-caption{margin-top:2px;font-size:12px;line-height:1.25;font-weight:600;color:#8c96ad",
 		".stat-badge{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:44px;height:44px",
-		".stat-badge--like{background:linear-gradient(145deg,#ffeaf1 0%,#ffdbe7 100%)}",
+		".stat-badge--like{background:linear-gradient(145deg,#FFF1F8 0%,#F7E0EF 100%)}",
 		".stat-badge--coin{background:linear-gradient(145deg,#f4edff 0%,#eadcff 100%)}",
 	} {
 		if !strings.Contains(css, want) {
@@ -122,7 +122,7 @@ func TestBrandWatermarkIsSelfContainedAndKeepsCase(t *testing.T) {
 	if !strings.Contains(css, ".brand-mark") || !strings.Contains(markup, "by Rukawa") {
 		t.Fatal("brand watermark CSS or copy is missing")
 	}
-	for _, want := range []string{`.brand-mark`, `class="brand-mark"`, `class="brand-star"`, `OTONASHI`, `by Rukawa`, `#b5bcf0`, `#e6fff6`, `#ffffff`} {
+	for _, want := range []string{`.brand-mark`, `class="brand-mark"`, `class="brand-star"`, `OTONASHI`, `by Rukawa`, `#b5bcf0`, `#EEF2FF`, `#ffffff`} {
 		if !strings.Contains(css+markup, want) {
 			t.Fatalf("brand watermark declaration %q missing", want)
 		}

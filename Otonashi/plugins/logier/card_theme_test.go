@@ -28,7 +28,7 @@ func TestSignCardUsesWarmLightJournalTheme(t *testing.T) {
 	}
 	for _, want := range []string{
 		`class="card theme-warm-light"`,
-		`--page-bg:#fbf1e3`,
+		`--page-bg:#F6F5FF`,
 		`class="hero-banner"`,
 		`class="stat-grid stats"`,
 		`class="note-box note"`,
@@ -64,7 +64,7 @@ func TestFortuneCardUsesMysticDarkJournalTheme(t *testing.T) {
 	}
 	for _, want := range []string{
 		`class="card theme-mystic-dark"`,
-		`--page-bg:#151025`,
+		`--page-bg:#13162B`,
 		`class="hero-banner"`,
 		`class="stat-grid fortune-stats"`,
 		`class="luck-row"`,

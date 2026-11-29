@@ -8,8 +8,8 @@
 html,body{margin:0;padding:0}
 body{
   width:700px;min-height:100vh;overflow:hidden;
-  background:linear-gradient(152deg,#eef8ff 0%,#f7fbff 42%,#eef7ff 100%);
-  color:#1a2938;
+  background:linear-gradient(152deg,#F6F7FF 0%,#FBFBFF 42%,#F4F0FF 100%);
+  color:#282E4A;
   font-family:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
 }
 {{.DesignCSS}}
@@ -23,7 +23,7 @@ body{
   border-radius:18px;
   background:var(--card-paper,rgba(255,255,255,.84));
   border:1px solid rgba(255,255,255,.78);
-  box-shadow:0 10px 26px rgba(41,104,166,.09);
+  box-shadow:0 10px 26px rgba(70,84,150,.10);
   overflow:hidden;
 }
 /* Only two small star accents, kept in the outer corner whitespace. There is
@@ -33,12 +33,12 @@ body{
 }
 .xhs-star--left{left:3px;top:3px}
 .xhs-star--right{right:3px;top:3px}
-.xhs-star path{fill:#82c9ff;opacity:.7}
+.xhs-star path{fill:#A9B4F2;opacity:.72}
 .xhs-stack{position:relative;z-index:3;min-width:0}
 .xhs-hero{
   position:relative;height:366px;margin:0 0 16px;border-radius:14px;overflow:hidden;
-  background:#eaf5ff;border:1px solid rgba(255,255,255,.84);
-  box-shadow:0 8px 18px rgba(38,102,166,.10);
+  background:#EEF1FF;border:1px solid rgba(255,255,255,.84);
+  box-shadow:0 8px 18px rgba(80,95,170,.11);
 }
 .xhs-hero img{display:block;width:100%;height:100%;object-fit:cover;object-position:center center}
 .xhs-hero--portrait .cover-bg{
@@ -47,7 +47,7 @@ body{
 }
 .xhs-hero--portrait .cover-fg{position:relative;z-index:1;object-fit:contain;object-position:center center}
 .xhs-title{
-  margin:0 0 12px;color:#142536;font-size:25px;line-height:1.3;font-weight:800;
+  margin:0 0 12px;color:#282E4A;font-size:25px;line-height:1.3;font-weight:800;
   letter-spacing:.01em;word-break:break-word;overflow:hidden;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
 }
@@ -60,20 +60,20 @@ body{
   display:inline-flex;align-items:center;height:28px;max-width:280px;
   padding:0 12px;border-radius:999px;
   font-size:11.5px;line-height:1;font-weight:650;letter-spacing:.02em;
-  color:#45647f;background:rgba(255,255,255,.62);
-  border:1px solid rgba(148,191,223,.27);
+  color:#5B6490;background:rgba(255,255,255,.66);
+  border:1px solid rgba(160,172,240,.28);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .xhs-pill-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .xhs-pill--author{
-  color:#1f587f;background:rgba(226,244,255,.82);
-  border-color:rgba(114,185,233,.32);
+  color:#4F5EC7;background:rgba(233,237,255,.86);
+  border-color:rgba(125,143,247,.34);
 }
 .xhs-summary{
   margin:0;padding:14px 16px 16px;border-radius:14px;
-  background:rgba(247,252,255,.72);
-  border:1px solid rgba(159,202,232,.24);
-  color:#39556c;font-size:13.5px;line-height:1.65;
+  background:rgba(250,251,255,.74);
+  border:1px solid rgba(170,182,245,.24);
+  color:#3E4668;font-size:13.5px;line-height:1.65;
   word-break:break-word;overflow:hidden;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;
 }
@@ -102,19 +102,19 @@ body{
         <section class="xhs-summary" aria-label="笔记摘要">{{.Summary}}</section>
         <section class="stat-panel stat-panel--2x2 xhs-stats" aria-label="互动数据">
           <div class="stat-cell">
-            <span class="stat-badge stat-badge--like" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21.2l-1.4-1.3C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.4L12 21.2z" fill="#ff709a" stroke="#ea3e73" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.7 7.5c.5-1.1 1.5-1.8 2.7-1.9" fill="none" stroke="#ffffff" stroke-opacity=".72" stroke-width="1.3" stroke-linecap="round"/></svg></span>
+            <span class="stat-badge stat-badge--like" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21.2l-1.4-1.3C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.4L12 21.2z" fill="#F2A9C9" stroke="#D479A0" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.7 7.5c.5-1.1 1.5-1.8 2.7-1.9" fill="none" stroke="#ffffff" stroke-opacity=".72" stroke-width="1.3" stroke-linecap="round"/></svg></span>
             <span class="stat-body"><span class="stat-num">{{.Likes}}</span><span class="stat-caption">点赞</span></span>
           </div>
           <div class="stat-cell">
-            <span class="stat-badge stat-badge--collect" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.4 3.6h11.2a1.5 1.5 0 0 1 1.5 1.5v15.4l-7.1-4.5-7.1 4.5V5.1A1.5 1.5 0 0 1 6.4 3.6z" fill="#ffd463" stroke="#f0a324" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.8 6v8.6" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"/></svg></span>
+            <span class="stat-badge stat-badge--collect" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.4 3.6h11.2a1.5 1.5 0 0 1 1.5 1.5v15.4l-7.1-4.5-7.1 4.5V5.1A1.5 1.5 0 0 1 6.4 3.6z" fill="#D2CBFF" stroke="#9A8FDD" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.8 6v8.6" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"/></svg></span>
             <span class="stat-body"><span class="stat-num">{{.Favorites}}</span><span class="stat-caption">收藏</span></span>
           </div>
           <div class="stat-cell">
-            <span class="stat-badge stat-badge--comment" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.6c5.1 0 8.8 3 8.8 7.1 0 4.1-3.7 7.1-8.8 7.1-1 0-2-.1-2.9-.4L5 20.2l.7-3.5C4.1 15.2 3.2 13.1 3.2 10.7 3.2 6.6 6.9 3.6 12 3.6z" fill="#9cd2ff" stroke="#3592e8" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.6" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="12" cy="10.6" r="1.15" fill="#2576c9"/><circle cx="15.4" cy="10.6" r="1.15" fill="#2576c9"/></svg></span>
+            <span class="stat-badge stat-badge--comment" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.6c5.1 0 8.8 3 8.8 7.1 0 4.1-3.7 7.1-8.8 7.1-1 0-2-.1-2.9-.4L5 20.2l.7-3.5C4.1 15.2 3.2 13.1 3.2 10.7 3.2 6.6 6.9 3.6 12 3.6z" fill="#C9D6FF" stroke="#7D8FF7" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.6" cy="10.6" r="1.15" fill="#4F5EC7"/><circle cx="12" cy="10.6" r="1.15" fill="#4F5EC7"/><circle cx="15.4" cy="10.6" r="1.15" fill="#4F5EC7"/></svg></span>
             <span class="stat-body"><span class="stat-num">{{.Comments}}</span><span class="stat-caption">评论</span></span>
           </div>
           <div class="stat-cell">
-            <span class="stat-badge stat-badge--share" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#24b470" stroke-width="4" stroke-linecap="round"/><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#6ce6a8" stroke-width="1.9" stroke-linecap="round"/><path d="M13.4 3.8L22.2 9.4 13.4 15Z" fill="#6ce6a8" stroke="#24b470" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+            <span class="stat-badge stat-badge--share" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#7D8FF7" stroke-width="4" stroke-linecap="round"/><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#C9D3FF" stroke-width="1.9" stroke-linecap="round"/><path d="M13.4 3.8L22.2 9.4 13.4 15Z" fill="#C9D3FF" stroke="#7D8FF7" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
             <span class="stat-body"><span class="stat-num">{{.Shares}}</span><span class="stat-caption">分享</span></span>
           </div>
         </section>

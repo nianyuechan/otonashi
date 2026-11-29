@@ -274,7 +274,7 @@ func (p *plugin) handleGlobal(ctx context.Context, c *sdk.Context) (sdk.Result, 
 		return p.replyText(ctx, c, "统计暂时不可用，请稍后再试。")
 	}
 	if total.Total == 0 && day.WindowCount == 0 && month.WindowCount == 0 {
-		result, replyErr := p.replyText(ctx, c, "【全局指令统计】\n还没有任何触发记录，先让机器人跑几条指令吧。")
+		result, replyErr := p.replyText(ctx, c, "【全局指令统计】\n还没有任何指令回响，先发几条指令唤醒音无吧。")
 		if replyErr == nil {
 			p.markFired(key, settings.cooldown)
 		}
@@ -491,7 +491,7 @@ func entriesForWindow(window Window, day, month, total Snapshot) []Entry {
 }
 
 func emptyRankText(window Window) string {
-	return fmt.Sprintf("【本群指令排行 · %s】\n本群还没有触发记录，先发几条指令再试试。\n只统计成功处理的指令，让行、去重与冷却不计入。", window.Label())
+	return fmt.Sprintf("【本群指令排行 · %s】\n群里还很安静，先发几条指令唤醒音无吧。\n只统计成功处理的指令，让行、去重与冷却不计入。", window.Label())
 }
 
 func inspectArgument(text string) string {
