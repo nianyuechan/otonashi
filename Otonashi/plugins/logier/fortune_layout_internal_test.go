@@ -17,6 +17,9 @@ func TestFortuneCardHeightKeepsPosterBaseline(t *testing.T) {
 	if got := fortuneCardHeight(data); got != fortuneCardBaseHeight {
 		t.Fatalf("normal fortune height = %d, want %d", got, fortuneCardBaseHeight)
 	}
+	if panel := fortunePanelRequiredHeight(data); panel >= float64(fortunePanelBaseBudget) {
+		t.Fatalf("normal panel height = %.2f, want a compact panel below %d", panel, fortunePanelBaseBudget)
+	}
 	if got := fortuneCardHeight(fortuneCardData{Name: "   "}); got != fortuneCardBaseHeight {
 		t.Fatalf("blank nickname height = %d, want %d", got, fortuneCardBaseHeight)
 	}
@@ -32,7 +35,7 @@ func TestFortuneCardHeightGrowsForWrappedPanelContent(t *testing.T) {
 		t.Fatalf("name height %d is below required %.2f", nameHeight, required)
 	}
 
-	longVerse := strings.Repeat("长签文需要自然换行，并且不能把页脚挤出海报。", 8)
+	longVerse := strings.Repeat("长签文需要自然换行，并且不能把页脚挤出海报。", 10)
 	verseData := fortuneCardData{Name: "群名片", Verse: longVerse}
 	verseHeight := fortuneCardHeight(verseData)
 	if verseHeight <= fortuneCardBaseHeight {
@@ -54,9 +57,14 @@ func TestFortuneCardHeightAlwaysCoversRequirement(t *testing.T) {
 					Verse: strings.Repeat("签", verseRunes),
 				}
 				height := fortuneCardHeight(data)
-				required := float64(fortuneCardOuterInset+fortunePosterTopHeight+fortuneCardBottomMargin) + fortunePanelRequiredHeight(data)
-				if fortunePanelRequiredHeight(data) < fortunePanelMinHeight {
-					required = fortuneCardBaseHeight
+				panel := fortunePanelRequiredHeight(data)
+				required := float64(fortuneCardOuterInset+fortunePosterTopHeight+fortuneCardBottomMargin) + panel
+				want := fortuneCardBaseHeight
+				if panel > float64(fortunePanelBaseBudget) {
+					want = int(math.Ceil(required))
+				}
+				if height != want {
+					t.Fatalf("name=%d verse=%d good=%d: height %d, want %d (panel %.2f)", runes, verseRunes, goodRunes, height, want, panel)
 				}
 				if float64(height)+0.5 < math.Ceil(required) {
 					t.Fatalf("name=%d verse=%d good=%d: height %d < required %.2f", runes, verseRunes, goodRunes, height, required)

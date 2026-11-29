@@ -40,15 +40,15 @@ background-image:var(--poster);background-repeat:no-repeat;background-size:conta
 -webkit-mask-image:linear-gradient(180deg,#000 0%,#000 72%,rgba(0,0,0,.62) 88%,transparent 100%);
 mask-image:linear-gradient(180deg,#000 0%,#000 72%,rgba(0,0,0,.62) 88%,transparent 100%)}
 .poster-veil{inset:0;z-index:2;background:linear-gradient(180deg,
-rgba(8,10,24,0) 0%,rgba(8,10,24,0) 38%,rgba(8,10,24,.06) 48%,rgba(8,10,24,.34) 58%,rgba(8,10,24,.72) 100%)}
+rgba(8,10,24,0) 0%,rgba(8,10,24,0) 56%,rgba(8,10,24,.02) 66%,rgba(8,10,24,.16) 78%,rgba(8,10,24,.52) 90%,rgba(8,10,24,.72) 100%)}
 .journal-corner{z-index:7;opacity:.76;filter:drop-shadow(0 1px 4px rgba(0,0,0,.45))}
 .poster-head{position:absolute;left:0;right:0;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;
 gap:12px;padding:18px 50px 26px;background:linear-gradient(180deg,rgba(6,8,20,.74) 0%,rgba(6,8,20,.34) 58%,rgba(6,8,20,0) 100%)}
 .poster-head .source-badge{background:rgba(12,15,34,.62);border-color:rgba(204,214,255,.34);color:#EEF1FF;
 box-shadow:0 8px 20px rgba(0,0,0,.28);backdrop-filter:none;-webkit-backdrop-filter:none}
 .date{font-size:11px;letter-spacing:.10em;color:#E9ECFF;white-space:nowrap;text-shadow:0 1px 8px rgba(0,0,0,.62)}
-.poster-stage{flex:0 0 458px;min-height:458px;position:relative;z-index:3}
-.poster-panel{position:relative;z-index:4;flex:1 1 520px;min-height:520px;display:flex;flex-direction:column;
+.poster-stage{flex:1 1 auto;min-height:458px;position:relative;z-index:3}
+.poster-panel{position:relative;z-index:4;flex:0 0 auto;display:flex;flex-direction:column;
 margin:0 14px 14px;padding:20px 20px 14px;border-radius:26px;overflow:hidden;
 border:1px solid rgba(148,166,255,.34);
 background:linear-gradient(180deg,rgba(30,35,66,.90) 0%,rgba(19,23,48,.93) 54%,rgba(14,17,36,.95) 100%);
@@ -64,12 +64,12 @@ background:rgba(255,255,255,.065);border-color:rgba(148,166,255,.24)}
 .level{font-size:34px;line-height:1.05;font-weight:780;letter-spacing:.08em;color:var(--accent-ink);white-space:nowrap}
 .stars{font-size:22px;line-height:1.25;letter-spacing:.12em;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .luck-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
-.luck-pill{display:flex;align-items:center;gap:8px;min-height:58px;padding:10px 14px;white-space:normal;
+.luck-pill{display:flex;align-items:center;gap:8px;min-height:48px;padding:9px 14px;white-space:normal;
 border-radius:15px;background:rgba(255,255,255,.055);border:1px solid rgba(148,166,255,.24)}
 .luck-pill .tag{flex:0 0 28px;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;
 background:rgba(148,166,255,.16);color:var(--accent-ink);font-size:12px;font-weight:700;border:1px solid rgba(148,166,255,.40)}
 .luck-pill .value{flex:1;min-width:0;font-size:12.5px;line-height:1.55;color:var(--ink);word-break:break-all}
-.verse-note{display:flex;flex-direction:column;justify-content:center;flex:1 1 auto;margin-top:16px;padding:14px 18px 16px 20px;
+.verse-note{margin-top:16px;padding:14px 18px 14px 20px;
 background:rgba(255,255,255,.045);border-color:rgba(148,166,255,.24)}
 .verse{font-size:15px;line-height:1.85;color:var(--ink);word-break:break-all;overflow-wrap:anywhere}
 .verse-caption{margin-top:10px;font-size:10px;letter-spacing:.16em;color:var(--muted)}

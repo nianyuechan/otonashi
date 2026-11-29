@@ -1,8 +1,9 @@
 package logier
 
 // sign_layout_internal_test.go pins the 700 px poster geometry. The upper
-// illustration band is fixed, the frosted panel starts at 520 px, and the card
-// grows only when the wrapped profile or quote exceeds that panel.
+// illustration band has a 458 px floor and flexes into the leftover space, while
+// the frosted panel packs its real content and grows the card only when the
+// wrapped profile or quote exceeds the 520 px base budget.
 
 import (
 	"math"
@@ -14,6 +15,9 @@ func TestSignCardHeightKeepsPosterDefaults(t *testing.T) {
 	if height := signCardHeight(signCardLayout{Name: "签到员", Quote: "愿今天的风，替你把烦恼吹远。"}); height != signCardBaseHeight {
 		t.Fatalf("default card height = %d, want %d", height, signCardBaseHeight)
 	}
+	if panel := signPanelRequiredHeight(signCardLayout{Name: "签到员", Quote: "愿今天的风，替你把烦恼吹远。"}); panel >= float64(signPanelBaseBudget) {
+		t.Fatalf("default panel height = %.2f, want a compact panel below %d", panel, signPanelBaseBudget)
+	}
 	longName := strings.Repeat("超长昵称", 10) // 40 runes
 	if height := signCardHeight(signCardLayout{Name: longName, Quote: "愿今天的风，替你把烦恼吹远。"}); height != signCardBaseHeight {
 		t.Fatalf("40-rune name height = %d, want the %d px poster baseline", height, signCardBaseHeight)
@@ -23,7 +27,7 @@ func TestSignCardHeightKeepsPosterDefaults(t *testing.T) {
 func TestSignCardHeightFollowsContent(t *testing.T) {
 	shortQuote := "愿今天的风，替你把烦恼吹远。"
 	longQuote := strings.Repeat("长寄语需要自然换行，并且不能挤掉底部信息。", 8)
-	veryLongQuote := strings.Repeat("长寄语需要自然换行，并且不能挤掉底部信息。", 18)
+	veryLongQuote := strings.Repeat("长寄语需要自然换行，并且不能挤掉底部信息。", 30)
 	cases := []struct {
 		name   string
 		layout signCardLayout
@@ -61,7 +65,16 @@ func TestSignCardHeightAlwaysCoversRequirement(t *testing.T) {
 			layout.Quote = strings.Repeat("寄", quoteRunes)
 			layout.LongQuote = quoteRunes > signCompactQuoteRunes
 			height := signCardHeight(layout)
-			if required := signCardRequiredHeight(layout); float64(height)+0.5 < math.Ceil(required) {
+			required := signCardRequiredHeight(layout)
+			want := signCardBaseHeight
+			if required > float64(signCardBaseHeight) {
+				want = int(math.Ceil(required)) + signCardGrowMargin
+			}
+			if height != want {
+				t.Fatalf("name=%d quote=%d: height %d, want %d (required %.2f)",
+					runes, quoteRunes, height, want, required)
+			}
+			if float64(height)+0.5 < math.Ceil(required) {
 				t.Fatalf("name=%d quote=%d: height %d < required %.2f",
 					runes, quoteRunes, height, required)
 			}

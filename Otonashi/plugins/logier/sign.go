@@ -546,20 +546,25 @@ func signDisplayName(evt *sdk.Event) string {
 	return strconv.FormatInt(evt.UserID, 10)
 }
 
-// The card is a 700 px poster: a 458 px clear illustration band and a 520 px
-// frosted panel, with a 14 px sheet gutter and 14 px bottom margin. The panel
-// grows only when the wrapped profile or quote needs more room than the minimum.
+// The card is a 700 px poster: the clear band has a 458 px floor and the
+// frosted panel packs its real content height. Short quotes keep the 1020 px
+// poster and let the band grow towards 640 px; a panel above the 520 px base
+// budget grows the card while the band stays at its floor.
 const (
 	signCardBaseHeight   = 1020
 	signPosterTopHeight  = 458
-	signPanelMinHeight   = 520
 	signCardBottomMargin = 14
 	signCardOuterInset   = 28
+	signPanelBaseBudget  = signCardBaseHeight - signCardOuterInset - signPosterTopHeight - signCardBottomMargin
 	// signCardGrowMargin absorbs font-metric rounding once the card has to grow.
 	signCardGrowMargin = 8
 
-	signPanelPadding   = 38
-	signProfileHeight  = 78
+	signPanelPadding = 40
+	// signProfileHeight is the measured border-box height of .profile-row with
+	// one name line: a 58 px avatar, 25 px name line, 7 px gap, 18.84 px sign
+	// line, an 8 px gap and 28.39 px meta pills. The old 78 px min-height was
+	// only a floor and left the required height 9.23 px short.
+	signProfileHeight  = 87.25
 	signNameLineHeight = 26
 	// The name shares the row with the greeting; 430 px is a conservative
 	// content width after the greeting and its gap.
@@ -569,11 +574,13 @@ const (
 	// PingFang/Microsoft YaHei stack, so the boundary is intentionally safe.
 	signNameASCIIWidth = 18
 
-	signStatsTopGap   = 16
-	signStatsHeight   = 72
-	signNoteTopGap    = 16
-	signNotePadding   = 32
-	signFooterHeight  = 62
+	signStatsTopGap     = 16
+	signStatsHeight     = 72
+	signNoteTopGap      = 16
+	signNoteBlockHeight = 30
+	// signFooterHeight is the measured footer box: a 16 px top margin, a 45 px
+	// footer, and no extra row gap. The previous 62 px over-counted by 1 px.
+	signFooterHeight  = 61
 	signNoteLineWidth = 560
 
 	signQuoteShortLineHeight = 24.75
@@ -585,15 +592,17 @@ const (
 )
 
 // signCardLayout is everything that decides the render viewport height. The
-// pale band is fixed, so a very tall picture can no longer push the footer out.
+// clear band is elastic above its floor, so a very tall picture cannot push the
+// footer out while a short quote exposes more of the picture.
 type signCardLayout struct {
 	Name      string
 	Quote     string
 	LongQuote bool
 }
 
-// signCardHeight returns the 1020 px poster baseline, then grows the frosted
-// panel when the measured profile or quote needs more room.
+// signCardHeight keeps the 1020 px poster baseline while the clear band flexes
+// into the leftover space. A panel above the 520 px base budget grows the card,
+// with the band held at its 458 px floor and the grow margin absorbing rounding.
 func signCardHeight(layout signCardLayout) int {
 	required := signCardRequiredHeight(layout)
 	if required <= float64(signCardBaseHeight) {
@@ -602,14 +611,13 @@ func signCardHeight(layout signCardLayout) int {
 	return int(math.Ceil(required)) + signCardGrowMargin
 }
 
-// signCardRequiredHeight measures the fixed clear band plus the frosted panel
-// conservatively at one em for CJK/ASCII text.
+// signCardRequiredHeight measures the 458 px clear-band floor plus the panel's
+// compact content height at one em for CJK/ASCII text.
 func signCardRequiredHeight(layout signCardLayout) float64 {
-	panel := signPanelRequiredHeight(layout)
-	if panel < signPanelMinHeight {
-		panel = signPanelMinHeight
-	}
-	return signCardOuterInset + signPosterTopHeight + panel + signCardBottomMargin
+	return signCardOuterInset +
+		signPosterTopHeight +
+		signPanelRequiredHeight(layout) +
+		signCardBottomMargin
 }
 
 func signPanelRequiredHeight(layout signCardLayout) float64 {
@@ -625,7 +633,7 @@ func signPanelRequiredHeight(layout signCardLayout) float64 {
 		fontSize, asciiWidth, lineHeight = float64(signQuoteLongRuneWidth), float64(signQuoteLongASCIIWidth), float64(signQuoteLongLineHeight)
 	}
 	quoteLines := signTextLines(layout.Quote, signNoteLineWidth, fontSize, asciiWidth)
-	note := float64(signNotePadding) + float64(quoteLines)*lineHeight
+	note := float64(signNoteBlockHeight) + float64(quoteLines)*lineHeight
 
 	return float64(signPanelPadding) +
 		profile +

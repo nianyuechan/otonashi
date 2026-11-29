@@ -34,24 +34,30 @@ const (
 
 	fortuneDateLayout = "2006-01-02"
 
-	// The poster is 700 px wide. The clear illustration band is fixed at 458 px
-	// and the frosted panel starts at 520 px, so the normal card is 1020 px and
-	// the picture keeps roughly 46% of the paper. Longer names, luck lines and
-	// verses grow the panel instead of clipping the footer.
+	// The poster is 700 px wide. The clear illustration band has a 458 px floor,
+	// while the frosted panel now packs its real content height. Short text keeps
+	// the 1020 px poster and lets the clear band grow to roughly 580 px; longer
+	// names, luck lines and verses grow the panel instead of clipping the footer.
 	fortuneCardBaseHeight    = 1020
 	fortunePosterTopHeight   = 458
-	fortunePanelMinHeight    = 520
 	fortuneCardBottomMargin  = 14
 	fortuneCardOuterInset    = 28
-	fortunePanelPadding      = 34
+	fortunePanelBaseBudget   = fortuneCardBaseHeight - fortuneCardOuterInset - fortunePosterTopHeight - fortuneCardBottomMargin
+	fortunePanelPadding      = 36
 	fortuneIdentityMinHeight = 42
-	fortuneNameLineHeight    = 30
+	fortuneNameLineHeight    = 32
 	fortuneNameRunesPerLine  = 18
 	fortuneMaxNameLines      = 6
-	fortuneStatsBlockHeight  = 102
-	fortuneLuckBlockHeight   = 72
-	fortuneLuckLineHeight    = 19
-	fortuneNoteBlockHeight   = 70
+	fortuneStatsTopGap       = 18
+	fortuneStatsBlockHeight  = 84
+	fortuneLuckTopGap        = 14
+	fortuneLuckPillMinHeight = 48
+	fortuneLuckPadding       = 18
+	fortuneLuckLineHeight    = 19.375
+	// fortuneNoteBlockHeight is the measured border-box height of .verse-note
+	// before its verse lines: 28 px vertical padding, a 10 px caption gap, an
+	// 18 px caption, and the 2 px frame.
+	fortuneNoteBlockHeight   = 54
 	fortuneVerseLineHeight   = 27.75
 	fortuneFooterBlockHeight = 62
 	fortuneTextGap           = 16
@@ -404,22 +410,21 @@ func (p *fortunePlugin) replyCard(ctx context.Context, c *sdk.Context, data fort
 	return p.replyText(ctx, c, fortuneText(data, outcome.Text))
 }
 
-// fortuneCardHeight keeps the measured 1020 px poster baseline and grows the
-// frosted panel only when the wrapped name, luck lines or verse need more room.
-// The estimate is conservative: a CJK glyph is measured at one em, so a small
-// surplus leaves breathing room inside the panel rather than clipping the
-// bottom-anchored watermark.
+// fortuneCardHeight keeps the 1020 px poster baseline while the panel packs its
+// real content height. The clear band flexes into the leftover space, so a short
+// verse shows more art; once the panel exceeds the 520 px base budget the card
+// grows and the band stays at its 458 px floor.
 func fortuneCardHeight(data fortuneCardData) int {
-	panel := fortunePanelRequiredHeight(data)
-	if panel < fortunePanelMinHeight {
-		panel = fortunePanelMinHeight
+	required := float64(fortuneCardOuterInset+fortunePosterTopHeight+fortuneCardBottomMargin) + fortunePanelRequiredHeight(data)
+	if required <= float64(fortuneCardBaseHeight) {
+		return fortuneCardBaseHeight
 	}
-	return fortuneCardOuterInset + fortunePosterTopHeight + int(math.Ceil(panel)) + fortuneCardBottomMargin
+	return int(math.Ceil(required))
 }
 
 // fortunePanelRequiredHeight models the panel's CSS boxes at the 644 px panel
-// width: 20+14 px padding, identity, 18+84 px stats, 14+58 px luck row,
-// 16 px + note, and the 62 px footer block.
+// width: 20+14 px padding plus the 1 px border, identity, 18+84 px stats,
+// 14 px + the compact 48 px luck row, 16 px + the compact note, and the footer.
 func fortunePanelRequiredHeight(data fortuneCardData) float64 {
 	nameLines := fortuneNameLines(data.Name)
 	identity := float64(fortuneIdentityMinHeight)
@@ -428,18 +433,15 @@ func fortunePanelRequiredHeight(data fortuneCardData) float64 {
 	}
 
 	luckLines := max(fortuneTextLines(data.Good, 230, 12.5, 7), fortuneTextLines(data.Bad, 230, 12.5, 7))
-	luck := float64(fortuneLuckBlockHeight)
-	if luckLines > 1 {
-		luck += float64(luckLines-1) * fortuneLuckLineHeight
-	}
+	luck := math.Max(float64(fortuneLuckPillMinHeight), float64(fortuneLuckPadding)+float64(luckLines)*fortuneLuckLineHeight)
 
 	verseLines := fortuneTextLines(data.Verse, 560, 15, 8)
 	note := float64(fortuneNoteBlockHeight) + float64(verseLines)*fortuneVerseLineHeight
 
 	return float64(fortunePanelPadding) +
 		identity +
-		18 + fortuneStatsBlockHeight +
-		14 + luck +
+		fortuneStatsTopGap + fortuneStatsBlockHeight +
+		fortuneLuckTopGap + luck +
 		fortuneTextGap + note +
 		fortuneFooterBlockHeight
 }
