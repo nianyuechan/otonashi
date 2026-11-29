@@ -47,6 +47,12 @@ type WebpageOptions struct {
 	TimeoutMS         int     `json:"timeout_ms,omitempty"`
 	WaitUntil         string  `json:"wait_until,omitempty"`
 	MaxTextRunes      int     `json:"max_text_runes,omitempty"`
+	// ImageFormat selects the screenshot encoding. Empty means png; jpeg keeps
+	// the same viewport raster with a much smaller photographic payload.
+	ImageFormat string `json:"image_format,omitempty"`
+	// ImageQuality is the JPEG quality (0..100). Zero uses the 85 default and
+	// is ignored for PNG.
+	ImageQuality int `json:"image_quality,omitempty"`
 	// AllowedDomains, when non-empty, restricts the main-frame document and
 	// every redirect hop to an exact domain or one of its dot-prefixed
 	// subdomains. Empty means no domain allowlist. Static subresources are not
@@ -68,6 +74,7 @@ type WebpageResponse struct {
 	TextTruncated bool     `json:"text_truncated,omitempty"`
 	StatusCode    int      `json:"status_code,omitempty"`
 	Redirects     []string `json:"redirects,omitempty"`
+	ContentType   string   `json:"content_type,omitempty"`
 	Screenshot    []byte   `json:"screenshot,omitempty"`
 }
 
@@ -174,6 +181,17 @@ func (r *WebpageRequest) Validate(limits WebpageLimits) *Error {
 	}
 	if r.Options.MaxTextRunes > maxWebpageTextRunes {
 		return invalidWebpage("max_text_runes must not exceed 20000")
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Options.ImageFormat)) {
+	case "":
+		r.Options.ImageFormat = "png"
+	case "png", "jpeg":
+		r.Options.ImageFormat = strings.ToLower(strings.TrimSpace(r.Options.ImageFormat))
+	default:
+		return invalidWebpage("image_format must be png or jpeg")
+	}
+	if r.Options.ImageQuality < 0 || r.Options.ImageQuality > 100 {
+		return invalidWebpage("image_quality must be between 0 and 100")
 	}
 	r.URL = parsed.String()
 	return nil

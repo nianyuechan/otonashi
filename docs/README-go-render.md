@@ -50,7 +50,7 @@ go build -o renderer.exe ./cmd/renderer
 .\renderer.exe -chromium "C:\Program Files\Google\Chrome\Application\chrome.exe"
 ```
 
-启动时即创建浏览器和全部工作页面；浏览器不可用时进程启动失败并输出结构化错误日志。
+启动时即创建浏览器和全部工作页面；浏览器不可用时进程启动失败并输出结构化错误日志。仓库内的 `scripts/start-otonashi.ps1` 在带 `-AllowWebpage` 启动时会默认追加 `-webpage-concurrency 2`，可用 `-WebpageConcurrency` 覆盖；独立运行 `go-render` 时该参数仍默认 1。
 
 ### 配置项
 
@@ -190,6 +190,44 @@ $response.StatusCode
 | `queue_full` | 429 | 页面和队列均已满 |
 | `unavailable` | 503 | 服务未启动、正在关闭或任务被取消 |
 | `internal` | 500 | 其他渲染错误；内部细节只写日志 |
+
+### `POST /v1/webpage`
+
+鉴权与错误响应形状同 `POST /v1/render`，但这是独立的网页检查池：只有 `-allow-webpage=true` 时启动浏览器，否则返回 503 `webpage_disabled`。请求体示例：
+
+```json
+{
+  "url": "https://example.com/",
+  "mode": "screenshot",
+  "options": {
+    "width": 1280,
+    "height": 900,
+    "timeout_ms": 15000,
+    "wait_until": "load",
+    "image_format": "jpeg",
+    "image_quality": 85
+  }
+}
+```
+
+| 字段 | 默认值 | 规则 |
+|---|---:|---|
+| `url` | 无 | 必填，绝对 `http/https` 公网地址，拒绝 userinfo 与非白名单端口 |
+| `mode` | `extract` | `extract`、`screenshot` 或 `both` |
+| `width` / `height` | `1280` / `900` | 1–4096 CSS 像素 |
+| `device_scale_factor` | `1` | 0.1–4 |
+| `timeout_ms` | `15000` | 包含排队与渲染，不能超过 `-max-timeout` |
+| `wait_until` | `load` | `load`、`dom_content_loaded` 或 `network_idle` |
+| `max_text_runes` | `6000` | 0–20000 |
+| `image_format` | `png` | 空串等价 `png`；支持 `png` / `jpeg`，非法值 `invalid_argument` |
+| `image_quality` | `0` → `85` | 0–100，仅 JPEG 生效 |
+| `allowed_domains` / `blocked_domains` | 空 | 只约束主文档与每一跳重定向；子资源不按此列表过滤 |
+
+响应除 `url`、`final_url`、`title`、`description`、`keywords`、`text`、`text_truncated`、`status_code`、`redirects` 外，还返回 `content_type`（主文档 Content-Type）与 `screenshot`（JSON base64；截图超过 8 MiB 由 SDK 门面拒绝）。
+
+`extract` 会在 CDP `Fetch` 中拦住 Document / Image / Font / Media 与非 HTTP scheme，避免正文模式解码图片；`screenshot` / `both` 只拦 Document / Media 与非 HTTP scheme，普通 http(s) 图片、CSS、JS 与字体由 Chromium 内核并发经 `ssrfProxy` 加载。截图模式不执行整页 DOM 提取，只用 `(document.title || '').trim()` 取标题。
+
+截图性能约定：PNG 使用 `optimizeForSpeed`，超过 8 MiB 改为常规 PNG 再拍一次；JPEG 使用 `CaptureScreenshotFormatJpeg`、默认质量 85、`fromSurface` 与 `optimizeForSpeed`，超过 8 MiB 以质量 65 重试。`load` 等待对截图/双模改为两阶段：先等 `readyState !== 'loading'`，再有界等待 `complete`（上限 5 秒，并预留约 3 秒给截图），超窗口仍交互则等一帧 `requestAnimationFrame` 后抢拍，不把慢资源误报为超时。主文档 `status_code >= 400` 或 Content-Type 明确不是 HTML/`text/plain`（如 PDF/ZIP/octet-stream/image/video）时，`screenshot` 直接返回元信息并跳过截图。
 
 ### 出站网络隔离（默认开启）
 

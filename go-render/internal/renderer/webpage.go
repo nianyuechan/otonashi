@@ -520,6 +520,7 @@ type webpageProbe struct {
 	frameID       cdp.FrameID
 	status        int
 	finalURL      string
+	contentType   string
 	redirects     []string
 	blocked       bool
 	domainBlocked bool
@@ -559,12 +560,41 @@ func (p *webpageProbe) recordResponse(event *network.EventResponseReceived) {
 	if event.FrameID == p.frameID && event.Type == network.ResourceTypeDocument {
 		p.status = int(event.Response.Status)
 		p.finalURL = event.Response.URL
+		p.contentType = webpageResponseContentType(event.Response)
 		if event.Response.Headers != nil {
 			if _, ok := event.Response.Headers["X-Otonashi-SSRF-Blocked"]; ok {
 				p.blocked = true
 			}
 		}
 	}
+}
+
+func webpageResponseContentType(response *network.Response) string {
+	if response == nil {
+		return ""
+	}
+	for key, value := range response.Headers {
+		if !strings.EqualFold(key, "Content-Type") {
+			continue
+		}
+		switch typed := value.(type) {
+		case string:
+			return typed
+		case []any:
+			if len(typed) > 0 {
+				if text, ok := typed[0].(string); ok {
+					return text
+				}
+			}
+		}
+	}
+	return response.MimeType
+}
+
+func (p *webpageProbe) contentTypeValue() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.contentType
 }
 
 func (p *webpageProbe) wasBlocked() bool {
@@ -628,7 +658,7 @@ func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequ
 	}
 	actions := []chromedp.Action[chromedp.Void]{
 		protocolAction(network.Enable, network.EnableParams{}),
-		protocolAction(fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{{URLPattern: "*"}}}),
+		protocolAction(fetch.Enable, fetch.EnableParams{Patterns: fetchRequestPatterns(request.Mode)}),
 		protocolAction(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
 			Width:             int64(request.Options.Width),
 			Height:            int64(request.Options.Height),
@@ -643,16 +673,25 @@ func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequ
 		}
 		return api.WebpageResponse{}, classifyWebpageError(parent, err)
 	}
-	ready := "document.readyState === 'complete'"
-	if request.Options.WaitUntil == api.WaitDOMContentLoaded {
-		ready = "document.readyState !== 'loading'"
-	}
-	_, err = chromedp.Run(pageCtx, chromedp.Poll[bool](ready,
-		chromedp.WithPollingInterval(20*time.Millisecond),
-		chromedp.WithPollingTimeout(0),
-	))
-	if err != nil {
-		return api.WebpageResponse{}, classifyWebpageError(parent, err)
+	earlyScreenshot := false
+	if request.Options.WaitUntil == api.WaitLoad && (request.Mode == api.ModeScreenshot || request.Mode == api.ModeBoth) {
+		var waitErr error
+		earlyScreenshot, waitErr = waitWebpageScreenshotLoad(pageCtx, parent, request.Options.TimeoutMS, probe, request.Mode == api.ModeScreenshot)
+		if waitErr != nil {
+			return api.WebpageResponse{}, classifyWebpageError(parent, waitErr)
+		}
+	} else {
+		ready := "document.readyState === 'complete'"
+		if request.Options.WaitUntil == api.WaitDOMContentLoaded {
+			ready = "document.readyState !== 'loading'"
+		}
+		_, err = chromedp.Run(pageCtx, chromedp.Poll[bool](ready,
+			chromedp.WithPollingInterval(20*time.Millisecond),
+			chromedp.WithPollingTimeout(0),
+		))
+		if err != nil {
+			return api.WebpageResponse{}, classifyWebpageError(parent, err)
+		}
 	}
 	if request.Options.WaitUntil == api.WaitNetworkIdle {
 		if err := probe.network.wait(parent, 500*time.Millisecond); err != nil {
@@ -666,32 +705,189 @@ func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequ
 		return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage redirect was blocked by the SSRF policy"}
 	}
 
-	response := api.WebpageResponse{URL: request.URL}
+	status, finalURL, redirects := probe.result(request.URL)
+	if status == 0 {
+		return api.WebpageResponse{}, &api.Error{Code: api.CodeUnavailable, Message: "page did not return an HTTP response"}
+	}
+	response := api.WebpageResponse{
+		URL: request.URL, FinalURL: finalURL, StatusCode: status,
+		Redirects: redirects, ContentType: probe.contentTypeValue(),
+	}
+	if request.Mode == api.ModeScreenshot {
+		if earlyScreenshot || webpageScreenshotEarlyStop(status, response.ContentType) {
+			title, _ := chromedp.Run(pageCtx, chromedp.Evaluate[string]("(document.title || '').trim()"))
+			response.Title = title
+			return response, nil
+		}
+		title, err := chromedp.Run(pageCtx, chromedp.Evaluate[string]("(document.title || '').trim()"))
+		if err != nil {
+			return api.WebpageResponse{}, classifyWebpageError(parent, err)
+		}
+		response.Title = title
+		image, err := captureWebpageScreenshot(pageCtx, request.Options.ImageFormat, request.Options.ImageQuality)
+		if err != nil {
+			return api.WebpageResponse{}, classifyWebpageError(parent, err)
+		}
+		response.Screenshot = image
+		return response, nil
+	}
+
 	expression := strings.ReplaceAll(webpageExtractExpression, "MAX_TEXT_RUNES", fmt.Sprintf("%d", request.Options.MaxTextRunes))
 	info, err := chromedp.Run(pageCtx, chromedp.Evaluate[webpagePageInfo](expression))
 	if err != nil {
 		return api.WebpageResponse{}, classifyWebpageError(parent, err)
 	}
-	status, finalURL, redirects := probe.result(request.URL)
 	response.Title = info.Title
 	response.Description = info.Description
 	response.Keywords = info.Keywords
 	response.Text = info.Text
 	response.TextTruncated = info.Truncated
-	response.FinalURL = finalURL
-	response.StatusCode = status
-	response.Redirects = redirects
-	if status == 0 {
-		return api.WebpageResponse{}, &api.Error{Code: api.CodeUnavailable, Message: "page did not return an HTTP response"}
-	}
-	if request.Mode == api.ModeScreenshot || request.Mode == api.ModeBoth {
-		image, err := chromedp.Run(pageCtx, chromedp.CaptureScreenshot())
+	if request.Mode == api.ModeBoth {
+		image, err := captureWebpageScreenshot(pageCtx, request.Options.ImageFormat, request.Options.ImageQuality)
 		if err != nil {
 			return api.WebpageResponse{}, classifyWebpageError(parent, err)
 		}
 		response.Screenshot = image
 	}
 	return response, nil
+}
+
+func waitWebpageScreenshotLoad(ctx context.Context, parent context.Context, timeoutMS int, probe *webpageProbe, checkEarly bool) (bool, error) {
+	_, err := chromedp.Run(ctx, chromedp.Poll[bool]("document.readyState !== 'loading'",
+		chromedp.WithPollingInterval(20*time.Millisecond),
+		chromedp.WithPollingTimeout(0),
+	))
+	if err != nil {
+		return false, err
+	}
+	if checkEarly {
+		status, _, _ := probe.result("")
+		if webpageScreenshotEarlyStop(status, probe.contentTypeValue()) {
+			return true, nil
+		}
+	}
+	wait := webpageLoadWaitWindow(parent, timeoutMS)
+	if wait > 0 {
+		loadCtx, cancel := context.WithTimeout(ctx, wait)
+		_, err = chromedp.Run(loadCtx, chromedp.Poll[bool]("document.readyState === 'complete'",
+			chromedp.WithPollingInterval(20*time.Millisecond),
+			chromedp.WithPollingTimeout(0),
+		))
+		cancel()
+		if err != nil && parent.Err() != nil {
+			return false, parent.Err()
+		}
+		// A bounded soft wait that expires while the page is still interactive is
+		// expected: take the frame now instead of turning a slow asset into a timeout.
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			return false, err
+		}
+	}
+	if _, err := chromedp.Run(ctx, chromedp.Evaluate[bool](
+		"new Promise(resolve => requestAnimationFrame(() => resolve(true)))",
+		chromedp.EvalAwaitPromise,
+	)); err != nil {
+		return false, err
+	}
+	return false, nil
+}
+
+func webpageLoadWaitWindow(ctx context.Context, timeoutMS int) time.Duration {
+	remaining := time.Duration(timeoutMS) * time.Millisecond
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining = time.Until(deadline)
+	}
+	const reserve = 3 * time.Second
+	if remaining <= reserve {
+		return 0
+	}
+	window := remaining - reserve
+	if window > 5*time.Second {
+		window = 5 * time.Second
+	}
+	return window
+}
+
+func webpageScreenshotEarlyStop(status int, contentType string) bool {
+	if status >= 400 {
+		return true
+	}
+	if status <= 0 {
+		return false
+	}
+	mediaType := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	if mediaType == "" {
+		return false
+	}
+	switch mediaType {
+	case "text/html", "application/xhtml+xml", "text/plain":
+		return false
+	default:
+		return true
+	}
+}
+
+func fetchRequestPatterns(mode string) []*fetch.RequestPattern {
+	patterns := []*fetch.RequestPattern{{ResourceType: network.ResourceTypeDocument}}
+	if mode == api.ModeExtract {
+		patterns = append(patterns,
+			&fetch.RequestPattern{ResourceType: network.ResourceTypeImage},
+			&fetch.RequestPattern{ResourceType: network.ResourceTypeFont},
+			&fetch.RequestPattern{ResourceType: network.ResourceTypeMedia},
+		)
+	} else {
+		patterns = append(patterns, &fetch.RequestPattern{ResourceType: network.ResourceTypeMedia})
+	}
+	for _, scheme := range []string{"file://*", "ftp://*", "ws://*", "wss://*", "chrome://*", "chrome-extension://*"} {
+		patterns = append(patterns, &fetch.RequestPattern{URLPattern: scheme})
+	}
+	return patterns
+}
+
+func captureWebpageScreenshot(ctx context.Context, format string, quality int) ([]byte, error) {
+	target := chromedp.FromContext(ctx).Target
+	if target == nil {
+		return nil, errors.New("webpage screenshot target is unavailable")
+	}
+	if strings.EqualFold(format, "jpeg") {
+		if quality <= 0 {
+			quality = 85
+		}
+		image, err := captureWebpageImage(ctx, target, "jpeg", quality, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(image) <= maxWebpageScreenshotBytes || quality <= 65 {
+			return image, nil
+		}
+		return captureWebpageImage(ctx, target, "jpeg", 65, true)
+	}
+	image, err := captureWebpageImage(ctx, target, "png", 0, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(image) <= maxWebpageScreenshotBytes {
+		return image, nil
+	}
+	return captureWebpageImage(ctx, target, "png", 0, false)
+}
+
+func captureWebpageImage(ctx context.Context, target *chromedp.Target, format string, quality int, optimize bool) ([]byte, error) {
+	fromSurface := true
+	params := cdpage.CaptureScreenshotParams{
+		Format:           cdpage.CaptureScreenshotFormat(format),
+		FromSurface:      &fromSurface,
+		OptimizeForSpeed: &optimize,
+	}
+	if format == "jpeg" {
+		value := int64(quality)
+		params.Quality = &value
+	}
+	result, err := cdp.Call(ctx, target, cdpage.CaptureScreenshot, params)
+	if err != nil {
+		return nil, err
+	}
+	return result.Data, nil
 }
 
 func (b *webpageBrowser) handlePageEvent(ctx context.Context, request api.WebpageRequest, probe *webpageProbe, event any) {

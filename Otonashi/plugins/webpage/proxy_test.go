@@ -254,7 +254,7 @@ func TestInspectWaitUntilPerMode(t *testing.T) {
 			sender := &fakeSender{}
 			inspector := &fakeInspector{result: StatusFinalURL("https://example.com/", "标题", "正文")}
 			c := testContext(sender, view, inspector)
-			if _, err := p.core.inspect(context.Background(), c, config, "https://example.com/", tc.mode); err != nil {
+			if _, err := p.core.inspect(context.Background(), c, config, "https://example.com/", tc.mode, "", 0); err != nil {
 				t.Fatal(err)
 			}
 			if inspector.count() != 1 || inspector.requests[0].Options.WaitUntil != tc.want {

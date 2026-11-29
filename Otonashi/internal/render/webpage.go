@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"image/png"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -27,6 +29,8 @@ type WebpageOptions struct {
 	TimeoutMS      int      `json:"timeout_ms,omitempty"`
 	WaitUntil      string   `json:"wait_until,omitempty"`
 	MaxTextRunes   int      `json:"max_text_runes,omitempty"`
+	ImageFormat    string   `json:"image_format,omitempty"`
+	ImageQuality   int      `json:"image_quality,omitempty"`
 	AllowedDomains []string `json:"allowed_domains,omitempty"`
 	BlockedDomains []string `json:"blocked_domains,omitempty"`
 }
@@ -41,6 +45,7 @@ type WebpageResult struct {
 	TextTruncated bool
 	StatusCode    int
 	Redirects     []string
+	ContentType   string
 	Screenshot    []byte
 }
 
@@ -136,6 +141,17 @@ func (c *Client) validateWebpageRequest(request *WebpageRequest) *Error {
 	if request.Options.MaxTextRunes == 0 {
 		request.Options.MaxTextRunes = 6000
 	}
+	switch strings.ToLower(strings.TrimSpace(request.Options.ImageFormat)) {
+	case "":
+		request.Options.ImageFormat = "png"
+	case "png", "jpeg":
+		request.Options.ImageFormat = strings.ToLower(strings.TrimSpace(request.Options.ImageFormat))
+	default:
+		return invalid("image_format 必须是 png 或 jpeg")
+	}
+	if request.Options.ImageQuality < 0 || request.Options.ImageQuality > 100 {
+		return invalid("image_quality 必须在 0 到 100 之间")
+	}
 	return nil
 }
 
@@ -185,14 +201,19 @@ func (c *Client) doWebpageAttempt(ctx context.Context, payload []byte, attempt i
 		TextTruncated: wire.TextTruncated,
 		StatusCode:    wire.StatusCode,
 		Redirects:     wire.Redirects,
+		ContentType:   wire.ContentType,
 		Screenshot:    wire.Screenshot,
 	}
 	if len(result.Screenshot) > maxWebpageScreenshotBytes {
 		return WebpageResult{}, &Error{Kind: ErrorWebpageTooLarge, Code: "webpage_too_large", Message: "网页截图超过 8 MiB", StatusCode: response.StatusCode, Attempts: attempt}
 	}
 	if len(result.Screenshot) > 0 {
-		if _, err := png.DecodeConfig(bytes.NewReader(result.Screenshot)); err != nil {
-			return WebpageResult{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_png", Message: "网页截图不是有效的 PNG", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
+		_, format, err := image.DecodeConfig(bytes.NewReader(result.Screenshot))
+		if err != nil {
+			return WebpageResult{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_image", Message: "网页截图不是有效的 PNG/JPEG", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
+		}
+		if format != "png" && format != "jpeg" {
+			return WebpageResult{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_image", Message: "网页截图格式不是 PNG/JPEG", StatusCode: response.StatusCode, Attempts: attempt}
 		}
 	}
 	return result, nil
@@ -208,6 +229,7 @@ type webpageWireResponse struct {
 	TextTruncated bool     `json:"text_truncated"`
 	StatusCode    int      `json:"status_code"`
 	Redirects     []string `json:"redirects"`
+	ContentType   string   `json:"content_type"`
 	Screenshot    []byte   `json:"screenshot"`
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
@@ -24,6 +25,15 @@ func tinyPNG(t *testing.T) []byte {
 	return buffer.Bytes()
 }
 
+func tinyJPEG(t *testing.T) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	if err := jpeg.Encode(&buffer, image.NewRGBA(image.Rect(0, 0, 1, 1)), &jpeg.Options{Quality: 85}); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
 func TestInspectWebpageCallsIndependentEndpointAndDecodesResult(t *testing.T) {
 	var gotPath, gotAuth string
 	var gotBody WebpageRequest
@@ -35,7 +45,8 @@ func TestInspectWebpageCallsIndependentEndpointAndDecodesResult(t *testing.T) {
 		payload, _ := json.Marshal(map[string]any{
 			"url": gotBody.URL, "final_url": "https://example.com/final", "title": "标题",
 			"description": "描述", "keywords": "关键词", "text": "正文", "status_code": 200,
-			"redirects": []string{gotBody.URL, "https://example.com/final"}, "screenshot": tinyPNG(t),
+			"content_type": "text/html; charset=utf-8",
+			"redirects":    []string{gotBody.URL, "https://example.com/final"}, "screenshot": tinyJPEG(t),
 		})
 		_, _ = w.Write(payload)
 	}))
@@ -47,7 +58,7 @@ func TestInspectWebpageCallsIndependentEndpointAndDecodesResult(t *testing.T) {
 	}
 	result, err := client.InspectWebpage(context.Background(), WebpageRequest{
 		URL: "https://example.com/", Mode: "both", Options: WebpageOptions{
-			Width: 1024, Height: 768,
+			Width: 1024, Height: 768, ImageFormat: "jpeg", ImageQuality: 85,
 			AllowedDomains: []string{"example.com"}, BlockedDomains: []string{"ads.example.com"},
 		},
 	})
@@ -63,12 +74,15 @@ func TestInspectWebpageCallsIndependentEndpointAndDecodesResult(t *testing.T) {
 	if gotBody.Mode != "both" || gotBody.Options.TimeoutMS != 2000 || gotBody.Options.MaxTextRunes != 6000 {
 		t.Fatalf("request defaults = %+v", gotBody)
 	}
+	if gotBody.Options.ImageFormat != "jpeg" || gotBody.Options.ImageQuality != 85 {
+		t.Fatalf("screenshot options = %+v", gotBody.Options)
+	}
 	if len(gotBody.Options.AllowedDomains) != 1 || gotBody.Options.AllowedDomains[0] != "example.com" ||
 		len(gotBody.Options.BlockedDomains) != 1 || gotBody.Options.BlockedDomains[0] != "ads.example.com" {
 		t.Fatalf("domain policy not transmitted: %+v", gotBody.Options)
 	}
 	if result.FinalURL != "https://example.com/final" || result.Description != "描述" || result.StatusCode != 200 ||
-		len(result.Screenshot) == 0 || len(result.Redirects) != 2 {
+		result.ContentType != "text/html; charset=utf-8" || len(result.Screenshot) == 0 || len(result.Redirects) != 2 {
 		t.Fatalf("result = %+v", result)
 	}
 }
@@ -117,6 +131,8 @@ func TestInspectWebpageRejectsInvalidRequestsLocally(t *testing.T) {
 		{URL: "https://example.com/", Mode: "pdf"},
 		{URL: "https://example.com/", Options: WebpageOptions{Height: 4097}},
 		{URL: "https://example.com/", Options: WebpageOptions{WaitUntil: "document_stable"}},
+		{URL: "https://example.com/", Options: WebpageOptions{ImageFormat: "webp"}},
+		{URL: "https://example.com/", Options: WebpageOptions{ImageFormat: "jpeg", ImageQuality: 101}},
 	}
 	for _, request := range cases {
 		_, err := client.InspectWebpage(context.Background(), request)

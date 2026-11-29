@@ -52,6 +52,8 @@ type WebpageOptions struct {
 	Timeout        time.Duration
 	WaitUntil      string
 	MaxTextRunes   int
+	ImageFormat    string
+	ImageQuality   int
 	AllowedDomains []string
 	BlockedDomains []string
 }
@@ -68,6 +70,7 @@ type WebpageResult struct {
 	TextTruncated bool
 	StatusCode    int
 	Redirects     []string
+	ContentType   string
 	Screenshot    []byte
 }
 

@@ -24,6 +24,9 @@ func TestAutoPluginDescriptorAndDefaults(t *testing.T) {
 	if settings.Mode != sdk.WebpageModeExtract || settings.ReplyErrors {
 		t.Fatalf("auto defaults = %+v", settings)
 	}
+	if settings.ScreenshotFormat != "jpeg" || settings.ScreenshotQuality != 85 || settings.IncludeText {
+		t.Fatalf("auto screenshot defaults = %+v", settings)
+	}
 	p := NewAuto(Options{}).(*autoPlugin)
 	desc := p.Descriptor()
 	if desc.ID != AutoPluginID || desc.Priority != AutoPriority || desc.Version != Version {
@@ -85,6 +88,8 @@ func TestAutoPluginConfigFailClosed(t *testing.T) {
 		{"non-string-item", configMap{"enabled": true, "master_only": false, "blocked_domains": []any{"ok.test", 7}}},
 		{"wildcard", configMap{"enabled": true, "master_only": false, "allowed_domains": []any{"*.example.com"}}},
 		{"invalid-mode", configMap{"enabled": true, "master_only": false, "mode": "video"}},
+		{"invalid-format", configMap{"enabled": true, "master_only": false, "mode": "screenshot", "screenshot_format": "webp"}},
+		{"bad-quality", configMap{"enabled": true, "master_only": false, "mode": "screenshot", "screenshot_quality": 0}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -409,11 +414,12 @@ func TestAutoPluginModes(t *testing.T) {
 		"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
 	}
 	t.Run("screenshot", func(t *testing.T) {
+		jpegBytes := testJPEG(t)
 		p := NewAuto(Options{}).(*autoPlugin)
 		sender := &fakeSender{}
 		inspector := &fakeInspector{result: sdk.WebpageResult{
 			URL: "https://example.com/", FinalURL: "https://example.com/", Title: "截图页",
-			StatusCode: 200, Screenshot: pngBytes,
+			StatusCode: 200, Screenshot: jpegBytes,
 		}}
 		c := testContext(sender, configMap{
 			"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
@@ -427,8 +433,93 @@ func TestAutoPluginModes(t *testing.T) {
 		if inspector.count() != 1 || inspector.requests[0].Mode != sdk.WebpageModeScreenshot {
 			t.Fatalf("inspector = %+v", inspector.requests)
 		}
-		if len(sender.lastOutgoing().Message) != 2 || sender.lastOutgoing().Message[1].Type != "image" {
+		if inspector.requests[0].Options.ImageFormat != "jpeg" || inspector.requests[0].Options.ImageQuality != 85 {
+			t.Fatalf("screenshot options = %+v", inspector.requests[0].Options)
+		}
+		if len(sender.lastOutgoing().Message) != 1 || sender.lastOutgoing().Message[0].Type != "image" {
 			t.Fatalf("outgoing = %+v", sender.lastOutgoing())
+		}
+	})
+
+	t.Run("screenshot-include-text", func(t *testing.T) {
+		jpegBytes := testJPEG(t)
+		p := NewAuto(Options{}).(*autoPlugin)
+		sender := &fakeSender{}
+		inspector := &fakeInspector{result: sdk.WebpageResult{
+			URL: "https://example.com/", FinalURL: "https://example.com/", Title: "截图页",
+			StatusCode: 200, Screenshot: jpegBytes,
+		}}
+		c := testContext(sender, configMap{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
+			"mode": "screenshot", "screenshot_format": "png", "screenshot_quality": 92, "include_text": true,
+		}, inspector)
+		c.Event.Message = []sdk.Segment{sdk.Text("https://example.com/")}
+		if _, err := p.handleMessage(context.Background(), c); err != nil {
+			t.Fatal(err)
+		}
+		if inspector.requests[0].Options.ImageFormat != "png" || inspector.requests[0].Options.ImageQuality != 92 {
+			t.Fatalf("screenshot options = %+v", inspector.requests[0].Options)
+		}
+		if len(sender.lastOutgoing().Message) != 2 || sender.lastOutgoing().Message[0].Type != "text" ||
+			!strings.Contains(sender.lastText(), "网页截图：截图页") {
+			t.Fatalf("outgoing = %+v", sender.lastOutgoing())
+		}
+	})
+
+	t.Run("screenshot-non-html-reply-errors", func(t *testing.T) {
+		p := NewAuto(Options{}).(*autoPlugin)
+		sender := &fakeSender{}
+		inspector := &fakeInspector{result: sdk.WebpageResult{
+			URL: "https://example.com/a.pdf", FinalURL: "https://example.com/a.pdf",
+			StatusCode: 200, ContentType: "application/pdf",
+		}}
+		c := testContext(sender, configMap{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
+			"mode": "screenshot", "reply_errors": true,
+		}, inspector)
+		c.Event.Message = []sdk.Segment{sdk.Text("https://example.com/a.pdf")}
+		result, err := p.handleMessage(context.Background(), c)
+		if err != nil || result != sdk.Stop || sender.count() != 1 {
+			t.Fatalf("result=%v err=%v replies=%d", result, err, sender.count())
+		}
+		if !strings.Contains(sender.lastText(), "不是 HTML") {
+			t.Fatalf("reply = %s", sender.lastText())
+		}
+	})
+
+	t.Run("screenshot-non-html-silent", func(t *testing.T) {
+		p := NewAuto(Options{}).(*autoPlugin)
+		sender := &fakeSender{}
+		inspector := &fakeInspector{result: sdk.WebpageResult{
+			URL: "https://example.com/a.pdf", FinalURL: "https://example.com/a.pdf",
+			StatusCode: 200, ContentType: "application/pdf",
+		}}
+		c := testContext(sender, configMap{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
+			"mode": "screenshot",
+		}, inspector)
+		c.Event.Message = []sdk.Segment{sdk.Text("https://example.com/a.pdf")}
+		result, err := p.handleMessage(context.Background(), c)
+		if err != nil || result != sdk.Next || sender.count() != 0 {
+			t.Fatalf("result=%v err=%v replies=%d", result, err, sender.count())
+		}
+	})
+
+	t.Run("screenshot-http-status-silent", func(t *testing.T) {
+		p := NewAuto(Options{}).(*autoPlugin)
+		sender := &fakeSender{}
+		inspector := &fakeInspector{result: sdk.WebpageResult{
+			URL: "https://example.com/missing", FinalURL: "https://example.com/missing",
+			StatusCode: 404, ContentType: "text/html",
+		}}
+		c := testContext(sender, configMap{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
+			"mode": "screenshot",
+		}, inspector)
+		c.Event.Message = []sdk.Segment{sdk.Text("https://example.com/missing")}
+		result, err := p.handleMessage(context.Background(), c)
+		if err != nil || result != sdk.Next || sender.count() != 0 {
+			t.Fatalf("result=%v err=%v replies=%d", result, err, sender.count())
 		}
 	})
 

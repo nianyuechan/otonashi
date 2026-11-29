@@ -5,6 +5,7 @@
 #   需要网页检查能力时追加 -AllowWebpage；默认不向 go-render 追加 -allow-webpage。
 #   需要经本地上游代理出站时追加 -WebpageProxy http://127.0.0.1:7897；
 #   仅在 -AllowWebpage 且值非空时向 go-render 追加 -webpage-proxy。
+#   -WebpageConcurrency 控制网页池并发；-AllowWebpage 时默认 2。
 #
 # 行为：先启动 bin\go-render.exe，轮询 /readyz 直至 HTTP 200（最多 15 秒），
 # 再启动 bin\otonashi.exe -config Otonashi\config.local.yaml。
@@ -12,7 +13,8 @@
 
 param(
     [switch]$AllowWebpage,
-    [string]$WebpageProxy = ''
+    [string]$WebpageProxy = '',
+    [int]$WebpageConcurrency = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,6 +80,10 @@ $renderArguments = @(
 )
 if ($AllowWebpage) {
     $renderArguments += '-allow-webpage'
+    if ($WebpageConcurrency -le 0) {
+        $WebpageConcurrency = 2
+    }
+    $renderArguments += @('-webpage-concurrency', "$WebpageConcurrency")
     if (-not [string]::IsNullOrWhiteSpace($WebpageProxy)) {
         $renderArguments += @('-webpage-proxy', $WebpageProxy)
     }

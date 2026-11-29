@@ -28,6 +28,8 @@ func (p pluginWebpage) Inspect(ctx context.Context, request sdk.WebpageRequest) 
 			TimeoutMS:      timeoutMilliseconds(request.Options.Timeout),
 			WaitUntil:      request.Options.WaitUntil,
 			MaxTextRunes:   request.Options.MaxTextRunes,
+			ImageFormat:    request.Options.ImageFormat,
+			ImageQuality:   request.Options.ImageQuality,
 			AllowedDomains: append([]string(nil), request.Options.AllowedDomains...),
 			BlockedDomains: append([]string(nil), request.Options.BlockedDomains...),
 		},
@@ -45,6 +47,7 @@ func (p pluginWebpage) Inspect(ctx context.Context, request sdk.WebpageRequest) 
 		TextTruncated: result.TextTruncated,
 		StatusCode:    result.StatusCode,
 		Redirects:     append([]string(nil), result.Redirects...),
+		ContentType:   result.ContentType,
 		Screenshot:    append([]byte(nil), result.Screenshot...),
 	}, nil
 }

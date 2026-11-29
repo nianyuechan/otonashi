@@ -223,6 +223,9 @@ plugins:
     # 裸链接自动解析（webpage 包内的第三个插件切片，默认关闭）。
     # 无需命令前缀：消息里首个 http/https 链接会走同一套静态/浏览器核心；
     # 显式 #网页截图/#解析网页 以及 rconsole 等更高优先级规则先命中时自动让行。
+    # mode: screenshot 时默认只发 1 张首屏图片（jpeg/85、不附文字）；
+    # include_text: true 才附带标题、链接与状态；screenshot_format 仅支持
+    # jpeg/png，screenshot_quality 为 1..100（缺省 85，仅 jpeg 生效）。
     # 多人重复发同一链接时按“群号+规范化 URL（去 fragment）”静默去重 60 秒。
     # reply_errors=false 时网络失败、404/403、非 HTML、私网/域名拦截全部静默；
     # 如需在群里看到简短失败提示再改 true。主人豁免域名只绕过白名单，黑名单仍生效。
@@ -237,6 +240,11 @@ plugins:
         screenshot_timeout_seconds: 15
         max_text_runes: 1500
         mode: extract
+        # 例：mode: screenshot、screenshot_format: "jpeg"、
+        # screenshot_quality: 85、include_text: false
+        screenshot_format: "jpeg"
+        screenshot_quality: 85
+        include_text: false
         reply_errors: false
         # 与显式切片相同：默认关闭；需要本地代理时填 http://127.0.0.1:7897。
         proxy_url: ""

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -215,6 +216,9 @@ func TestPluginScreenshotSendsPNG(t *testing.T) {
 	if inspector.count() != 1 || inspector.requests[0].Mode != sdk.WebpageModeScreenshot {
 		t.Fatalf("inspector = %+v", inspector.requests)
 	}
+	if inspector.requests[0].Options.ImageFormat != "png" {
+		t.Fatalf("explicit screenshot format = %q, want png", inspector.requests[0].Options.ImageFormat)
+	}
 	if sender.count() != 1 || len(sender.lastOutgoing().Message) != 2 || sender.lastOutgoing().Message[1].Type != "image" {
 		t.Fatalf("outgoing = %+v", sender.lastOutgoing())
 	}
@@ -387,6 +391,15 @@ func testPNG(t *testing.T) []byte {
 	t.Helper()
 	var buffer bytes.Buffer
 	if err := png.Encode(&buffer, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func testJPEG(t *testing.T) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	if err := jpeg.Encode(&buffer, image.NewRGBA(image.Rect(0, 0, 1, 1)), &jpeg.Options{Quality: 85}); err != nil {
 		t.Fatal(err)
 	}
 	return buffer.Bytes()

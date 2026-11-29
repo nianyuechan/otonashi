@@ -2,7 +2,7 @@
 
 - 状态：已采纳（2026-11-28，路线 1 Batch 0）
 - 相关代码：`go-render/pkg/render/api/webpage.go`、`go-render/internal/renderer/ssrf.go`、`go-render/internal/renderer/webpage.go`、`go-render/internal/httpapi/handler.go`、`go-render/cmd/renderer/config.go`、`Otonashi/pkg/plugin/sdk/webpage.go`、`Otonashi/internal/render/client.go`、`Otonashi/internal/plugin/webpage.go`、`Otonashi/plugins/webpage/`
-- 相关测试：`go-render/pkg/render/api/webpage_test.go`、`go-render/internal/renderer/ssrf_test.go`、`go-render/internal/renderer/webpage_test.go`、`go-render/internal/httpapi/handler_test.go`、`go-render/cmd/renderer/config_test.go`、`Otonashi/pkg/plugin/sdk/webpage_test.go`、`Otonashi/pkg/plugin/sdk/stability_test.go`、`Otonashi/internal/render/webpage_test.go`、`Otonashi/internal/plugin/webpage_test.go`、`Otonashi/internal/plugin/webpage_arbitration_test.go`、`Otonashi/plugins/webpage/*_test.go`
+- 相关测试：`go-render/pkg/render/api/webpage_test.go`、`go-render/internal/renderer/ssrf_test.go`、`go-render/internal/renderer/webpage_service_test.go`、`go-render/internal/renderer/webpage_screenshot_test.go`、`go-render/internal/renderer/webpage_extract_test.go`、`go-render/internal/httpapi/handler_test.go`、`go-render/cmd/renderer/config_test.go`、`Otonashi/pkg/plugin/sdk/webpage_test.go`、`Otonashi/pkg/plugin/sdk/stability_test.go`、`Otonashi/internal/render/webpage_test.go`、`Otonashi/internal/plugin/webpage_test.go`、`Otonashi/internal/plugin/webpage_arbitration_test.go`、`Otonashi/plugins/webpage/*_test.go`
 - 相关文档：`docs/plugin-development.md`、`docs/README-go-render.md`、`docs/README-Otonashi.md`
 - 取代关系：不取代 ADR 0006；ADR 0006 的默认 `POST /v1/render` egress sinkhole 语义保持不变
 
@@ -36,6 +36,8 @@
     "timeout_ms": 15000,
     "wait_until": "load",
     "max_text_runes": 6000,
+    "image_format": "jpeg",
+    "image_quality": 85,
     "allowed_domains": ["example.com"],
     "blocked_domains": ["ads.example.com"]
   }
@@ -48,10 +50,12 @@
 - `timeout_ms`：>0，且不超过服务端 `-max-timeout`；默认 15000。
 - `wait_until`：`load`、`dom_content_loaded`、`network_idle` 三者之一；不支持卡片专用的 `document_stable`。
 - `max_text_runes`：0 表示默认 6000，上限 20000；正文超限时截断并在响应中标记 `text_truncated=true`。
+- `image_format`：可选，缺省空串等价 `png`；当前支持 `png`、`jpeg`，其他值在 `Validate` 阶段返回 `invalid_argument`。`jpeg` 使用 CDP JPEG 编码，默认质量 85；`png` 使用 `OptimizeForSpeed=true` 的快速 PNG。
+- `image_quality`：可选 0–100，仅 `jpeg` 生效；0 表示默认 85。超出范围在 `Validate` 阶段返回 `invalid_argument`。响应新增 `content_type`，透传主文档响应头，用于 `webpage.auto` 判断非 HTML/下载页并跳过截图。
 - `allowed_domains` / `blocked_domains`：可选字符串数组（`omitempty`，缺省为空，兼容旧客户端），单次请求最多 64 条、单条 ≤253 字节；服务端统一小写、去首尾空白与末尾 `.`，拒绝含 `/`、`*`、空白或非法标签的条目并返回 `invalid_argument`。匹配是严格完整域名或 `.` 前缀子域，`github.com` 不匹配 `evilgithub.com`。`blocked_domains` 优先于 `allowed_domains`；`allowed_domains` 为空表示不限制域名。
 - 域名策略只作用于**主框架文档导航与其 30x 重定向**（`fetch.EventRequestPaused` 的 `ResourceTypeDocument` 且命中主 frame）；CSS/JS/图片/字体等子资源不套用域名白名单，避免严格白名单误杀 CDN 而破坏截图排版。被域名策略拦截的主文档请求以 `BlockedByClient` 失败，并映射为 `webpage_blocked`（HTTP 403）。
 
-响应为 JSON，含 `url`、`final_url`、`title`、`description`、`keywords`、`text`、`text_truncated`、`status_code`、`redirects` 与可选 `screenshot`（PNG 的 base64 JSON 字段）。错误码沿用 `api.Error`，新增 `webpage_disabled`、`webpage_blocked`、`webpage_too_large`。
+响应为 JSON，含 `url`、`final_url`、`title`、`description`、`keywords`、`text`、`text_truncated`、`status_code`、`redirects`、`content_type` 与可选 `screenshot`（PNG/JPEG 的 base64 JSON 字段）。错误码沿用 `api.Error`，新增 `webpage_disabled`、`webpage_blocked`、`webpage_too_large`。
 
 ### 3. 独立浏览器池与 SSRF 双层策略
 
@@ -62,7 +66,7 @@
 1. 先从浏览器进程级 HTTP/CONNECT 代理出站；代理对每个 HTTP 请求与 CONNECT 目标调用同一个 `NetworkPolicy`。
 2. 解析域名后校验**所有**返回地址；只要有一个落在阻断集合就拒绝，防止“一个公网 A 记录 + 一个内网 A 记录”的混拨。
 3. `net.Dialer` 只拨号已校验的具体 IP，而不是再次按域名解析，关闭 DNS rebinding 的时间窗；`Dialer.Control` 在真正建连时再次检查对端地址。
-4. CDP `Fetch.enable` 对页内子请求做第二层判定：除 `http/https` 与 `data/about/blob` 外一律失败；`extract` 模式额外按资源类型屏蔽 `image`/`font`/`media`，减少无关流量与时间。主框架文档请求另做域名策略判断；子资源不套用域名白名单，避免严格白名单误杀 CDN。
+4. CDP `Fetch.enable` 的拦截范围按 `mode` 收窄：`extract` 拦截 `Document`、`Image`、`Font`、`Media` 以及非 HTTP(S) scheme；`screenshot` / `both` 只拦截 `Document`、`Media` 与非 HTTP(S) scheme，常规 HTTP(S) 图片/CSS/JS/字体直接经 Chromium 内核并发直连本地 `ssrfProxy`，不再逐请求做 Go 协程暂停—继续往返，避免几十上百个子资源请求成为截图主要耗时。主框架文档请求另做域名策略判断；子资源不套用域名白名单，避免严格白名单误杀 CDN。
 5. 每次请求使用独立临时匿名 `BrowserContext`（`chromedp.WithNewBrowserContext`，`DisposeOnDetach`），`defer` 取消目标并释放上下文；请求结束不残留页面或 Cookie。
 6. 302/301 等跳转由浏览器重新发起，因此每一跳都会经过代理与 DNS/端口校验；主框架跳转同时受域名策略约束。不存在“只校验首跳”的绕过。
 7. 插件静态路径在初始 URL 与每一跳 `CheckRedirect` 都套用同一域名策略；浏览器路径拿到结果后再复核 `final_url` 与 `redirects`，形成插件侧的第二道域名断言。
@@ -86,6 +90,16 @@
 - **卡片渲染完全隔离**：`POST /v1/render`、`-allow-network` 与 `egressSinkhole` 的默认离线策略一字不改；`-webpage-proxy` 只在 `-allow-webpage=true` 的网页服务块内解析和传递，绝不注入卡片渲染 `Service`。
 - 上游代理是部署者显式选择的信任边界；若上游代理本身被恶意控制，远端 DNS 解析结果可能被导向内网。因此本能力不承诺防御被攻陷的上游代理，只保证本地双端不会把私网/内网字面量与主机名送进该代理，也不会因启用代理而放宽任何既有 SSRF 规则。
 
+### 3.2 截图性能与首屏抢拍
+
+截图路径以“尽快拿到可用首屏”为优先级，但不得绕过任何 SSRF 或域名边界：
+
+- `ModeScreenshot` 不再执行 `webpageExtractExpression` 的整页 DOM 递归与 `getComputedStyle` 遍历，只读取 `document.title`；正文/描述/关键词保持零值。`ModeExtract` / `ModeBoth` 保留原提取行为。
+- PNG 使用 `OptimizeForSpeed=true` 的快速截屏；超过 8 MiB 时才回退常规 PNG 压缩重拍。JPEG 使用 CDP JPEG 编码，默认质量 85，并同样启用 `FromSurface` / `OptimizeForSpeed`；超过 8 MiB 时以质量 65 重试一次。
+- 对 `ModeScreenshot` / `ModeBoth` 且 `wait_until=load` 的请求，先等待主文档离开 `loading`；随后只在有界窗口内等待 `complete`，上限不超过 `min(剩余预算 - 截图预留, 5s)`。窗口到期仍处于 `interactive` 时不报超时，等待一帧 `requestAnimationFrame` 后抓取当前已渲染首屏。
+- 主文档 `StatusCode >= 400` 或明确非网页 `Content-Type`（非空且不是 `text/html`、`application/xhtml+xml`、`text/plain`）时，`ModeScreenshot` 在记录状态后提前返回，不进行光栅编码；上层按 `reply_errors=false` 静默跳过。
+- `webpage.auto` 的 `mode=screenshot` 默认只发送单段图片，`screenshot_format` 默认 `jpeg`、`screenshot_quality` 默认 85、`include_text` 默认 `false`；仅显式 `include_text=true` 才附带标题/状态文字。
+
 ### 4. SDK 与插件边界
 
 - 新增 `sdk.CapabilityWebpage = "webpage"`、`sdk.WebpageInspector`、`WebpageRequest/Options/Result`、`WebpageMode` 与 `ErrWebpageUnavailable/Disabled/Blocked/TooLarge`。
@@ -94,17 +108,18 @@
 - `Otonashi/plugins/webpage` 仅依赖标准库、`sdk` 与 `pluginkit`，不 import 任何 `internal/*`，不新增第三方 Go 依赖；静态提取使用标准库实现，浏览器路径只经 `WebpageInspector`。
 - 插件配置 `plugins.settings["webpage"]` 的 `defaults`/`user`/`groups` 分层读取；`enabled=false`、`master_only=true` 是安全默认。新增 `allowed_domains`（默认 `[]`，空表示不限）、`blocked_domains`（默认 `[]`，优先级最高）与 `master_bypass_domains`（默认 `true`，主人只绕过白名单，不绕过黑名单）。畸形类型、非字符串数组项、通配符或非法域名会让该次配置冻结为错误状态，插件在命令入口明确拒绝，绝不静默退化为全放行。`app.go` 仅在通用内置插件尾部挂载，不写插件 ID 特判或专用字段。
 - `plugins/rconsole` 的 B站/抖音/小红书/米游社/小黑盒五个被动链接入口统一通过 `sdk.CommandArbiter.ClaimsHigherPriority` 让行：显式 `#网页截图`/`#解析网页`/`#http状态` 由 `webpage` 接管时不双回复；平台裸链接仍由 `rconsole` 正常处理。
-- `plugins/webpage` 包内新增第二个独立插件切片 `webpage.auto`（`AutoPluginID = "webpage.auto"`、`AutoPriority = 5100`），与显式切片共享同一套 SSRF 策略、静态抓取、浏览器解析、格式化与截图校验核心，但拥有独立插件 ID、生命周期、冷却和去重状态。它只按 text 段抽取首个 `http/https` 链接；先让行 `ClaimsHigherPriority`，再校验 URL/域名策略，最后才消耗用户冷却（默认 15 秒）与群级规范化 URL 去重（默认 60 秒、忽略 fragment）。`mode` 仅接受 `extract`/`screenshot`/`both`；网络、404/403、非 HTML、私网/域名拦截默认静默，`reply_errors=true` 才回简短失败提示；畸形域名或 mode 配置 fail-closed。`plugins.settings["webpage.auto"]` 与显式切片使用相同的三层浅覆盖和主人域名绕过语义，默认 `enabled=false`，`app.go` 仍走通用内置插件装配，不写插件 ID 特判。
+- `plugins/webpage` 包内新增第二个独立插件切片 `webpage.auto`（`AutoPluginID = "webpage.auto"`、`AutoPriority = 5100`），与显式切片共享同一套 SSRF 策略、静态抓取、浏览器解析、格式化与截图校验核心，但拥有独立插件 ID、生命周期、冷却和去重状态。它只按 text 段抽取首个 `http/https` 链接；先让行 `ClaimsHigherPriority`，再校验 URL/域名策略，最后才消耗用户冷却（默认 15 秒）与群级规范化 URL 去重（默认 60 秒、忽略 fragment）。`mode` 仅接受 `extract`/`screenshot`/`both`；`screenshot_format` 默认 `jpeg`、仅接受 `jpeg`/`png`，`screenshot_quality` 默认 85 且限制 1..100，`include_text` 默认 `false`；`mode=screenshot` 默认只发一个图片段。网络、404/403、非 HTML、私网/域名拦截默认静默，`reply_errors=true` 才回简短失败提示；畸形域名、mode、截图格式或质量配置 fail-closed。`plugins.settings["webpage.auto"]` 与显式切片使用相同的三层浅覆盖和主人域名绕过语义，默认 `enabled=false`，`app.go` 仍走通用内置插件装配，不写插件 ID 特判。
 - `plugins/webpage` 包内新增 GitHub 裸链接切片 `webpage.github`（`GitHubPluginID = "webpage.github"`、`GitHubPriority = 4600`），只声明 `sdk.CapabilityMessages`，不依赖 `CapabilityWebpage`，因此静态抓取与图片下载在 go-render 未开启时仍可独立工作。它仅从 text 段识别首个 `github.com/<owner>/<repo>`（支持裸域名、`.git`、`/issues/<n>` 与 `/pull/<n>`），先经过 `ClaimsHigherPriority`（显式网页命令、rconsole、logier、自动切片不会被抢答）以及配置/域名/冷却门控，再抓取 GitHub 页面。页面 `og:image`/`twitter:image:src` 必须落在 `github.com`、`githubassets.com`、`githubusercontent.com` 根域或子域，否则回退 `https://opengraph.githubassets.com/otonashi/<owner>/<repo>[/issues|pull/<n>]`；图片请求复用静态代理客户端，并对每一跳叠加上述图片域白名单、SSRF 私网/内网主机名/端口检查和管理员 `blocked_domains`。成功获取图片时只回复一个 `sdk.ImagePNG`/`sdk.ImageJPEG` 图片段，不附带任何文字；只有图片地址为空、超过 4 MiB、非 200、无法解码或格式不支持时，才执行 `githubSummaryText`/`formatGitHubPreview` 并降级为纯文字摘要。页面和图片都失败时按 `reply_errors` 默认静默。`max_text_runes` 默认 260（0 表示只保留仓库名与简介），`dedup_seconds` 默认 60，成功回复后才写群级规范化 URL 去重，404/网络失败不占窗口；`include_url` 默认 `false`，且与 `max_text_runes` 一样仅作用于文字降级路径。`app.go` 仍只按内置列表常规追加，不写插件 ID 特判。
 
 ## 后果
 
 - 默认部署行为不变：不开启 `-allow-webpage` 时不会多一个浏览器进程，卡片渲染仍完全离线，网页端点明确返回禁用。
 - 显式开启网页能力后，卡片池与网页池故障隔离：网页浏览器崩溃不影响卡片 `/readyz`；卡片池也不获得外网权限。
-- `webpage.auto` 默认关闭；开启后普通网页裸链接由自动切片接管，平台裸链接因 `rconsole` 更高优先级而继续走平台解析。自动切片对同一群同一规范化 URL 静默去重，不会因多个群员转发同一条链接刷屏。
+- `webpage.auto` 默认关闭；开启后普通网页裸链接由自动切片接管。推荐 `mode: screenshot` 时默认只发 1 张首屏图片（`screenshot_format: jpeg`、`screenshot_quality: 85`、`include_text: false`），不附带标题/状态/URL 文字；平台裸链接因 `rconsole` 更高优先级而继续走平台解析。自动切片对同一群同一规范化 URL 静默去重，不会因多个群员转发同一条链接刷屏。
 - `webpage.github` 默认关闭且只依赖消息能力；开启后 GitHub 仓库/Issue/PR 裸链接由 4600 优先级接管，成功获取图片时只发送官方 OpenGraph 预览图，不附带文字，也不启动 Chromium；图片失败时才降级为精简文字摘要。普通网页仍归 5100 的 `webpage.auto`，显式网页命令与平台链接仍分别由 37/4500 的切片先接管。
+- 截图性能优化不改变 `POST /v1/render`、`-allow-network`、`egressSinkhole`、`/healthz`、`/readyz` 的既有语义；网页池并发度只通过启动脚本参数调整，代码默认仍为 1。
 - SSRF 策略在代理层统一执行，能覆盖主框架、子资源、重定向、Worker 普通 HTTP 请求；但 WebRTC/STUN、Direct Sockets、QUIC/WebTransport 等不走 HTTP 代理的通道仍不在证明范围，需网络层控制才能宣称全协议隔离。
-- 网页截图为视口截图，不会自动拼接整页，最大高度 4096；超过 8 MiB 的 PNG 由 SDK 门面拒绝，插件文本降级。
+- 网页截图为视口截图，不会自动拼接整页，最大高度 4096；PNG/JPEG 超过 8 MiB 时由 SDK 门面拒绝，插件文本降级。
 - `#解析网页` 的 Go 静态路径与浏览器路径使用同一套阻断地址集合；`#http状态` 最多 5 跳，每跳重新校验，不发起 Chromium。
 
 ## 备选方案与被否原因

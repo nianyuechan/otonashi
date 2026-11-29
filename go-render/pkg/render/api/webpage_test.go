@@ -14,7 +14,7 @@ func TestWebpageValidateDefaultsAndBounds(t *testing.T) {
 	}
 	if request.Mode != ModeExtract || request.Options.Width != 1280 || request.Options.Height != 900 ||
 		request.Options.DeviceScaleFactor != 1 || request.Options.TimeoutMS != 15000 || request.Options.WaitUntil != WaitLoad ||
-		request.Options.MaxTextRunes != 6000 {
+		request.Options.MaxTextRunes != 6000 || request.Options.ImageFormat != "png" {
 		t.Fatalf("defaults not applied: %+v", request)
 	}
 	if request.URL != "https://example.com/a" {
@@ -40,6 +40,9 @@ func TestWebpageValidateDefaultsAndBounds(t *testing.T) {
 		{name: "document stable not supported", req: WebpageRequest{URL: "https://example.com/", Options: WebpageOptions{WaitUntil: WaitDocumentStable}}, want: "wait_until"},
 		{name: "negative text", req: WebpageRequest{URL: "https://example.com/", Options: WebpageOptions{MaxTextRunes: -1}}, want: "max_text_runes"},
 		{name: "text too large", req: WebpageRequest{URL: "https://example.com/", Options: WebpageOptions{MaxTextRunes: 20001}}, want: "max_text_runes"},
+		{name: "bad image format", req: WebpageRequest{URL: "https://example.com/", Options: WebpageOptions{ImageFormat: "webp"}}, want: "image_format"},
+		{name: "negative quality", req: WebpageRequest{URL: "https://example.com/", Options: WebpageOptions{ImageFormat: "jpeg", ImageQuality: -1}}, want: "image_quality"},
+		{name: "quality too high", req: WebpageRequest{URL: "https://example.com/", Options: WebpageOptions{ImageFormat: "jpeg", ImageQuality: 101}}, want: "image_quality"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,6 +54,16 @@ func TestWebpageValidateDefaultsAndBounds(t *testing.T) {
 				t.Fatalf("error = %+v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestWebpageValidateImageOptions(t *testing.T) {
+	request := WebpageRequest{URL: "https://example.com/", Options: WebpageOptions{ImageFormat: " JPEG ", ImageQuality: 85}}
+	if err := request.Validate(DefaultWebpageLimits(30 * time.Second)); err != nil {
+		t.Fatalf("valid jpeg request rejected: %v", err)
+	}
+	if request.Options.ImageFormat != "jpeg" || request.Options.ImageQuality != 85 {
+		t.Fatalf("image options = %+v", request.Options)
 	}
 }
 

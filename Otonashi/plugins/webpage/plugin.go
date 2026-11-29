@@ -263,18 +263,18 @@ func (p *plugin) handleScreenshot(ctx context.Context, c *sdk.Context) (sdk.Resu
 		return p.replyText(ctx, c, msgBadProxyCfg)
 	}
 	raw := commandURL(c)
-	result, err := p.core.inspect(ctx, c, config, raw, sdk.WebpageModeScreenshot)
+	result, err := p.core.inspect(ctx, c, config, raw, sdk.WebpageModeScreenshot, "png", 0)
 	if err != nil {
 		if errors.Is(err, errTargetBlocked) || errors.Is(err, errTargetInvalid) || errors.Is(err, errTargetDomainBlocked) {
 			return p.replyText(ctx, c, targetErrorText(err))
 		}
 		return p.replyText(ctx, c, webpageErrorText(err))
 	}
-	width, height, err := screenshotDimensions(result.Screenshot)
+	width, height, format, err := screenshotDimensions(result.Screenshot)
 	if err != nil {
 		return p.replyText(ctx, c, screenshotErrorText(err))
 	}
-	return p.reply(ctx, c, sdk.Text(formatScreenshot(result, width, height)), sdk.ImagePNG(result.Screenshot))
+	return p.reply(ctx, c, sdk.Text(formatScreenshot(result, width, height)), screenshotSegment(result.Screenshot, format))
 }
 
 func (p *plugin) handleParse(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
@@ -317,7 +317,7 @@ func (p *plugin) handleParse(ctx context.Context, c *sdk.Context) (sdk.Result, e
 }
 
 func (p *plugin) browserParse(ctx context.Context, c *sdk.Context, config settings, raw string) (sdk.Result, error) {
-	result, err := p.core.inspect(ctx, c, config, raw, sdk.WebpageModeExtract)
+	result, err := p.core.inspect(ctx, c, config, raw, sdk.WebpageModeExtract, "", 0)
 	if err != nil {
 		if errors.Is(err, errTargetBlocked) || errors.Is(err, errTargetInvalid) || errors.Is(err, errTargetDomainBlocked) {
 			return p.replyText(ctx, c, targetErrorText(err))

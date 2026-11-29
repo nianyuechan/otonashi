@@ -26,17 +26,23 @@ var autoURLPattern = regexp.MustCompile(`(?i)https?://`)
 
 type autoSettings struct {
 	settings
-	Mode        sdk.WebpageMode
-	Dedup       time.Duration
-	ReplyErrors bool
-	ModeErr     error
+	Mode              sdk.WebpageMode
+	Dedup             time.Duration
+	ReplyErrors       bool
+	IncludeText       bool
+	ScreenshotFormat  string
+	ScreenshotQuality int
+	ModeErr           error
+	ScreenshotErr     error
 }
 
 func loadAutoSettings(view sdk.ConfigView) autoSettings {
 	result := autoSettings{
-		settings: loadSettingsWith(view, 15*time.Second),
-		Mode:     sdk.WebpageModeExtract,
-		Dedup:    60 * time.Second,
+		settings:          loadSettingsWith(view, 15*time.Second),
+		Mode:              sdk.WebpageModeExtract,
+		Dedup:             60 * time.Second,
+		ScreenshotFormat:  "jpeg",
+		ScreenshotQuality: 85,
 	}
 	if view == nil {
 		return result
@@ -54,6 +60,24 @@ func loadAutoSettings(view sdk.ConfigView) autoSettings {
 			}
 		}
 	}
+	if raw, err := configStringOnly(view, "screenshot_format"); err != nil {
+		result.ScreenshotErr = err
+	} else if raw != "" {
+		switch format := strings.ToLower(strings.TrimSpace(raw)); format {
+		case "jpeg", "png":
+			result.ScreenshotFormat = format
+		default:
+			result.ScreenshotErr = fmt.Errorf("webpage.auto screenshot_format %q is invalid", raw)
+		}
+	}
+	if _, ok := view.Get("screenshot_quality"); ok {
+		quality := configInt(view, "screenshot_quality", 85)
+		if quality < 1 || quality > 100 {
+			result.ScreenshotErr = fmt.Errorf("webpage.auto screenshot_quality %d is outside 1..100", quality)
+		} else {
+			result.ScreenshotQuality = quality
+		}
+	}
 	if seconds := configInt(view, "dedup_seconds", 60); seconds >= 0 {
 		if seconds > 600 {
 			seconds = 600
@@ -61,6 +85,7 @@ func loadAutoSettings(view sdk.ConfigView) autoSettings {
 		result.Dedup = time.Duration(seconds) * time.Second
 	}
 	result.ReplyErrors = configBool(view, "reply_errors", false)
+	result.IncludeText = configBool(view, "include_text", false)
 	return result
 }
 
@@ -112,7 +137,7 @@ func (p *autoPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Res
 	if c.Commands != nil && c.Commands.ClaimsHigherPriority(eventText(c.Event)) {
 		return sdk.Next, nil
 	}
-	if config.DomainPolicyErr != nil || config.ModeErr != nil || config.ProxyConfigErr != nil {
+	if config.DomainPolicyErr != nil || config.ModeErr != nil || config.ScreenshotErr != nil || config.ProxyConfigErr != nil {
 		if config.ReplyErrors || config.ProxyConfigErr != nil {
 			return p.replyText(ctx, c, msgBadAutoCfg)
 		}
@@ -164,20 +189,27 @@ func (p *autoPlugin) execute(ctx context.Context, c *sdk.Context, config autoSet
 		}
 		return []sdk.Segment{sdk.Text(formatParse(result, config.MaxTextRunes))}, nil
 	case sdk.WebpageModeScreenshot:
-		result, err := p.core.inspect(ctx, c, config.settings, raw, sdk.WebpageModeScreenshot)
+		result, err := p.core.inspect(ctx, c, config.settings, raw, sdk.WebpageModeScreenshot, config.ScreenshotFormat, config.ScreenshotQuality)
 		if err != nil {
 			return nil, err
 		}
 		if result.StatusCode >= 400 {
 			return nil, &webpageStatusError{statusCode: result.StatusCode}
 		}
-		width, height, err := screenshotDimensions(result.Screenshot)
+		if result.ContentType != "" && !isHTMLContentType(result.ContentType) {
+			return nil, &contentTypeError{contentType: result.ContentType}
+		}
+		width, height, format, err := screenshotDimensions(result.Screenshot)
 		if err != nil {
 			return nil, err
 		}
-		return []sdk.Segment{sdk.Text(formatScreenshot(result, width, height)), sdk.ImagePNG(result.Screenshot)}, nil
+		imageSegment := screenshotSegment(result.Screenshot, format)
+		if config.IncludeText {
+			return []sdk.Segment{sdk.Text(formatScreenshot(result, width, height)), imageSegment}, nil
+		}
+		return []sdk.Segment{imageSegment}, nil
 	case sdk.WebpageModeBoth:
-		result, err := p.core.inspect(ctx, c, config.settings, raw, sdk.WebpageModeBoth)
+		result, err := p.core.inspect(ctx, c, config.settings, raw, sdk.WebpageModeBoth, config.ScreenshotFormat, config.ScreenshotQuality)
 		if err != nil {
 			return nil, err
 		}
@@ -185,9 +217,9 @@ func (p *autoPlugin) execute(ctx context.Context, c *sdk.Context, config autoSet
 			return nil, &webpageStatusError{statusCode: result.StatusCode}
 		}
 		summary := formatParse(result, config.MaxTextRunes)
-		_, _, screenshotErr := screenshotDimensions(result.Screenshot)
+		_, _, format, screenshotErr := screenshotDimensions(result.Screenshot)
 		if screenshotErr == nil {
-			return []sdk.Segment{sdk.Text(summary), sdk.ImagePNG(result.Screenshot)}, nil
+			return []sdk.Segment{sdk.Text(summary), screenshotSegment(result.Screenshot, format)}, nil
 		}
 		// A missing, broken or oversized screenshot still leaves a useful text
 		// result; only an unexpected empty summary is a hard failure.

@@ -221,6 +221,7 @@ func TestGitHubPreviewArbitrationChain(t *testing.T) {
 		"webpage.auto": {Defaults: map[string]any{
 			"enabled": true, "master_only": false, "cooldown_seconds": 0,
 			"dedup_seconds": 0, "always_browser_on_parse": true,
+			"mode": "screenshot", "screenshot_format": "png", "include_text": false,
 		}},
 	})
 	if err != nil {
@@ -322,14 +323,21 @@ func TestGitHubPreviewArbitrationChain(t *testing.T) {
 		}
 	}
 
-	// A generic public URL still falls through to webpage.auto (5100).
+	// A generic public URL still falls through to webpage.auto (5100), now in
+	// screenshot mode with include_text=false: exactly one image segment and zero
+	// text segments.
 	before = len(sender.outgoing)
+	textsBefore = len(sender.texts())
 	handle(t, "https://example.com/")
 	if got := len(sender.outgoing); got != before+1 {
 		t.Fatalf("generic URL replies = %d, want one", got-before)
 	}
-	if text := sender.texts()[len(sender.texts())-1]; !strings.Contains(text, "网页解析：网页") {
-		t.Fatalf("generic URL reply = %q, want webpage.auto", text)
+	outgoing = sender.outgoing[len(sender.outgoing)-1]
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+		t.Fatalf("generic URL outgoing = %+v, want exactly one image segment", outgoing)
+	}
+	if got := len(sender.texts()); got != textsBefore {
+		t.Fatalf("generic URL added %d text segments, want zero", got-textsBefore)
 	}
 
 	// A higher-priority command outside these slices must still make GitHub

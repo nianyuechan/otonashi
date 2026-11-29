@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image/png"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"net/http"
 	"net/url"
 	"sync"
@@ -20,7 +22,7 @@ var (
 	errTargetNotHTML    = errors.New("webpage target is not HTML")
 	errTargetSPAHint    = errors.New("webpage target looks like a single-page application")
 	errScreenshotEmpty  = errors.New("webpage screenshot is empty")
-	errScreenshotBroken = errors.New("webpage screenshot is not a valid PNG")
+	errScreenshotBroken = errors.New("webpage screenshot is not a valid PNG/JPEG")
 )
 
 type contentTypeError struct {
@@ -140,7 +142,7 @@ func (p *pageCore) targetPolicy(c *sdk.Context, config settings) targetPolicy {
 // inspect runs the browser path. Both entry validation and the final URL /
 // redirect chain are checked against the plugin-side domain policy; go-render
 // independently repeats the same policy for the main document.
-func (p *pageCore) inspect(ctx context.Context, c *sdk.Context, config settings, raw string, mode sdk.WebpageMode) (sdk.WebpageResult, error) {
+func (p *pageCore) inspect(ctx context.Context, c *sdk.Context, config settings, raw string, mode sdk.WebpageMode, imageFormat string, imageQuality int) (sdk.WebpageResult, error) {
 	policy := p.targetPolicy(c, config)
 	parsed, err := policy.validate(raw)
 	if err != nil {
@@ -156,6 +158,7 @@ func (p *pageCore) inspect(ctx context.Context, c *sdk.Context, config settings,
 		Options: sdk.WebpageOptions{
 			Width: 1280, Height: 900, Timeout: config.ScreenshotTimeout,
 			WaitUntil: waitUntil, MaxTextRunes: config.MaxTextRunes,
+			ImageFormat: imageFormat, ImageQuality: imageQuality,
 			AllowedDomains: allowed, BlockedDomains: blocked,
 		},
 	})
@@ -214,7 +217,7 @@ func (p *pageCore) extract(ctx context.Context, c *sdk.Context, config settings,
 			return result, err
 		}
 	}
-	return p.inspect(ctx, c, config, raw, sdk.WebpageModeExtract)
+	return p.inspect(ctx, c, config, raw, sdk.WebpageModeExtract, "", 0)
 }
 
 func browserFallback(err error) bool {
@@ -230,18 +233,28 @@ func browserFallback(err error) bool {
 	}
 }
 
-func screenshotDimensions(data []byte) (int, int, error) {
+func screenshotDimensions(data []byte) (int, int, string, error) {
 	if len(data) == 0 {
-		return 0, 0, errScreenshotEmpty
+		return 0, 0, "", errScreenshotEmpty
 	}
 	if len(data) > sdk.MaxRenderImageBytes {
-		return 0, 0, errTargetTooLarge
+		return 0, 0, "", errTargetTooLarge
 	}
-	config, err := png.DecodeConfig(bytes.NewReader(data))
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return 0, 0, errScreenshotBroken
+		return 0, 0, "", errScreenshotBroken
 	}
-	return config.Width, config.Height, nil
+	if format != "png" && format != "jpeg" {
+		return 0, 0, "", errScreenshotBroken
+	}
+	return config.Width, config.Height, format, nil
+}
+
+func screenshotSegment(data []byte, format string) sdk.Segment {
+	if format == "jpeg" {
+		return sdk.ImageJPEG(data)
+	}
+	return sdk.ImagePNG(data)
 }
 
 func formatScreenshot(result sdk.WebpageResult, width, height int) string {
@@ -258,7 +271,7 @@ func screenshotErrorText(err error) string {
 	case errors.Is(err, errTargetTooLarge):
 		return fmt.Sprintf("网页截图超过 %d MiB，已取消发送。", sdk.MaxRenderImageBytes>>20)
 	case errors.Is(err, errScreenshotBroken):
-		return "网页截图不是有效的 PNG，已取消发送。"
+		return "网页截图不是有效的 PNG/JPEG，已取消发送。"
 	default:
 		return "网页截图无效，已取消发送。"
 	}
