@@ -24,9 +24,11 @@ import (
 // PluginID is the stable descriptor id and the KV/config namespace stem.
 const PluginID = "stats"
 
-// Priority runs after the established business slices so a stats failure can
-// never preempt command handling.
-const Priority = 5200
+// Priority keeps the slice in the explicit-command band: after the built-in
+// text commands (logier/webpage sit at 34–37) and before bench (50) and the
+// passive link slices (rconsole 4500, webpage.github 4600, webpage.auto 5100).
+// Without this, "#指令统计 <关键词里带链接>" could be claimed by webpage.auto.
+const Priority = 38
 
 //go:embed stats_card.html
 var statsCardHTML string
@@ -77,14 +79,15 @@ func (p *plugin) Register(router sdk.Router) error {
 	}{
 		{
 			rule: sdk.Rule{
-				ID: "stats.rank", Event: "message", Pattern: `^[#/]指令排行(?:\s+(.+))?$`,
-				Description: "本群指令排行", Permission: sdk.PermissionAll,
+				ID: "stats.rank", Event: "message",
+				Pattern:     `^[#/](?:今日|本月|累计)?(?:指令排行|触发排行|功能排行)(?:\s+(.+))?$`,
+				Description: "本群指令排行（今日/本月/累计）", Permission: sdk.PermissionAll,
 			},
 			handler: p.handleRank,
 		},
 		{
 			rule: sdk.Rule{
-				ID: "stats.global", Event: "message", Pattern: `^[#/]全局指令统计$`,
+				ID: "stats.global", Event: "message", Pattern: `^[#/]全局指令统计(?:\s+(.+))?$`,
 				Description: "全局触发统计（主人）", Permission: sdk.PermissionMaster,
 			},
 			handler: p.handleGlobal,
@@ -209,8 +212,11 @@ func (p *plugin) handleRank(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	if p.cooling(key, settings.cooldown) {
 		return sdk.Next, nil
 	}
-	window := settings.window
-	if argument := rankArgument(eventText(c.Event), `指令排行`); argument != "" {
+	window, hasAlias, argument := splitRankCommand(eventText(c.Event))
+	if !hasAlias {
+		window = settings.window
+	}
+	if argument != "" {
 		if parsed, ok := ParseWindow(argument); ok {
 			window = parsed
 		}
@@ -218,6 +224,15 @@ func (p *plugin) handleRank(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	snapshot, err := p.snapshot(ctx, window, Scope{AccountID: c.Event.SelfID, GroupID: c.Event.GroupID})
 	if err != nil {
 		return p.replyText(ctx, c, "统计暂时不可用，请稍后再试。")
+	}
+	// An all-zero scope has nothing to draw; a short text beats a 700px blank
+	// sheet and keeps the reply cheap on first use.
+	if snapshot.Total == 0 && snapshot.WindowCount == 0 {
+		result, replyErr := p.replyText(ctx, c, emptyRankText(window))
+		if replyErr == nil {
+			p.markFired(key, settings.cooldown)
+		}
+		return result, replyErr
 	}
 	rows := trimEntries(snapshot.Entries, settings.topN)
 	data := buildRankCard(window, snapshot, rows, settings)
@@ -240,6 +255,12 @@ func (p *plugin) handleGlobal(ctx context.Context, c *sdk.Context) (sdk.Result, 
 	if p.cooling(key, settings.cooldown) {
 		return sdk.Next, nil
 	}
+	selected := WindowDay
+	if argument := globalArgument(eventText(c.Event)); argument != "" {
+		if parsed, ok := ParseWindow(argument); ok {
+			selected = parsed
+		}
+	}
 	day, err := p.snapshot(ctx, WindowDay, Scope{})
 	if err != nil {
 		return p.replyText(ctx, c, "统计暂时不可用，请稍后再试。")
@@ -252,9 +273,17 @@ func (p *plugin) handleGlobal(ctx context.Context, c *sdk.Context) (sdk.Result, 
 	if err != nil {
 		return p.replyText(ctx, c, "统计暂时不可用，请稍后再试。")
 	}
-	rows := trimEntries(day.Entries, settings.topN)
-	data := buildGlobalCard(day, month, total, rows, p.overview(), settings)
-	result, replyErr := p.replyCard(ctx, c, data, globalFallback(day, month, total, rows, p.overview()))
+	if total.Total == 0 && day.WindowCount == 0 && month.WindowCount == 0 {
+		result, replyErr := p.replyText(ctx, c, "【全局指令统计】\n还没有任何触发记录，先让机器人跑几条指令吧。")
+		if replyErr == nil {
+			p.markFired(key, settings.cooldown)
+		}
+		return result, replyErr
+	}
+	rows := trimEntries(entriesForWindow(selected, day, month, total), settings.topN)
+	overview := p.overview()
+	data := buildGlobalCard(selected, day, month, total, rows, overview, settings)
+	result, replyErr := p.replyCard(ctx, c, data, globalFallback(selected, day, month, total, rows, overview))
 	if replyErr == nil {
 		p.markFired(key, settings.cooldown)
 	}
@@ -397,13 +426,72 @@ func eventText(evt *sdk.Event) string {
 	return builder.String()
 }
 
-func rankArgument(text, command string) string {
+// rankWindowAliases are the typed prefixes that pin a window on the command
+// itself, e.g. "#今日指令排行" or "#本月触发排行".
+var rankWindowAliases = []struct {
+	word   string
+	window Window
+}{
+	{"今日", WindowDay},
+	{"本月", WindowMonth},
+	{"累计", WindowTotal},
+}
+
+// rankCommandWords are the accepted stems; they all share one rule id so the
+// counters and the help text stay stable.
+var rankCommandWords = []string{"指令排行", "触发排行", "功能排行"}
+
+// splitRankCommand extracts an optional window alias and the free-form argument
+// from "#指令排行 …", "#今日指令排行", "#触发排行 累计" and "/" variants. The
+// second result reports whether the command itself fixed a window.
+func splitRankCommand(text string) (Window, bool, string) {
+	rest := strings.TrimLeft(strings.TrimSpace(text), "#/")
+	rest = strings.TrimSpace(rest)
+	for _, alias := range rankWindowAliases {
+		if !strings.HasPrefix(rest, alias.word) {
+			continue
+		}
+		if argument, ok := trimRankCommandWord(rest[len(alias.word):]); ok {
+			return alias.window, true, argument
+		}
+	}
+	if argument, ok := trimRankCommandWord(rest); ok {
+		return "", false, argument
+	}
+	return "", false, ""
+}
+
+func trimRankCommandWord(text string) (string, bool) {
+	for _, word := range rankCommandWords {
+		if strings.HasPrefix(text, word) {
+			return strings.TrimSpace(text[len(word):]), true
+		}
+	}
+	return "", false
+}
+
+func globalArgument(text string) string {
 	trimmed := strings.TrimSpace(text)
-	index := strings.Index(trimmed, command)
+	index := strings.Index(trimmed, "全局指令统计")
 	if index < 0 {
 		return ""
 	}
-	return strings.TrimSpace(trimmed[index+len(command):])
+	return strings.TrimSpace(trimmed[index+len("全局指令统计"):])
+}
+
+func entriesForWindow(window Window, day, month, total Snapshot) []Entry {
+	switch window {
+	case WindowMonth:
+		return month.Entries
+	case WindowTotal:
+		return total.Entries
+	default:
+		return day.Entries
+	}
+}
+
+func emptyRankText(window Window) string {
+	return fmt.Sprintf("【本群指令排行 · %s】\n本群还没有触发记录，先发几条指令再试试。\n只统计成功处理的指令，让行、去重与冷却不计入。", window.Label())
 }
 
 func inspectArgument(text string) string {

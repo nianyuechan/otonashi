@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 )
@@ -12,19 +13,27 @@ import (
 const (
 	// cardWidth is the shared journal-sheet width.
 	cardWidth = 700
-	// cardBaseHeight covers the header, title, stat grid and footer. It was
-	// measured on a real render: below this the footer and the last row are
-	// clipped even with zero rows.
-	cardBaseHeight = 448
-	// cardRowHeight is one ranking row including its bar. It is calibrated on a
-	// real Chromium render at the shipped font stack (57px undercounted the
-	// two-line row and clipped the last entry at top_n=20).
-	cardRowHeight = 62
+	// cardBaseHeight covers the header, title, stat grid, section title and
+	// footer. It is fitted on a real Chromium render with the flex sheet, so the
+	// footer lands on the bottom edge instead of leaving a blank band.
+	cardBaseHeight = 344
+	// cardRowHeight is one ranking row including its bar, fitted from the 1/10/20
+	// row renders (67.8px); rounding up keeps the last row unclipped.
+	cardRowHeight = 68
+	// cardEmptyHeight is measured separately: the empty box is a fixed block,
+	// not a row grid, so base+rows does not describe it.
+	cardEmptyHeight = 433
 	// cardMaxHeight leaves room for the maximum top_n (20 rows) so a legal
 	// configuration never produces a clipped card.
 	cardMaxHeight = 1780
-	// cardMinHeight keeps an almost empty card from looking clipped.
-	cardMinHeight = 560
+	// cardDetailBaseHeight covers a one-line detail name plus the secondary
+	// section title and footer; cardDetailEmptyHeight is the same card without a
+	// secondary list. Long names add one cardDetailLineHeight per extra line.
+	cardDetailBaseHeight   = 455
+	cardDetailEmptyHeight  = 414
+	cardDetailLineHeight   = 27
+	detailNameCharsPerLine = 29
+	maxDetailNameLines     = 4
 	// maxInspectRows bounds the secondary list on a detail card.
 	maxInspectRows = 6
 )
@@ -108,13 +117,41 @@ func barPercent(count, max uint64) int {
 
 func cardHeight(rows int) int {
 	height := cardBaseHeight + rows*cardRowHeight
-	if height < cardMinHeight {
-		height = cardMinHeight
-	}
 	if height > cardMaxHeight {
 		height = cardMaxHeight
 	}
 	return height
+}
+
+// detailHeightFor adds the wrapped lines of the primary name: the detail panel
+// is a flowing block, so a long command name pushes the footer down.
+func detailHeightFor(rows, nameLines int) int {
+	base := cardDetailEmptyHeight
+	if rows > 0 {
+		base = cardDetailBaseHeight
+	}
+	if nameLines < 1 {
+		nameLines = 1
+	}
+	if nameLines > maxDetailNameLines {
+		nameLines = maxDetailNameLines
+	}
+	height := base + (nameLines-1)*cardDetailLineHeight + rows*cardRowHeight
+	if height > cardMaxHeight {
+		height = cardMaxHeight
+	}
+	return height
+}
+
+func detailNameLines(name string) int {
+	lines := (utf8.RuneCountInString(name) + detailNameCharsPerLine - 1) / detailNameCharsPerLine
+	if lines < 1 {
+		lines = 1
+	}
+	if lines > maxDetailNameLines {
+		lines = maxDetailNameLines
+	}
+	return lines
 }
 
 func buildRankCard(window Window, snapshot Snapshot, rows []Entry, settings settings) cardData {
@@ -147,11 +184,15 @@ func buildRankCard(window Window, snapshot Snapshot, rows []Entry, settings sett
 	if settings.showFootnotes {
 		data.Footnote = "调度中心实时采集 · 仅记录计数，不保存消息内容"
 	}
-	data.Height = cardHeight(len(data.Rows))
+	if data.Empty {
+		data.Height = cardEmptyHeight
+	} else {
+		data.Height = cardHeight(len(data.Rows))
+	}
 	return data
 }
 
-func buildGlobalCard(day, month, total Snapshot, rows []Entry, overview Overview, settings settings) cardData {
+func buildGlobalCard(selected Window, day, month, total Snapshot, rows []Entry, overview Overview, settings settings) cardData {
 	data := newCardData()
 	data.Badge = "触发统计 · 全局"
 	data.Title = "全局指令统计"
@@ -163,17 +204,28 @@ func buildGlobalCard(day, month, total Snapshot, rows []Entry, overview Overview
 		{Value: formatCount(month.WindowCount), Label: "本月触发"},
 		{Value: formatCount(anomalies), Label: "拦截与异常"},
 	}
-	data.Rows = buildRows(rows, day.Max)
-	data.RowsTitle = "今日榜单"
+	selectedSnapshot := day
+	switch selected {
+	case WindowMonth:
+		selectedSnapshot = month
+	case WindowTotal:
+		selectedSnapshot = total
+	}
+	data.Rows = buildRows(rows, selectedSnapshot.Max)
+	data.RowsTitle = selected.Label() + "榜单"
 	if len(rows) == 0 {
 		data.Empty = true
-		data.EmptyHint = "今天还没有任何触发记录。"
+		data.EmptyHint = selected.Label() + "窗口还没有任何触发记录。"
 	}
 	if settings.showFootnotes {
 		data.Footnote = fmt.Sprintf("失败 %d · 拒绝 %d · 冷却 %d（本进程）",
 			overview.Failed, overview.Denied, overview.Cooldown)
 	}
-	data.Height = cardHeight(len(data.Rows))
+	if data.Empty {
+		data.Height = cardEmptyHeight
+	} else {
+		data.Height = cardHeight(len(data.Rows))
+	}
 	return data
 }
 
@@ -187,11 +239,11 @@ func buildInspectCard(query string, window Window, snapshot Snapshot, matches []
 	data.DetailName = primary.DisplayName()
 	data.DetailMeta = fmt.Sprintf("插件 %s（%s）· %s", primary.DisplayPlugin(), primary.PluginID, stageLabel(primary.Stage))
 	data.DetailCount = formatCount(primary.Count)
-	share := 0
+	var share float64
 	if snapshot.WindowCount > 0 {
-		share = int(primary.Count * 100 / snapshot.WindowCount)
+		share = float64(primary.Count) * 100 / float64(snapshot.WindowCount)
 	}
-	data.DetailShare = fmt.Sprintf("占本窗口 %.1f%%", float64(share))
+	data.DetailShare = fmt.Sprintf("占本窗口 %.1f%%", share)
 	data.DetailNote = fmt.Sprintf("本窗口共 %d 条指令、%d 个插件；累计 %s 次触发",
 		snapshot.ActiveRules(), snapshot.ActivePlugins(), formatCount(snapshot.Total))
 	if len(matches) > 1 {
@@ -205,7 +257,7 @@ func buildInspectCard(query string, window Window, snapshot Snapshot, matches []
 	if settings.showFootnotes {
 		data.Footnote = "调度中心实时采集 · 仅记录计数，不保存消息内容"
 	}
-	data.Height = cardHeight(len(data.Rows) + 2)
+	data.Height = detailHeightFor(len(data.Rows), detailNameLines(primary.DisplayName()))
 	return data
 }
 
@@ -237,18 +289,18 @@ func rankFallback(window Window, snapshot Snapshot, rows []Entry) string {
 	return builder.String()
 }
 
-func globalFallback(day, month, total Snapshot, rows []Entry, overview Overview) string {
+func globalFallback(selected Window, day, month, total Snapshot, rows []Entry, overview Overview) string {
 	var builder strings.Builder
-	builder.WriteString("【全局指令统计】\n")
+	fmt.Fprintf(&builder, "【全局指令统计 · %s】\n", selected.Label())
 	fmt.Fprintf(&builder, "累计 %s · 今日 %s · 本月 %s\n",
 		formatCount(total.Total), formatCount(day.WindowCount), formatCount(month.WindowCount))
 	fmt.Fprintf(&builder, "拦截与异常：失败 %d · 拒绝 %d · 冷却 %d\n",
 		overview.Failed, overview.Denied, overview.Cooldown)
 	if len(rows) == 0 {
-		builder.WriteString("今天还没有任何触发记录。")
+		fmt.Fprintf(&builder, "%s窗口还没有任何触发记录。", selected.Label())
 		return builder.String()
 	}
-	builder.WriteString("今日榜单：\n")
+	fmt.Fprintf(&builder, "%s榜单：\n", selected.Label())
 	for index, entry := range rows {
 		fmt.Fprintf(&builder, "%d. %s（%s） %s\n", index+1, entry.DisplayName(), entry.DisplayPlugin(), formatCount(entry.Count))
 	}

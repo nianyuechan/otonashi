@@ -68,9 +68,13 @@ QQ / NapCat 分享卡片的 `json` 段也进入同一条链路：`pluginkit.Extr
 
 `plugins/stats` 是该数据的唯一展示面，只读消费 `Provider`，不写任何插件键、不声明 `storage`，因此它不会改变统计口径，也不会与采集链争抢写入。命令：
 
-- `#指令排行`（群内，`PermissionAll`）：本群榜单卡片，可带窗口参数 `total`/`累计`、`month`/`本月`、`day`/`今日` 覆盖配置里的 `window`；私聊使用会提示去群里看。
-- `#全局指令统计`（`PermissionMaster`）：全账号累计 / 今日 / 本月与拦截异常（失败、拒绝、冷却），并给出今日榜单。
-- `#指令统计 <关键词>`（`PermissionMaster`）：按插件 ID、插件显示名、规则 ID 与描述做不区分大小写的子串匹配，展示命中条目的窗口触发数与占本窗口比例；最多附带 6 条同关键词条目。
+- `#指令排行`（群内，`PermissionAll`）：本群榜单卡片，可带窗口参数 `total`/`累计`、`month`/`本月`、`day`/`今日` 覆盖配置里的 `window`；`#今日指令排行`、`#本月指令排行`、`#触发排行`、`#功能排行` 是同一规则 ID 的别名，前缀形式直接锁定窗口，私聊使用会提示去群里看。
+- `#全局指令统计`（`PermissionMaster`）：全账号累计 / 今日 / 本月与拦截异常（失败、拒绝、冷却），榜单默认今日；带 `累计`/`本月`/`今日` 参数时只切换榜单窗口，四格汇总仍固定展示三个窗口。
+- `#指令统计 <关键词>`（`PermissionMaster`）：按插件 ID、插件显示名、规则 ID 与描述做不区分大小写的子串匹配，展示命中条目的窗口触发数与占本窗口比例（保留一位小数）；最多附带 6 条同关键词条目。
+
+`stats` 的 `Priority` 是 `38`，落在显式指令区间：晚于内置文本命令（logier/webpage 的 34–37），早于 `bench`（50）与被动链接切片（`rconsole` 4500、`webpage.github` 4600、`webpage.auto` 5100），所以 `#指令统计 <关键词里带链接>` 会先被本切片接管，不会被 `webpage.auto` 抢走。
+
+卡片版式按真实 Chromium 实测校准：纸张用 `display:flex`、内容区 `flex:1 0 auto`、页脚 `margin-top:auto`，页脚始终贴住纸张底边；高度由 `cardBaseHeight`（344）+ 行数 × `cardRowHeight`（68）拟合，空态与明细卡各有独立基准，`top_n=20` 也不裁切。全 0（累计与当前窗口都为 0）时直接回一句纯文本提示，不再渲染空白大图。
 
 `plugins.settings["stats"]` 的 `enabled`/`master_only`/`top_n`（夹取 3–20，默认 10）/`window`（默认 `day`）/`cooldown_seconds`（默认 3，进程内节流，命中窗口内静默让行）/`show_footnotes` 只影响展示，不影响是否统计。无法渲染时回落到纯文本榜单，信息量按屏幕一屏裁剪。插件的 `cooldown_seconds` 走进程内节流，因此不会出现在引擎的 `cooldown_total` 诊断计数里；引擎侧冷却是调度中心自己的 `sdk.Rule.Cooldown`，两者语义不同。
 

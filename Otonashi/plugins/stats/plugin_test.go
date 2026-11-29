@@ -114,6 +114,18 @@ func newTestContext(event *sdk.Event, config sdk.ConfigView, master bool) (*sdk.
 	}, sender
 }
 
+type blockedRenderer struct{ t *testing.T }
+
+func (r blockedRenderer) Render(context.Context, sdk.RenderRequest) (sdk.RenderImage, error) {
+	r.t.Errorf("renderer must not be used for an all-zero scope")
+	return sdk.RenderImage{}, nil
+}
+
+func (r blockedRenderer) RenderWithFallback(context.Context, sdk.RenderRequest) sdk.RenderOutcome {
+	r.t.Errorf("renderer must not be used for an all-zero scope")
+	return sdk.RenderOutcome{}
+}
+
 func sampleEntry(pluginID, ruleID string, count uint64) Entry {
 	return Entry{PluginID: pluginID, RuleID: ruleID, Stage: StageRule, Description: ruleID, Count: count}
 }
@@ -378,6 +390,7 @@ func TestCardTemplateRendersAllViews(t *testing.T) {
 		Window: WindowTotal, Total: 49, WindowCount: 49, Max: 42, Entries: entries,
 	}, entries, settings)
 	global := buildGlobalCard(
+		WindowDay,
 		Snapshot{Window: WindowDay, WindowCount: 5, Max: 5, Entries: entries[:1]},
 		Snapshot{Window: WindowMonth, WindowCount: 9},
 		Snapshot{Window: WindowTotal, Total: 49},
@@ -413,11 +426,123 @@ func TestCardTemplateRendersAllViews(t *testing.T) {
 	if rank.Height <= 0 || rank.Height > cardMaxHeight {
 		t.Fatalf("rank height = %d", rank.Height)
 	}
-	if empty.Height < cardMinHeight {
-		t.Fatalf("empty height = %d, want >= %d", empty.Height, cardMinHeight)
+	if empty.Height != cardEmptyHeight {
+		t.Fatalf("empty height = %d, want %d", empty.Height, cardEmptyHeight)
 	}
 	if !inspect.Detail || inspect.DetailName == "" || inspect.DetailShare == "" {
 		t.Fatalf("inspect detail = %+v", inspect)
+	}
+}
+
+func TestSplitRankCommandHonoursAliases(t *testing.T) {
+	cases := []struct {
+		text   string
+		window Window
+		has    bool
+		rest   string
+	}{
+		{"#指令排行", "", false, ""},
+		{"/指令排行 累计", "", false, "累计"},
+		{"#今日指令排行", WindowDay, true, ""},
+		{"#本月指令排行", WindowMonth, true, ""},
+		{"#累计触发排行", WindowTotal, true, ""},
+		{"#触发排行", "", false, ""},
+		{"#功能排行 本月", "", false, "本月"},
+	}
+	for _, testCase := range cases {
+		window, has, rest := splitRankCommand(testCase.text)
+		if window != testCase.window || has != testCase.has || rest != testCase.rest {
+			t.Errorf("splitRankCommand(%q) = %v/%v/%q, want %v/%v/%q",
+				testCase.text, window, has, rest, testCase.window, testCase.has, testCase.rest)
+		}
+	}
+}
+
+func TestRankWindowAliasSelectsWindow(t *testing.T) {
+	cases := []struct {
+		text string
+		want Window
+	}{
+		{"#今日指令排行", WindowDay},
+		{"#本月指令排行", WindowMonth},
+		{"#触发排行", WindowDay},
+		{"#功能排行 累计", WindowTotal},
+	}
+	for _, testCase := range cases {
+		provider := &fakeProvider{snapshots: map[Window]Snapshot{
+			WindowDay:   {Window: WindowDay, Total: 3, WindowCount: 3, Max: 3, Entries: []Entry{sampleEntry("logier.a", "logier.a", 3)}},
+			WindowMonth: {Window: WindowMonth, Total: 3, WindowCount: 3, Max: 3, Entries: []Entry{sampleEntry("logier.a", "logier.a", 3)}},
+			WindowTotal: {Window: WindowTotal, Total: 3, WindowCount: 3, Max: 3, Entries: []Entry{sampleEntry("logier.a", "logier.a", 3)}},
+		}}
+		plugin := New(Options{Provider: provider}).(*plugin)
+		sctx, _ := newTestContext(groupEvent(testCase.text), mustConfig(t, map[string]any{"cooldown_seconds": 0}), false)
+		if _, err := plugin.handleRank(context.Background(), sctx); err != nil {
+			t.Fatalf("%s: %v", testCase.text, err)
+		}
+		if len(provider.calls) != 1 || provider.calls[0] != testCase.want {
+			t.Fatalf("%s windows = %v, want [%v]", testCase.text, provider.calls, testCase.want)
+		}
+	}
+}
+
+func TestRankAllZeroRepliesText(t *testing.T) {
+	plugin := New(Options{Provider: &fakeProvider{}}).(*plugin)
+	sctx, sender := newTestContext(groupEvent("#指令排行"), mustConfig(t, map[string]any{"cooldown_seconds": 0}), false)
+	sctx.Render = blockedRenderer{t: t}
+	result, err := plugin.handleRank(context.Background(), sctx)
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("result = %v err = %v", result, err)
+	}
+	if sender.count() != 1 || !strings.Contains(sender.lastText(), "还没有触发记录") {
+		t.Fatalf("replies = %d text = %q", sender.count(), sender.lastText())
+	}
+}
+
+func TestGlobalWindowArgumentSelectsRows(t *testing.T) {
+	day := sampleEntry("logier.day", "logier.day", 3)
+	month := sampleEntry("logier.month", "logier.month", 7)
+	provider := &fakeProvider{snapshots: map[Window]Snapshot{
+		WindowDay:   {Window: WindowDay, WindowCount: 3, Max: 3, Entries: []Entry{day}},
+		WindowMonth: {Window: WindowMonth, WindowCount: 7, Max: 7, Entries: []Entry{month}},
+		WindowTotal: {Window: WindowTotal, Total: 10, WindowCount: 10, Max: 7, Entries: []Entry{month, day}},
+	}}
+	plugin := New(Options{Provider: provider}).(*plugin)
+	sctx, sender := newTestContext(groupEvent("#全局指令统计 本月"), nil, true)
+	if _, err := plugin.handleGlobal(context.Background(), sctx); err != nil {
+		t.Fatalf("handleGlobal: %v", err)
+	}
+	text := sender.lastText()
+	if !strings.Contains(text, "本月榜单") || !strings.Contains(text, "logier.month") {
+		t.Fatalf("reply = %q", text)
+	}
+	if strings.Contains(text, "logier.day") {
+		t.Fatalf("reply leaked the day window: %q", text)
+	}
+}
+
+func TestGlobalAllZeroRepliesText(t *testing.T) {
+	plugin := New(Options{Provider: &fakeProvider{}}).(*plugin)
+	sctx, sender := newTestContext(groupEvent("#全局指令统计"), nil, true)
+	sctx.Render = blockedRenderer{t: t}
+	result, err := plugin.handleGlobal(context.Background(), sctx)
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("result = %v err = %v", result, err)
+	}
+	if sender.count() != 1 || !strings.Contains(sender.lastText(), "还没有任何触发记录") {
+		t.Fatalf("replies = %d text = %q", sender.count(), sender.lastText())
+	}
+}
+
+func TestInspectShareKeepsOneDecimal(t *testing.T) {
+	matches := []Entry{
+		{PluginID: "logier.sign", RuleID: "logier.sign", Description: "签到", Count: 1},
+		sampleEntry("logier.other", "logier.other", 1),
+	}
+	card := buildInspectCard("签到", WindowDay, Snapshot{
+		Window: WindowDay, Total: 3, WindowCount: 3, Max: 1, Entries: matches,
+	}, matches, settings{topN: 10})
+	if card.DetailShare != "占本窗口 33.3%" {
+		t.Fatalf("detail share = %q, want 33.3%%", card.DetailShare)
 	}
 }
 
@@ -427,7 +552,7 @@ func TestFallbacksStayReadable(t *testing.T) {
 	if text := rankFallback(WindowDay, snapshot, []Entry{entry}); !strings.Contains(text, "1. logier.sign") {
 		t.Fatalf("rank fallback = %q", text)
 	}
-	if text := globalFallback(snapshot, snapshot, snapshot, []Entry{entry}, Overview{Failed: 2}); !strings.Contains(text, "失败 2") {
+	if text := globalFallback(WindowDay, snapshot, snapshot, snapshot, []Entry{entry}, Overview{Failed: 2}); !strings.Contains(text, "失败 2") {
 		t.Fatalf("global fallback = %q", text)
 	}
 	if text := inspectFallback("签到", WindowDay, snapshot, []Entry{entry}); !strings.Contains(text, "规则阶段") {

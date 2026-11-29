@@ -55,7 +55,7 @@ func TestStatsProviderJoinsDispatchMetadata(t *testing.T) {
 	if entry.Stage != stats.StageRule {
 		t.Fatalf("stage = %q, want rule", entry.Stage)
 	}
-	if entry.Description != "本群指令排行" || entry.PluginName != "插件与指令触发统计" {
+	if entry.Description != "本群指令排行（今日/本月/累计）" || entry.PluginName != "插件与指令触发统计" {
 		t.Fatalf("joined metadata = %q/%q", entry.PluginName, entry.Description)
 	}
 	wantInfo := pluginmanager.RuleInfo{}
