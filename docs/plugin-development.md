@@ -41,6 +41,7 @@ func (p *SignPlugin) Descriptor() sdk.Descriptor {
 - `CapabilityStorage` 决定 `Context.Store`/`TaskContext.Store` 是否为 nil；没有声明就不要在处理器里取 Store。
 - `CapabilityRender` 决定 `Render` 是否可用；`CapabilityMessages` 的检查分两种：普通 `SendMessage` 只有注册时的 `Policy.AllowedCapabilities` 门控（ADR 0008 §5 保留的发送历史例外，不做逐调用检查），撤回 `DeleteMessage` 才在 `scopedSender` 里逐调用检查 `CapabilityMessages`。
 - 撤回（`Context.Recall`）只在声明 `messages` 且运行代次存活时才转发，否则返回包裹 `ErrCapabilityRequired`/`ErrNotRunning` 的错误。
+- 只读展示面不要声明 `storage`：`plugins/stats` 通过注入的只读 `Provider` 消费调度中心采集的计数（ADR 0014），自身零 `internal/*` 导入、零插件键写入；需要跨切片共享只读数据时优先沿用这种「中心持有 + 构造时注入接口」的形状，而不是让展示插件自己去读别人的键空间。
 - 默认装配在 `internal/app`；`DisableBuiltinPlugins` 下所有内置业务插件都必须隔离，bench 依赖这一点。
 
 ## 4. 生命周期

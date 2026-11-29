@@ -44,7 +44,7 @@ Copy-Item config.example.yaml config.yaml
 
 配置项包括 WS 地址、token、日志级别、请求超时、WS ping 间隔、入站单帧读取上限（`onebot.read_limit`，默认 `16777216` 即 16 MiB，允许 1 B 至 64 MiB，避免库默认 32 KiB 下大图/合并转发断连）、重连初始/最大退避、调试开关（`debug.enabled`，默认 `false`）与回复文本，以及 `dispatch.max_concurrent`（默认 256，允许 1–4096）；`observability.status_addr` 控制只读状态端点（默认空串关闭，见下文）。默认请求超时为 30 秒（QQ 图片上传受外部 Highway 网络影响，10 秒会误报超时）；默认 ping 间隔 20 秒，重连退避为 500ms 至 30s。多群部署时并发上限可按压测结果调高。
 
-`plugins` 配置包含 `masters`（机器人账号 ID → 主人用户 ID 列表）、`allowed_capabilities`、`allow_users/deny_users`、`allow_groups/deny_groups`、`cooldown` 与可选的 `emoji_library_root`/`emoji_library_roots`。默认为空列表、零冷却与空图库；空白名单表示不限制，黑名单优先。配置中账号与用户/群 ID 必须为正数，冷却不能为负数。能力包括 `messages`、`render`、`storage`、`webpage`；`sdk.Context.Store` 只有在插件声明 `storage` 时才注入，未声明时为 `nil`。限制能力时，内置插件必须逐项允许其声明的能力，缺少任一个会导致注册失败并报出插件 ID 与缺失能力：`builtin.system`、`logier.poke`、`logier.emojihub`、`logier.customapi`、`logier.exit`、`logier.hello` 需要 `messages`，`logier.cpmaker` 需要 `messages`、`storage`、`render`，`logier.welcome` 需要 `messages`、`storage`，`logier.jrys`/`logier.sign`/`logier.marry`/`logier.suangua`/`deer.core` 需要 `messages`、`storage`、`render`，`logier.tarot`/`logier.help` 需要 `messages`、`render`，`webpage` 与 `webpage.auto` 需要 `messages`、`webpage`，`webpage.github` 只需要 `messages`，`builtin.debug` 需要三者全部。`emoji_library_root` 是默认根，`emoji_library_roots` 把机器人账号 `SelfID` 映射到独立图库根（最多 16 条，键为规范正十进制 int64，值为 YAML 字符串绝对本地目录，唯一空串表示该账号明确无素材）；非空根只接受绝对本地目录（拒绝 UNC/设备路径与前后空格），只在启动且内置插件启用时读取一次，详见 `logier.emojihub` 小节。配置目前在启动时加载，不提供热更新。
+`plugins` 配置包含 `masters`（机器人账号 ID → 主人用户 ID 列表）、`allowed_capabilities`、`allow_users/deny_users`、`allow_groups/deny_groups`、`cooldown` 与可选的 `emoji_library_root`/`emoji_library_roots`。默认为空列表、零冷却与空图库；空白名单表示不限制，黑名单优先。配置中账号与用户/群 ID 必须为正数，冷却不能为负数。能力包括 `messages`、`render`、`storage`、`webpage`；`sdk.Context.Store` 只有在插件声明 `storage` 时才注入，未声明时为 `nil`。限制能力时，内置插件必须逐项允许其声明的能力，缺少任一个会导致注册失败并报出插件 ID 与缺失能力：`builtin.system`、`logier.poke`、`logier.emojihub`、`logier.customapi`、`logier.exit`、`logier.hello` 需要 `messages`，`logier.cpmaker` 需要 `messages`、`storage`、`render`，`logier.welcome` 需要 `messages`、`storage`，`logier.jrys`/`logier.sign`/`logier.marry`/`logier.suangua`/`deer.core` 需要 `messages`、`storage`、`render`，`logier.tarot`/`logier.help` 需要 `messages`、`render`，`webpage` 与 `webpage.auto` 需要 `messages`、`webpage`，`webpage.github` 只需要 `messages`，`stats` 需要 `messages`、`render`（不声明 `storage`，只读消费中心采集的计数），`builtin.debug` 需要三者全部。`emoji_library_root` 是默认根，`emoji_library_roots` 把机器人账号 `SelfID` 映射到独立图库根（最多 16 条，键为规范正十进制 int64，值为 YAML 字符串绝对本地目录，唯一空串表示该账号明确无素材）；非空根只接受绝对本地目录（拒绝 UNC/设备路径与前后空格），只在启动且内置插件启用时读取一次，详见 `logier.emojihub` 小节。配置目前在启动时加载，不提供热更新。
 
 ### 网页检查三切片（`plugins/webpage`、`plugins/webpage.github` 与 `plugins/webpage.auto`）
 
@@ -61,6 +61,18 @@ Copy-Item config.example.yaml config.yaml
 QQ / NapCat 分享卡片的 `json` 段也进入同一条链路：`pluginkit.ExtractJSONCardURLs` / `ExtractCardURLsFromData` 按 `qqdocurl > jumpUrl > url > 标量兜底` 的有界提取（64 KiB payload、深度 16、节点 1024、单 URL 2048 B、最多 32 个候选），拒绝 userinfo、显式端口、非 HTTP(S) 与危险字符。`webpage.github` 与 `webpage.auto` 的 `Accept` 先检查是否含 `json` 段，再用 `ClaimsHigherPriority(eventText)` 让出显式命令；逐个候选 URL 再查 `ClaimsHigherPriority(cardURL)`，平台卡片让给 `rconsole`，GitHub 卡片让给 `webpage.github`，低优先级切片不会补位。候选仍复用原配置/域名/私网/冷却/去重/8 MiB 限制；只有实际回复成功才返回 `AcceptReturn`。原始卡片 JSON 不进入回复或日志。默认随两切片既有 `enabled` 开关生效，无新增必填键。
 
 **三态语义（缺省 / 空值 / 显式 false 或 0）**：YAML 中 `debug.enabled` 缺省与显式 `enabled: false` 等价，都为 `false`；只有显式 `enabled: true` 才开启。整数字段缺省取默认值，显式 `0` 会覆盖默认值并由正数校验拒绝；字符串字段缺省与显式空串都为空，必填校验同样拒绝。`cmd/Otonashi-bench` 的 `-store` 是标准库 `flag.Bool`：标准库无法区分“未设置”与“显式 `-store=false`”，二者等价为 `false`，本实现不引入三态区分；若将来需要区分缺省与显式 false，必须改用指针型解析，而不是在现有 bool 上改变行为。
+
+### 触发统计与指令排行（`plugins/stats`）
+
+计数发生在调度中心，而不是插件里：`internal/plugin` 在规则执行后按三阶段记录结果（规则阶段 / Accept 接管 / 会话延续），成功判定为 `err == nil` 且返回 `sdk.Stop`（Accept 为 `sdk.AcceptReturn`）。只统计“已处理”的指令：`sdk.Next` 让行、权限拒绝、调度冷却、开启去重与配置关闭都不产生触发；权限拒绝与冷却分别进入独立的诊断计数器。事件先做内存聚合，由 30 秒周期任务与停机 Flush 合并进 `yzgo:stats:v1` 命名空间；群事件同时写全局桶与本群桶，私聊只写全局桶，日桶保留 90 天、月桶与累计桶永不过期。停机时在 `store.Close()` 之前完成最后一次 Flush，因此进程内已计数但尚未落盘的增量不会随正常退出丢失。
+
+`plugins/stats` 是该数据的唯一展示面，只读消费 `Provider`，不写任何插件键、不声明 `storage`，因此它不会改变统计口径，也不会与采集链争抢写入。命令：
+
+- `#指令排行`（群内，`PermissionAll`）：本群榜单卡片，可带窗口参数 `total`/`累计`、`month`/`本月`、`day`/`今日` 覆盖配置里的 `window`；私聊使用会提示去群里看。
+- `#全局指令统计`（`PermissionMaster`）：全账号累计 / 今日 / 本月与拦截异常（失败、拒绝、冷却），并给出今日榜单。
+- `#指令统计 <关键词>`（`PermissionMaster`）：按插件 ID、插件显示名、规则 ID 与描述做不区分大小写的子串匹配，展示命中条目的窗口触发数与占本窗口比例；最多附带 6 条同关键词条目。
+
+`plugins.settings["stats"]` 的 `enabled`/`master_only`/`top_n`（夹取 3–20，默认 10）/`window`（默认 `day`）/`cooldown_seconds`（默认 3，进程内节流，命中窗口内静默让行）/`show_footnotes` 只影响展示，不影响是否统计。无法渲染时回落到纯文本榜单，信息量按屏幕一屏裁剪。插件的 `cooldown_seconds` 走进程内节流，因此不会出现在引擎的 `cooldown_total` 诊断计数里；引擎侧冷却是调度中心自己的 `sdk.Rule.Cooldown`，两者语义不同。
 
 ## 离线测试
 
@@ -728,7 +740,7 @@ OneBot v11 的 `notice` 事件没有 `message_type`，只有 `group_id`/`user_id
 - 默认空串：不监听任何额外端口。启用后由 `App.Run` 负责启动，进程返回前关闭监听。
 - **只允许 loopback**：`127.0.0.0/8` 或 `::1`；`0.0.0.0`、`::`、空主机名（`:6061`）以及解析到非回环地址的主机名在配置校验和启动绑定两处都会被拒绝。
 - `GET /healthz`：返回 `200 OK` JSON，给出进程存活与 OneBot 当前连接布尔态。
-- `GET /status`：结构化 JSON，包含 OneBot 的 `connected`/`connect_total`/`disconnect_total`/`malformed_events_total`，Dispatcher 的 `delivered_total`/`dropped_total`/`queue_depth`，渲染客户端的 `requests_total`/`failures_total`/`fallbacks_total`，以及运行中插件的 `running` 数量与排序后的 `ids`。
+- `GET /status`：结构化 JSON，包含 OneBot 的 `connected`/`connect_total`/`disconnect_total`/`malformed_events_total`，Dispatcher 的 `delivered_total`/`dropped_total`/`queue_depth`，渲染客户端的 `requests_total`/`failures_total`/`fallbacks_total`，进程级 `trigger_stats`（`triggered_total`/`failed_total`/`denied_total`/`cooldown_total` 与按插件 ID 的 `plugins` 计数），以及运行中插件的 `running` 数量与排序后的 `ids`。
 - 响应只包含计数、布尔量与插件 ID；不含 token、URL 凭据、数据库路径或任何消息正文。
 - 示例：`observability.status_addr: "127.0.0.1:6061"`。
 

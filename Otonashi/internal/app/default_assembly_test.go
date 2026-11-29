@@ -26,6 +26,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
 )
 
@@ -717,6 +718,7 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 		logier.SignPluginID, logier.SuanGuaPluginID, logier.TarotPluginID,
 		logier.WelcomePluginID,
 		webpage.PluginID, webpage.GitHubPluginID, webpage.AutoPluginID,
+		stats.PluginID,
 	}
 	sort.Strings(wantIDs)
 	if got := application.plugins.RunningPluginIDs(); !equalStrings(got, wantIDs) {

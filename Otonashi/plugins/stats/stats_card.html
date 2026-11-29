@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+{{.DesignCSS}}
+#content{}
+.title-block{margin-top:18px}
+.card-title{margin:0;font-size:24px;line-height:1.25;font-weight:800;letter-spacing:.02em;color:var(--ink)}
+.card-subtitle{margin-top:7px;font-size:12px;line-height:1.5;color:var(--muted);letter-spacing:.03em}
+.stat-grid{margin-top:16px}
+.stat-card .stat-value{font-size:19px}
+.rank-section{margin-top:18px}
+.section-title{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+padding-bottom:8px;border-bottom:1px solid var(--line-strong);font-size:11px;letter-spacing:.14em;color:var(--accent-ink);font-weight:700}
+.section-hint{font-size:9.5px;letter-spacing:.06em;color:var(--muted);font-weight:600}
+.rank-row{display:grid;grid-template-columns:30px minmax(0,1fr) auto;
+grid-template-areas:"no main count" ". bar bar";column-gap:10px;row-gap:7px;
+padding:11px 0;border-bottom:1px dashed var(--line)}
+.rank-no{grid-area:no;align-self:center;font-size:12px;font-weight:800;color:var(--muted);font-variant-numeric:tabular-nums}
+.rank-row--top .rank-no{color:var(--accent-ink)}
+.rank-main{grid-area:main;display:flex;flex-direction:column;min-width:0;gap:3px}
+.rank-name{font-size:14.5px;line-height:1.25;font-weight:700;color:var(--ink);
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rank-plugin{font-size:10.5px;line-height:1.2;letter-spacing:.04em;color:var(--muted);
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rank-count{grid-area:count;align-self:center;font-size:15px;line-height:1.1;font-weight:800;
+color:var(--accent-ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rank-bar{grid-area:bar;height:4px;border-radius:999px;background:var(--line);overflow:hidden}
+.rank-bar span{display:block;height:100%;border-radius:999px;
+background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+.empty-box{margin-top:20px;padding:26px 22px;border-radius:16px;text-align:center;
+background:var(--note-bg);border:1px dashed var(--line-strong)}
+.empty-mark{display:block;font-size:26px;line-height:1;color:var(--accent)}
+.empty-box p{margin-top:10px;font-size:13px;line-height:1.6;color:var(--muted)}
+.detail-panel{margin-top:18px;padding:18px 20px;border-radius:16px;
+background:var(--note-bg);border:1px solid var(--line)}
+.detail-name{font-size:20px;line-height:1.35;font-weight:780;color:var(--ink);
+word-break:break-all;overflow-wrap:anywhere;
+display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.detail-meta{margin-top:8px;font-size:11.5px;line-height:1.5;color:var(--muted);letter-spacing:.03em;
+word-break:break-all;overflow-wrap:anywhere}
+.detail-figures{display:flex;align-items:baseline;gap:12px;margin-top:12px;flex-wrap:wrap}
+.detail-count{font-size:30px;line-height:1;font-weight:820;color:var(--accent-ink);font-variant-numeric:tabular-nums}
+.detail-share{font-size:11.5px;letter-spacing:.06em;color:var(--muted)}
+.detail-note{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);font-size:11px;line-height:1.55;color:var(--muted)}
+.footer-note{max-width:56%;text-align:right;line-height:1.45;font-size:9.5px;letter-spacing:.04em}
+#ready{}
+</style>
+</head>
+<body>
+<main id="ready" class="card {{.ThemeClass}}">
+  <section class="paper">
+    {{.Corners}}
+    <header class="card-header">
+      <span class="source-badge"><span class="dot"></span>{{.Badge}}</span>
+      <div class="time-label">{{.Date}}</div>
+    </header>
+    <div id="content">
+      <div class="title-block">
+        <h1 class="card-title">{{.Title}}</h1>
+        <p class="card-subtitle">{{.Subtitle}}</p>
+      </div>
+      {{if .Detail}}
+      <section class="detail-panel">
+        <div class="detail-name">{{.DetailName}}</div>
+        <div class="detail-meta">{{.DetailMeta}}</div>
+        <div class="detail-figures">
+          <span class="detail-count">{{.DetailCount}}</span>
+          <span class="detail-share">{{.DetailShare}}</span>
+        </div>
+        <div class="detail-note">{{.DetailNote}}</div>
+      </section>
+      {{else}}
+      <div class="stat-grid">
+        {{range .Stats}}<div class="stat-card"><span class="stat-value">{{.Value}}</span><span class="stat-label">{{.Label}}</span></div>{{end}}
+      </div>
+      {{end}}
+      {{if .Empty}}
+      <div class="empty-box"><span class="empty-mark">✿</span><p>{{.EmptyHint}}</p></div>
+      {{else}}{{if .Rows}}
+      <section class="rank-section">
+        <div class="section-title"><span>{{.RowsTitle}}</span><span class="section-hint">按触发次数排序</span></div>
+        {{range .Rows}}
+        <div class="rank-row{{if .Top}} rank-row--top{{end}}">
+          <span class="rank-no">{{.Rank}}</span>
+          <div class="rank-main">
+            <span class="rank-name" title="{{.Name}}">{{.Name}}</span>
+            <span class="rank-plugin" title="{{.Plugin}}">{{.Plugin}}</span>
+          </div>
+          <span class="rank-count">{{.Count}}</span>
+          <span class="rank-bar"><span style="width:{{.Percent}}%"></span></span>
+        </div>
+        {{end}}
+      </section>
+      {{end}}{{end}}
+    </div>
+    <footer class="card-footer">
+      {{.BrandFooter}}
+      {{if .Footnote}}<span class="footer-note">{{.Footnote}}</span>{{end}}
+    </footer>
+  </section>
+</main>
+</body>
+</html>

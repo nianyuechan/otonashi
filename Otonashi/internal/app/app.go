@@ -25,6 +25,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/deer"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/system"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
 )
@@ -403,6 +404,9 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			webpage.New(webpage.Options{}),
 			webpage.NewGitHub(webpage.Options{}),
 			webpage.NewAuto(webpage.Options{}),
+			// The statistics slice only reads the core collector; it declares no
+			// storage capability and never writes plugin state of its own.
+			stats.New(stats.Options{Provider: statsProvider{app: application}}),
 		} {
 			if err := plugins.Register(plugin); err != nil {
 				renderer.Close()

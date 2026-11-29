@@ -31,6 +31,7 @@
 | `docs/adr/0011-optional-group-member-list-query.md` | 群成员列表为什么作为可选 `GroupMemberLister` 而不是给稳定 `Querier` 加方法；门控顺序、空数组/损坏响应与切片隔离（M4 B3 前置） |
 | `docs/adr/0012-reverse-websocket-forward-and-poke.md` | OneBot v11 反向 WS 服务端、账号路由、合并转发与主动戳一戳的线格式和稳定边界（1.0 收口） |
 | `docs/adr/0013-webpage-inspection-and-ssrf-isolation.md` | 通用网页截图/正文解析为什么走独立 `POST /v1/webpage`、独立浏览器池与进程级 SSRF 代理，以及阻断集合、SDK 扩展边界、`webpage.auto` 裸链接自动切片、`webpage.github` GitHub 预览切片（路线 1）与 QQ JSON 分享卡片的有界提取/`Accept` 仲裁（2026-11-29 §4.1） |
+| `docs/adr/0014-plugin-trigger-stats-and-persistence.md` | 指令触发统计为什么在调度中心采集而不是各插件自报：三阶段口径、成功/失败/拒绝/冷却判定、全局与分群桶布局、TTL、内存聚合 + `SetNX`/`CompareAndSwap` 刷盘、`store.Close()` 前的最终 Flush，以及 `/status.trigger_stats` 的脱敏只读面 |
 | `docs/result-schema-v1.md` | `bench` 结果 v1 历史契约（`docs/evidence/` 中的旧结果口径） |
 | `docs/result-schema-v2.md` | `bench` 结果 v2 契约：开环口径、新增字段、分母完整性规则 |
 | `docs/evidence-index.md` | 证据索引：哪些进 `docs/evidence/`、哪些只留本机、怎么按 HEAD 取回 |
