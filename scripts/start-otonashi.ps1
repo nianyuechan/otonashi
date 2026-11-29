@@ -201,6 +201,23 @@ function Start-LoggedProcess {
         -WindowStyle Hidden -PassThru
 }
 
+function Find-VersionedChromium {
+    param([string]$Base)
+    if (-not (Test-Path -LiteralPath $Base)) {
+        return $null
+    }
+    $directories = Get-ChildItem -LiteralPath $Base -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d+(\.\d+)+$' } |
+        Sort-Object { [version]$_.Name } -Descending
+    foreach ($directory in $directories) {
+        $candidate = Join-Path $directory.FullName 'msedge.exe'
+        if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+    return $null
+}
+
 function Find-Chromium {
     if ($env:CHROMIUM_PATH -and (Test-Path -LiteralPath $env:CHROMIUM_PATH)) {
         return $env:CHROMIUM_PATH
@@ -210,10 +227,23 @@ function Find-Chromium {
         'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
         'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
         'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
-        'C:\Program Files\Chromium\Application\chrome.exe'
+        'C:\Program Files\Chromium\Application\chrome.exe',
+        'D:\Program Files\Tabbit Browser\Application\Tabbit Browser.exe',
+        'F:\Program Files\Tabbit Browser\Application\Tabbit Browser.exe'
     )
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate) {
+            return $candidate
+        }
+    }
+    foreach ($base in @(
+        'C:\Program Files (x86)\Microsoft\EdgeCore',
+        'C:\Program Files\Microsoft\EdgeCore',
+        'C:\Program Files (x86)\Microsoft\EdgeWebView\Application',
+        'C:\Program Files\Microsoft\EdgeWebView\Application'
+    )) {
+        $candidate = Find-VersionedChromium -Base $base
+        if ($candidate) {
             return $candidate
         }
     }
@@ -334,7 +364,7 @@ $otonashiStdout = Join-Path $logDir "otonashi-$stamp.log"
 $otonashiStderr = Join-Path $logDir "otonashi-$stamp.err.log"
 
 $renderArguments = @(
-    '-addr', $renderEndpoint.Listen + ':' + $renderEndpoint.Port,
+    '-addr', ($renderEndpoint.Listen + ':' + $renderEndpoint.Port),
     '-chromium', "`"$chromium`"",
     '-concurrency', '2',
     '-queue-size', '16'
