@@ -19,6 +19,10 @@ func testSnapshot() StatusSnapshot {
 		Dispatcher: DispatcherStatus{DeliveredTotal: 10, DroppedTotal: 1, QueueDepth: 2},
 		Render:     RenderStatus{RequestsTotal: 7, FailuresTotal: 1, FallbacksTotal: 1},
 		Plugins:    PluginStatus{Running: 2, IDs: []string{"builtin.debug", "bench.workload"}},
+		TriggerStats: TriggerStatsStatus{
+			TriggeredTotal: 12, FailedTotal: 1, DeniedTotal: 2, CooldownTotal: 3,
+			Plugins: map[string]uint64{"builtin.debug": 9, "bench.workload": 3},
+		},
 	}
 }
 
@@ -153,6 +157,49 @@ func TestStatusResponseCarriesNoFreeText(t *testing.T) {
 	for _, forbidden := range []string{"access_token", "auth_token", "password", "secret", "ws://", "http://", ".sqlite"} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("status body contains %q: %s", forbidden, text)
+		}
+	}
+}
+
+// trigger_stats 只有全局计数与插件 ID：不得出现群号、账号或消息字段。
+func TestStatusTriggerStatsIsGlobalAndCountOnly(t *testing.T) {
+	server, err := StartStatus("127.0.0.1:0", func() StatusSnapshot { return testSnapshot() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Stop()
+	resp, err := http.Get("http://" + server.Addr() + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		TriggerStats struct {
+			TriggeredTotal uint64            `json:"triggered_total"`
+			FailedTotal    uint64            `json:"failed_total"`
+			DeniedTotal    uint64            `json:"denied_total"`
+			CooldownTotal  uint64            `json:"cooldown_total"`
+			Plugins        map[string]uint64 `json:"plugins"`
+		} `json:"trigger_stats"`
+	}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatalf("decode /status: %v", err)
+	}
+	stats := decoded.TriggerStats
+	if stats.TriggeredTotal != 12 || stats.FailedTotal != 1 || stats.DeniedTotal != 2 || stats.CooldownTotal != 3 {
+		t.Fatalf("trigger_stats totals = %+v", stats)
+	}
+	if stats.Plugins["builtin.debug"] != 9 || len(stats.Plugins) != 2 {
+		t.Fatalf("trigger_stats plugins = %+v", stats.Plugins)
+	}
+	text := string(body)
+	for _, forbidden := range []string{"group_id", "account_id", "user_id", "message", "command"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("trigger_stats leaked %q: %s", forbidden, text)
 		}
 	}
 }

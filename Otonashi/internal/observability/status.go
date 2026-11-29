@@ -45,15 +45,27 @@ type PluginStatus struct {
 	IDs     []string `json:"ids"`
 }
 
+// TriggerStatsStatus is the global, sanitized trigger summary. It carries only
+// plugin ids (code-registered descriptors) and integer counters: no account,
+// group, user, command text or message body.
+type TriggerStatsStatus struct {
+	TriggeredTotal uint64            `json:"triggered_total"`
+	FailedTotal    uint64            `json:"failed_total"`
+	DeniedTotal    uint64            `json:"denied_total"`
+	CooldownTotal  uint64            `json:"cooldown_total"`
+	Plugins        map[string]uint64 `json:"plugins"`
+}
+
 // StatusSnapshot 是 /status 返回的完整结构。字段只允许计数、布尔量与插件
 // ID（插件 ID 来自代码内注册的描述符，不是用户输入）。
 type StatusSnapshot struct {
-	GeneratedAt   string           `json:"generated_at"`
-	UptimeSeconds float64          `json:"uptime_seconds"`
-	OneBot        OneBotStatus     `json:"onebot"`
-	Dispatcher    DispatcherStatus `json:"dispatcher"`
-	Render        RenderStatus     `json:"render"`
-	Plugins       PluginStatus     `json:"plugins"`
+	GeneratedAt   string             `json:"generated_at"`
+	UptimeSeconds float64            `json:"uptime_seconds"`
+	OneBot        OneBotStatus       `json:"onebot"`
+	Dispatcher    DispatcherStatus   `json:"dispatcher"`
+	Render        RenderStatus       `json:"render"`
+	Plugins       PluginStatus       `json:"plugins"`
+	TriggerStats  TriggerStatsStatus `json:"trigger_stats"`
 }
 
 type healthResponse struct {

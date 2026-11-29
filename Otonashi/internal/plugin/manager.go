@@ -25,6 +25,7 @@ type Manager struct {
 	querier       sdk.Querier
 	renderer      sdk.Renderer
 	webpage       sdk.WebpageInspector
+	triggerStats  *TriggerStats
 	logger        *slog.Logger
 	run           *managerRun
 	order         uint64
@@ -57,6 +58,10 @@ type Options struct {
 	// Webpage is the core-supplied webpage inspection backend. Nil is allowed:
 	// plugins then fail with sdk.ErrWebpageUnavailable.
 	Webpage sdk.WebpageInspector
+	// TriggerStats records per-plugin/per-rule dispatch outcomes. Nil disables
+	// collection entirely (the bench assembly does this), so the hot path keeps
+	// a single nil check.
+	TriggerStats *TriggerStats
 }
 
 type policyState struct {
@@ -114,17 +119,18 @@ func NewWithOptions(sender message.Sender, logger *slog.Logger, options Options)
 		stopTimeout = DefaultShutdownTimeout
 	}
 	return &Manager{
-		sender:      sender,
-		querier:     options.Querier,
-		renderer:    options.Render,
-		webpage:     options.Webpage,
-		logger:      logger,
-		policy:      newPolicyState(options.Policy),
-		stores:      options.Stores,
-		configs:     configs,
-		now:         now,
-		stopTimeout: stopTimeout,
-		cooldowns:   make(map[string]time.Time),
+		sender:       sender,
+		querier:      options.Querier,
+		renderer:     options.Render,
+		webpage:      options.Webpage,
+		triggerStats: options.TriggerStats,
+		logger:       logger,
+		policy:       newPolicyState(options.Policy),
+		stores:       options.Stores,
+		configs:      configs,
+		now:          now,
+		stopTimeout:  stopTimeout,
+		cooldowns:    make(map[string]time.Time),
 	}
 }
 

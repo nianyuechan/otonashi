@@ -66,6 +66,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 				if continuation := p.run.sessions.take(session.key); continuation != nil {
 					result, err := callHandler(continuation, ctx, c)
 					record(p, "session", err)
+					m.recordTrigger(evt, p.plugin.descriptor.ID, p.plugin.descriptor.ID+".session", err, result == sdk.Stop)
 					skipped[p.run] = err == nil && result == sdk.Stop
 				}
 			})
@@ -85,6 +86,10 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 			if err == nil && ctx.Err() == nil {
 				decision = result
 			}
+			// Only a claimed AcceptReturn is a user-visible trigger; skip,
+			// break and config-silent paths must not inflate the counters.
+			m.recordTrigger(evt, p.plugin.descriptor.ID, p.plugin.descriptor.ID+".accept", err,
+				err == nil && ctx.Err() == nil && result == sdk.AcceptReturn)
 		})
 		if decision == sdk.AcceptReturn {
 			return firstErr
@@ -113,6 +118,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 					denied = true
 					_, err := c.Reply(ctx, sdk.Text(text))
 					record(p, "permission reply", err)
+					m.recordDenied(evt, p.plugin.descriptor.ID, rule.rule.ID, err)
 					return
 				}
 				cooldown := rule.rule.Cooldown
@@ -120,10 +126,12 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 					cooldown = m.policy.cooldown
 				}
 				if cooldown > 0 && !m.takeCooldown(p.plugin.descriptor.ID, rule.rule.ID, evt, cooldown) {
+					m.recordOutcome(evt, p.plugin.descriptor.ID, rule.rule.ID, TriggerOutcomeCooldown)
 					continue
 				}
 				result, err := callHandler(rule.handle, ctx, c)
 				record(p, "rule "+rule.rule.ID, err)
+				m.recordTrigger(evt, p.plugin.descriptor.ID, rule.rule.ID, err, result == sdk.Stop)
 				if result == sdk.Stop {
 					return
 				}
@@ -171,6 +179,40 @@ func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin
 		pluginCtx.Store = m.storeFor(p.plugin.descriptor.ID, pr)
 	}
 	fn(ctx, pluginCtx)
+}
+
+// recordTrigger classifies one handler outcome: an error is a failure, and only
+// an explicit Stop is a user-visible trigger. sdk.Next and unclaimed Accept
+// decisions stay uncounted so hit-chain noise never inflates rankings.
+func (m *Manager) recordTrigger(evt *event.Event, pluginID, ruleID string, err error, stopped bool) {
+	if m.triggerStats == nil {
+		return
+	}
+	switch {
+	case err != nil:
+		m.recordOutcome(evt, pluginID, ruleID, TriggerOutcomeFailed)
+	case stopped:
+		m.recordOutcome(evt, pluginID, ruleID, TriggerOutcomeTriggered)
+	}
+}
+
+// recordDenied counts a permission rejection and, separately, the failure of the
+// denial notice itself when that reply could not be delivered.
+func (m *Manager) recordDenied(evt *event.Event, pluginID, ruleID string, replyErr error) {
+	if m.triggerStats == nil {
+		return
+	}
+	m.recordOutcome(evt, pluginID, ruleID, TriggerOutcomeDenied)
+	if replyErr != nil {
+		m.recordOutcome(evt, pluginID, ruleID, TriggerOutcomeFailed)
+	}
+}
+
+func (m *Manager) recordOutcome(evt *event.Event, pluginID, ruleID string, outcome TriggerOutcome) {
+	if m.triggerStats == nil || evt == nil {
+		return
+	}
+	m.triggerStats.Record(evt.SelfID, evt.GroupID, pluginID, ruleID, outcome)
 }
 
 func descriptorMatches(d sdk.Descriptor, evt *event.Event) bool {

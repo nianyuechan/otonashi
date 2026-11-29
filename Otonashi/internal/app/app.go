@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -38,6 +39,13 @@ type App struct {
 	renderer   *renderclient.Client
 	store      storage.Backend
 	settings   *pluginconfig.Registry
+	// triggerStats is the center-collected trigger counter. It is nil when the
+	// built-in product assembly is disabled (bench), so that path keeps no extra
+	// state and performs no extra writes.
+	triggerStats *pluginmanager.TriggerStats
+	logger       *slog.Logger
+	// triggerFlushInterval is the periodic merge cadence resolved at construction.
+	triggerFlushInterval time.Duration
 	// configPath is the file hot-reloaded by the master-only #重载配置 command.
 	// Empty means the caller used an in-memory config and reload is unavailable.
 	configPath string
@@ -76,6 +84,10 @@ type Options struct {
 	// file. Empty keeps in-memory configurations and tests working, with reload
 	// reporting that no path was supplied.
 	ConfigPath string
+	// TriggerStatsFlushInterval overrides how often the trigger-statistics engine
+	// merges its in-memory deltas into storage. Zero uses the 30s default; a
+	// negative value disables the periodic sweep (the shutdown flush still runs).
+	TriggerStatsFlushInterval time.Duration
 }
 
 func New(cfg config.Config) (*App, error) {
@@ -269,14 +281,35 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			return nil, err
 		}
 	}
+	// Trigger statistics live in the core layer: the dispatch chain is the only
+	// place that can see session/accept/rule outcomes, and the final flush must
+	// precede store.Close (see ADR 0014). The bench assembly keeps the engine nil
+	// so its hot path and write volume stay unchanged.
+	var triggerStats *pluginmanager.TriggerStats
+	if !opts.DisableBuiltinPlugins {
+		triggerStats = pluginmanager.NewTriggerStats(pluginmanager.TriggerStatsOptions{Store: store, Logger: logger})
+		// One bounded read seeds the cross-restart baseline used by /status; a
+		// failure is reported and downgraded to a zero baseline.
+		seedCtx, seedCancel := context.WithTimeout(context.Background(), triggerStatsSeedTimeout)
+		if seedErr := triggerStats.Seed(seedCtx); seedErr != nil {
+			logger.Warn("trigger stats baseline unavailable", "error", seedErr)
+		}
+		seedCancel()
+	}
 	plugins := pluginmanager.NewWithOptions(accounts, logger, pluginmanager.Options{
 		Policy: cfg.Plugins.SDKPolicy(), Stores: store, Config: settings, Querier: accounts,
-		Render:  pluginRenderer{client: renderer},
-		Webpage: pluginWebpage{client: renderer},
+		Render:       pluginRenderer{client: renderer},
+		Webpage:      pluginWebpage{client: renderer},
+		TriggerStats: triggerStats,
 	})
+	flushInterval := opts.TriggerStatsFlushInterval
+	if flushInterval == 0 {
+		flushInterval = defaultTriggerStatsFlushInterval
+	}
 	application := &App{
 		onebot: defaultClient, accounts: accounts, dispatcher: dispatcher, plugins: plugins, renderer: renderer,
 		store: store, settings: settings, configPath: opts.ConfigPath, statusAddr: statusAddr, startedAt: time.Now(),
+		triggerStats: triggerStats, logger: logger, triggerFlushInterval: flushInterval,
 	}
 	// 在 Run 接收协议流量之前完成插件注册。
 	if !opts.DisableBuiltinDebug && cfg.Debug.Enabled {
@@ -414,6 +447,54 @@ func openStorage(ctx context.Context, cfg config.Storage) (storage.Backend, erro
 
 var ErrRuntimePanicked = errors.New("application runtime panicked")
 
+const (
+	// defaultTriggerStatsFlushInterval bounds how much a hard crash can lose: at
+	// most one interval of increments.
+	defaultTriggerStatsFlushInterval = 30 * time.Second
+	// triggerStatsSeedTimeout bounds the single startup read of the baseline.
+	triggerStatsSeedTimeout = 5 * time.Second
+	// triggerStatsFlushTimeout bounds one periodic or shutdown merge sweep. It is
+	// its own budget and never borrows from the drain/stop barriers.
+	triggerStatsFlushTimeout = 5 * time.Second
+)
+
+// startTriggerStatsFlush merges pending increments while the application runs.
+// The returned stop function waits for the goroutine, so a caller can guarantee
+// that no sweep races the shutdown flush.
+func (a *App) startTriggerStatsFlush(ctx context.Context, interval time.Duration) (stop func()) {
+	if a.triggerStats == nil || interval <= 0 {
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := a.flushTriggerStats(context.Background()); err != nil {
+					a.logger.Warn("trigger stats flush deferred", "error", err)
+				}
+			}
+		}
+	}()
+	return func() { <-done }
+}
+
+// flushTriggerStats performs one bounded merge sweep. Exported behaviour stays
+// private: only Run/Close decide when a sweep is safe.
+func (a *App) flushTriggerStats(parent context.Context) error {
+	if a.triggerStats == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(parent, triggerStatsFlushTimeout)
+	defer cancel()
+	return a.triggerStats.Flush(ctx)
+}
+
 func safeRun(fn func() error) (err error) {
 	defer func() {
 		if recover() != nil {
@@ -444,6 +525,7 @@ func (a *App) Run(ctx context.Context) error {
 	if err := safeRun(func() error { return a.plugins.Start(runCtx) }); err != nil {
 		return err
 	}
+	stopTriggerFlush := a.startTriggerStatsFlush(runCtx, a.triggerFlushInterval)
 	runErr := safeRun(func() error { return a.accounts.Run(runCtx) })
 	// OneBot.Run returns only after the adapter stops accepting events (its
 	// context ended). The dependency order below is strict: drain the dispatcher
@@ -451,13 +533,24 @@ func (a *App) Run(ctx context.Context) error {
 	// releases Render and Storage. A timed-out phase must not consume the next
 	// phase's budget, or a slow handler would let Close race a live plugin.
 	cancel()
+	stopTriggerFlush()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), pluginmanager.DefaultShutdownTimeout)
 	drainErr := safeRun(func() error { return a.dispatcher.WaitContext(drainCtx) })
 	drainCancel()
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), pluginmanager.DefaultShutdownTimeout)
 	stopErr := safeRun(func() error { return a.plugins.Stop(stopCtx) })
 	stopCancel()
-	return errors.Join(runErr, drainErr, stopErr)
+	// Final statistics flush: both barriers drained, so no handler can add more
+	// counts, and the store is still open. Storage is closed later by Close, so
+	// this is the last point where the increments can be merged safely.
+	var flushErr error
+	if drainErr == nil && stopErr == nil {
+		flushErr = safeRun(func() error { return a.flushTriggerStats(context.Background()) })
+		if flushErr != nil {
+			a.logger.Warn("trigger stats final flush failed", "error", flushErr)
+		}
+	}
+	return errors.Join(runErr, drainErr, stopErr, flushErr)
 }
 
 func (a *App) setStatusServer(server *observability.StatusServer) {
@@ -486,6 +579,10 @@ func (a *App) statusSnapshot() observability.StatusSnapshot {
 	}
 	renderStats := a.renderer.Stats()
 	ids := a.plugins.RunningPluginIDs()
+	triggerSummary := a.triggerStats.Status()
+	if triggerSummary.Plugins == nil {
+		triggerSummary.Plugins = map[string]uint64{}
+	}
 	return observability.StatusSnapshot{
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339Nano),
 		UptimeSeconds: time.Since(a.startedAt).Seconds(),
@@ -506,6 +603,13 @@ func (a *App) statusSnapshot() observability.StatusSnapshot {
 			FallbacksTotal: renderStats.FallbacksTotal,
 		},
 		Plugins: observability.PluginStatus{Running: len(ids), IDs: ids},
+		TriggerStats: observability.TriggerStatsStatus{
+			TriggeredTotal: triggerSummary.Triggered,
+			FailedTotal:    triggerSummary.Failed,
+			DeniedTotal:    triggerSummary.Denied,
+			CooldownTotal:  triggerSummary.Cooldown,
+			Plugins:        triggerSummary.Plugins,
+		},
 	}
 }
 
@@ -578,6 +682,14 @@ func (a *App) Close() error {
 			// barrier. Closing shared dependencies here would reintroduce
 			// use-after-close; the caller already received the deadline error.
 			return
+		}
+		// Both quiescence barriers passed: no handler, task or Stop hook can add
+		// counts any more, and the store is still open. Merge the last deltas
+		// before renderer/storage teardown (ADR 0014 §6).
+		if a.triggerStats != nil {
+			if err := a.flushTriggerStats(context.Background()); err != nil {
+				a.closeErr = errors.Join(a.closeErr, fmt.Errorf("flush trigger stats: %w", err))
+			}
 		}
 		if a.illustrationStop != nil {
 			_ = a.illustrationStop()
