@@ -241,7 +241,7 @@ if lister, ok := c.Query.(sdk.GroupMemberLister); ok {
 
 查询要求插件声明 `messages` 能力，未声明返回 `sdk.ErrCapabilityRequired`；插件停止/卸载后返回 `sdk.ErrNotRunning`；核心未注入查询后端时返回 `sdk.ErrQueryUnavailable`。门控顺序对可选列表同样生效，非正群号在本地拒绝、不发请求。`GetMessage` 的消息段在交给插件前已深拷贝。四个动作只做了离线 fake WS 往返，尚无真实账号端到端验证。
 
-页面生成使用 `sdk.RenderHTMLTemplate(name, tmplText, data)`，强制走 `html/template` 的上下文自动转义；空模板名/内容被拒绝，缺字段报错而不是渲染 `<no value>`。`plugins/builtin/debug.go` 的 `#render` 已改为模板绑定范例，`<script>alert(1)</script>` 会输出为 `&lt;script&gt;...`。模板本身仍视为可信代码，只有数据被转义；完整决策见 ADR 0009。
+页面生成使用 `sdk.RenderHTMLTemplate(name, tmplText, data)`，强制走 `html/template` 的上下文自动转义；空模板名/内容被拒绝，缺字段报错而不是渲染 `<no value>`。`plugins/builtin/debug_plugin.go` 的纯 SDK `#render` 是模板绑定范例，`<script>alert(1)</script>` 会输出为 `&lt;script&gt;...`。模板本身仍视为可信代码，只有数据被转义；完整决策见 ADR 0009。
 
 ### 后台任务与停止
 

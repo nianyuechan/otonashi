@@ -2,26 +2,39 @@ package builtin
 
 import (
 	"context"
+	"strings"
 	"time"
 
-	"github.com/nianyuechan/otonashi/Otonashi/internal/event"
-	"github.com/nianyuechan/otonashi/Otonashi/internal/message"
-	"github.com/nianyuechan/otonashi/Otonashi/internal/render"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
-// DebugPlugin exposes the existing M1 debug handler through the public plugin
-// lifecycle and rule contract.
-type DebugPlugin struct {
-	handler *DebugHandler
+const (
+	defaultDebugReply = "[Otonashi] M1 调试回复"
+
+	debugRenderTemplateName = "builtin.debug.render"
+	debugRenderTemplateText = `<!doctype html><html><head><meta charset="utf-8"><title>Otonashi render</title><style>body{font-family:sans-serif;padding:24px}h1{color:#2f6feb}pre{white-space:pre-wrap}</style></head><body><h1>Otonashi render</h1><pre>{{.Content}}</pre></body></html>`
+)
+
+type debugRenderTemplateData struct {
+	Content string
 }
 
-// NewDebugPlugin creates the built-in debug plugin.
-func NewDebugPlugin(sender message.Sender, renderer render.Renderer, reply string) sdk.Plugin {
-	return &DebugPlugin{handler: NewDebugHandlerWithRenderer(sender, renderer, reply)}
+// debugPlugin is the pure-SDK built-in demonstration plugin. It depends only on
+// the public plugin contract; the adapter-level event handler used by transport
+// tests lives beside the adapter instead of leaking internal types here.
+type debugPlugin struct {
+	reply string
 }
 
-func (p *DebugPlugin) Descriptor() sdk.Descriptor {
+// NewDebugPlugin creates the built-in debug plugin with a fixed fallback reply.
+func NewDebugPlugin(reply string) sdk.Plugin {
+	if reply == "" {
+		reply = defaultDebugReply
+	}
+	return &debugPlugin{reply: reply}
+}
+
+func (p *debugPlugin) Descriptor() sdk.Descriptor {
 	return sdk.Descriptor{
 		ID:           "builtin.debug",
 		Version:      "0.1.0",
@@ -31,89 +44,102 @@ func (p *DebugPlugin) Descriptor() sdk.Descriptor {
 	}
 }
 
-func (p *DebugPlugin) Register(router sdk.Router) error {
+func (p *debugPlugin) Register(router sdk.Router) error {
 	if err := router.Rule(sdk.Rule{
 		ID: "builtin.debug.note", Event: "message", Pattern: `(?s)^#note(?:\s|$)`,
 	}, handleNote); err != nil {
 		return err
 	}
 	if err := router.Rule(sdk.Rule{
-		ID: "builtin.debug.render", Event: "message", Pattern: `^\s*#render\s*$`, Permission: sdk.PermissionMaster,
-	}, func(ctx context.Context, pluginCtx *sdk.Context) (sdk.Result, error) {
-		if pluginCtx == nil || pluginCtx.Event == nil {
-			return sdk.Stop, nil
-		}
-		return sdk.Stop, p.handler.HandleEvent(ctx, fromSDKEvent(pluginCtx.Event))
-	}); err != nil {
+		ID: "builtin.debug.render", Event: "message", Pattern: `^#render(?:\s+([\s\S]+))?$`, Permission: sdk.PermissionMaster,
+	}, p.handleRender); err != nil {
 		return err
 	}
 	if err := router.Rule(sdk.Rule{
 		ID: "builtin.debug.session", Event: "message", Pattern: `^#session$`, Permission: sdk.PermissionMaster,
-	}, func(ctx context.Context, pluginCtx *sdk.Context) (sdk.Result, error) {
-		if err := pluginCtx.Session.Set(30*time.Second, func(ctx context.Context, next *sdk.Context) (sdk.Result, error) {
-			_, err := next.Reply(ctx, sdk.Segment{Type: "text", Data: map[string]any{"text": "[Otonashi] 会话验证完成"}})
-			return sdk.Stop, err
-		}); err != nil {
-			return sdk.Stop, err
-		}
-		_, err := pluginCtx.Reply(ctx, sdk.Segment{Type: "text", Data: map[string]any{"text": "[Otonashi] 请在 30 秒内发送下一条消息"}})
-		if err != nil {
-			pluginCtx.Session.Clear()
-		}
-		return sdk.Stop, err
-	}); err != nil {
+	}, p.handleSession); err != nil {
 		return err
 	}
 	return router.Rule(sdk.Rule{
 		ID:    "builtin.debug.message",
 		Event: "message",
-	}, func(ctx context.Context, pluginCtx *sdk.Context) (sdk.Result, error) {
-		if pluginCtx == nil || pluginCtx.Event == nil {
-			return sdk.Stop, nil
-		}
-		return sdk.Stop, p.handler.HandleEvent(ctx, fromSDKEvent(pluginCtx.Event))
+	}, p.handleMessage)
+}
+
+func (p *debugPlugin) Start(context.Context) error { return nil }
+
+func (p *debugPlugin) Stop(context.Context) error { return nil }
+
+func (p *debugPlugin) handleRender(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil {
+		return sdk.Stop, nil
+	}
+	htmlText, err := sdk.RenderHTMLTemplate(debugRenderTemplateName, debugRenderTemplateText, debugRenderTemplateData{
+		Content: renderContent(c.Event),
 	})
+	if err != nil {
+		return sdk.Stop, err
+	}
+	outcome := c.Render.RenderWithFallback(ctx, sdk.RenderRequest{
+		HTML: htmlText,
+		Options: sdk.RenderOptions{
+			Width:     720,
+			Height:    480,
+			WaitUntil: sdk.WaitDocumentStable,
+		},
+	})
+	if outcome.Image != nil && len(outcome.Image.Data) > 0 && len(outcome.Image.Data) <= sdk.MaxRenderImageBytes {
+		_, err := c.Reply(ctx, sdk.ImagePNG(outcome.Image.Data))
+		return sdk.Stop, err
+	}
+	text := strings.TrimSpace(outcome.Text)
+	if text == "" {
+		text = "图片暂时不可用"
+	}
+	_, err = c.Reply(ctx, sdk.Text(text))
+	return sdk.Stop, err
 }
 
-func (p *DebugPlugin) Start(context.Context) error { return nil }
-
-func (p *DebugPlugin) Stop(context.Context) error { return nil }
-
-func fromSDKEvent(evt *sdk.Event) *event.Event {
-	segments := make([]message.Segment, len(evt.Message))
-	for i, segment := range evt.Message {
-		segments[i] = message.Segment{Type: segment.Type, Data: cloneSegmentData(segment.Data)}
+func (p *debugPlugin) handleSession(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Session == nil {
+		return sdk.Stop, nil
 	}
-	return &event.Event{
-		Time:          evt.Time,
-		SelfID:        evt.SelfID,
-		PostType:      evt.PostType,
-		MessageType:   evt.MessageType,
-		SubType:       evt.SubType,
-		MessageID:     evt.MessageID,
-		UserID:        evt.UserID,
-		GroupID:       evt.GroupID,
-		Message:       segments,
-		Sender:        event.Sender{UserID: evt.Sender.UserID, Nickname: evt.Sender.Nickname, Card: evt.Sender.Card, Sex: evt.Sender.Sex, Age: evt.Sender.Age, Role: evt.Sender.Role},
-		NoticeType:    evt.NoticeType,
-		RequestType:   evt.RequestType,
-		MetaEventType: evt.MetaEventType,
-		TargetID:      evt.TargetID,
-		OperatorID:    evt.OperatorID,
-		Flag:          evt.Flag,
-		Comment:       evt.Comment,
-		Interval:      evt.Interval,
-		Status:        cloneSegmentData(evt.Status),
+	if err := c.Session.Set(30*time.Second, func(ctx context.Context, next *sdk.Context) (sdk.Result, error) {
+		_, err := next.Reply(ctx, sdk.Text("[Otonashi] 会话验证完成"))
+		return sdk.Stop, err
+	}); err != nil {
+		return sdk.Stop, err
 	}
+	_, err := c.Reply(ctx, sdk.Text("[Otonashi] 请在 30 秒内发送下一条消息"))
+	if err != nil {
+		c.Session.Clear()
+	}
+	return sdk.Stop, err
 }
 
-func cloneSegmentData(data map[string]any) map[string]any {
-	if data == nil {
-		return nil
+func (p *debugPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil || c.Sender == nil {
+		return sdk.Stop, nil
 	}
-	clone := make(map[string]any, len(data))
-	for key, value := range data {
-		clone[key] = value
+	if c.Event.MessageType != "private" && c.Event.MessageType != "group" {
+		return sdk.Stop, nil
 	}
-	return clone
+	_, err := c.Reply(ctx, sdk.Text(p.reply))
+	return sdk.Stop, err
+}
+
+func renderContent(evt *sdk.Event) string {
+	var text strings.Builder
+	for _, segment := range evt.Message {
+		if segment.Type == "text" {
+			if value, ok := segment.Data["text"].(string); ok {
+				text.WriteString(value)
+			}
+		}
+	}
+	content := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text.String()), "#render"))
+	if content == "" {
+		return "render pipeline is working"
+	}
+	return content
 }

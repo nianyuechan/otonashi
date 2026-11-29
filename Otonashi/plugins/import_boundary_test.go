@@ -12,12 +12,10 @@ import (
 
 const internalImportPrefix = "github.com/nianyuechan/otonashi/Otonashi/internal/"
 
-// pluginInternalImportExemptions is the complete, exact allowlist for legacy
-// debug files. It must never grow without an ADR update and a removal plan.
-var pluginInternalImportExemptions = map[string]bool{
-	"builtin/debug.go":        true,
-	"builtin/debug_plugin.go": true,
-}
+// pluginInternalImportExemptions is intentionally empty. Every production
+// plugin under plugins/ must depend only on the public SDK, pluginkit, and its
+// own package; a historical debug-file exemption is no longer permitted.
+var pluginInternalImportExemptions = map[string]bool{}
 
 type internalImportViolation struct {
 	File string
@@ -111,21 +109,21 @@ func TestInternalImportPolicy(t *testing.T) {
 		want       bool
 	}{
 		{
-			name:       "debug.go exemption",
+			name:       "legacy debug.go is not exempt",
 			relPath:    "builtin/debug.go",
 			importPath: internalImportPrefix + "config",
-			want:       false,
+			want:       true,
 		},
 		{
-			name:       "debug_plugin.go exemption",
+			name:       "debug_plugin.go is not exempt",
 			relPath:    "builtin/debug_plugin.go",
 			importPath: internalImportPrefix + "render",
-			want:       false,
+			want:       true,
 		},
 		{
-			name:       "debug sibling is not exempt",
-			relPath:    "builtin/debug_extra.go",
-			importPath: internalImportPrefix + "config",
+			name:       "arbitrary plugin is not exempt",
+			relPath:    "other/plugin.go",
+			importPath: internalImportPrefix + "event",
 			want:       true,
 		},
 		{

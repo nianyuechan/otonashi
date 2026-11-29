@@ -1,7 +1,7 @@
 # ADR 0009：插件只读查询走独立 `Querier` 契约，HTML 统一走安全模板绑定
 
 - 状态：已采纳（2026-11-15，阶段七插件迁移底座 Batch 3）
-- 相关代码：`Otonashi/pkg/plugin/sdk`（`query.go`、`template.go`、`Context.Query`、`TaskContext.Query`、`stability.go`）、`Otonashi/internal/adapter/onebotv11`（`query.go`：`get_login_info`/`get_msg`/`get_group_member_info`）、`Otonashi/internal/plugin`（`scopedQuerier`、`querierFor`）、`Otonashi/plugins/builtin/debug.go`
+- 相关代码：`Otonashi/pkg/plugin/sdk`（`query.go`、`template.go`、`Context.Query`、`TaskContext.Query`、`stability.go`）、`Otonashi/internal/adapter/onebotv11`（`query.go`：`get_login_info`/`get_msg`/`get_group_member_info`）、`Otonashi/internal/plugin`（`scopedQuerier`、`querierFor`）、`Otonashi/plugins/builtin/debug_plugin.go`
 - 关联决策：ADR 0004（SDK 稳定性分级）、ADR 0008（不要继续往 `Sender` 加方法的教训）
 
 ## 背景
@@ -16,7 +16,7 @@
 
 ADR 0008 已经留下明确教训：**继续往 `sdk.Sender` 加方法会破坏所有实现者**。`Sender` 是 stable 契约，仓内实现者（适配器、测试替身）可以同步改，但第三方替身或未来外部实现会编译失败。查询是只读能力，与"发送"是两类权限，不应该绑在同一个接口上。
 
-另一个独立问题是渲染：`plugins/builtin/debug.go` 的 `#render` 直接拼接裸 HTML 字符串，`docs/compatibility-matrix-2026-11-15.md` 明确记录"请求直接给 HTML"的注入风险。插件迁移会大量生成页面，如果没有标准的安全绑定入口，每个插件都会自己决定怎么转义，迟早出现 XSS/HTML 注入。
+另一个独立问题是渲染：`plugins/builtin/debug.go`（后于 2026-11-29 迁入纯 SDK 的 `debug_plugin.go`）的 `#render` 直接拼接裸 HTML 字符串，`docs/compatibility-matrix-2026-11-15.md` 明确记录"请求直接给 HTML"的注入风险。插件迁移会大量生成页面，如果没有标准的安全绑定入口，每个插件都会自己决定怎么转义，迟早出现 XSS/HTML 注入。
 
 ## 决定
 
@@ -61,7 +61,7 @@ type Querier interface {
 - 强制 `html/template`，利用上下文自动转义（文本、属性、URL、JS）；不使用 `text/template`，也不做"先拼接再转义"；
 - 空模板名、空模板内容直接拒绝；`Option("missingkey=error")` 让缺字段报错，而不是渲染 `<no value>`；
 - 模板本身视为可信代码，只有数据被转义；插件若确实要输出可信 HTML，必须显式构造 `template.HTML`，这是有意识的逃逸口，不是默认路径；
-- `plugins/builtin/debug.go` 的 `#render` 改为模板 + 数据绑定，作为业务插件范例；单测用 `<script>alert(1)</script>` 与属性注入串断言输出为 `&lt;script&gt;...`。
+- `plugins/builtin/debug_plugin.go` 的 `#render` 改为模板 + 数据绑定，作为纯 SDK 业务插件范例；单测用 `<script>alert(1)</script>` 与属性注入串断言输出为 `&lt;script&gt;...`。
 
 ### 5. 稳定性登记
 

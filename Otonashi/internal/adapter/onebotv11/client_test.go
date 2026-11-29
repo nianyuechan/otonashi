@@ -24,7 +24,6 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/internal/event"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/message"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/render"
-	"github.com/nianyuechan/otonashi/Otonashi/plugins/builtin"
 )
 
 type fakeAction struct {
@@ -279,7 +278,7 @@ func TestOfflineMessageRoundTrip(t *testing.T) {
 	dispatcher := dispatch.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	client := newTestClient(t, fake.url(), "round-trip-token", dispatcher)
 	const reply = "离线闭环回复"
-	dispatcher.Register(builtin.NewDebugHandler(client, reply))
+	dispatcher.Register(newDebugHandler(client, reply))
 	runClient(t, client)
 	waitClientReady(t, fake, client, 1)
 
@@ -338,7 +337,7 @@ func TestOfflineRenderImageRoundTrip(t *testing.T) {
 	dispatcher := dispatch.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	client := newTestClient(t, fake.url(), "render-round-trip-token", dispatcher)
 	pngData := makeTestPNG(t)
-	dispatcher.Register(builtin.NewDebugHandlerWithRenderer(client, fakeRenderService{
+	dispatcher.Register(newDebugHandlerWithRenderer(client, fakeRenderService{
 		outcome: render.Outcome{Image: &render.Image{Data: pngData, Width: 1, Height: 1}},
 	}, "固定回复"))
 	runClient(t, client)
@@ -348,7 +347,7 @@ func TestOfflineRenderImageRoundTrip(t *testing.T) {
 		"post_type":    "message",
 		"message_type": "private",
 		"user_id":      1001,
-		"message":      []map[string]any{{"type": "text", "data": map[string]any{"text": builtin.RenderCommand}}},
+		"message":      []map[string]any{{"type": "text", "data": map[string]any{"text": renderCommand}}},
 	})
 	action := receiveAction(t, fake)
 	if action.Action != "send_msg" || action.Params.MessageType != "private" || action.Params.UserID != 1001 {

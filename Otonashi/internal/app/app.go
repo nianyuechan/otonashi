@@ -280,7 +280,7 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 	}
 	// 在 Run 接收协议流量之前完成插件注册。
 	if !opts.DisableBuiltinDebug && cfg.Debug.Enabled {
-		if err := plugins.Register(builtin.NewDebugPlugin(accounts, renderer, cfg.Debug.Reply)); err != nil {
+		if err := plugins.Register(builtin.NewDebugPlugin(cfg.Debug.Reply)); err != nil {
 			renderer.Close()
 			_ = store.Close()
 			return nil, err

@@ -6,7 +6,7 @@
 
 ## 1. 硬约束
 
-- 插件只 import `pkg/plugin/sdk`、`pkg/plugin/pluginkit` 与自己的包，不 import `Otonashi/internal/*`。`plugins/import_boundary_test.go` 已用 `go/parser` AST 扫描 `plugins` 下全部非测试生产文件，把这条从评审约定升级为自动门禁；唯一显式豁免是 `builtin/debug.go` 与 `builtin/debug_plugin.go` 的 7 条历史 import，豁免只允许减少、不允许扩大。`pkg/plugin/pluginkit` 自身也有零 `internal/*` 导入断言。
+- 插件只 import `pkg/plugin/sdk`、`pkg/plugin/pluginkit` 与自己的包，不 import `Otonashi/internal/*`。`plugins/import_boundary_test.go` 已用 `go/parser` AST 扫描 `plugins` 下全部非测试生产文件，把这条从评审约定升级为自动门禁；`pluginInternalImportExemptions` 已为空 map，所有 `plugins/` 生产文件与 `pkg/plugin/pluginkit` 均由门禁强制零 `Otonashi/internal/*` 依赖，历史 `builtin/debug.go` 豁免不再存在。
 - 默认离线：不发真实公网请求、不读真实账号配置、不连旧 Redis/真实 QQ。远程能力必须显式配置并由部署者打开。
 - 能力缺失是注册失败，不是静默跳过；不要为了测试通过而放宽白名单。
 - `sdk.Stop` 只停止当前插件的规则循环，`priority` 只决定顺序；两者都不是跨插件独占。
@@ -16,10 +16,13 @@
 
 | 位置 | 约定 |
 |---|---|
-| `Otonashi/plugins/<group>/<name>.go` | 一个插件一个文件放 `Descriptor`、`Register`、处理器；同组共用 `*_card.go`、`*_internal_test.go` |
-| 插件 ID | `<group>.<name>`，如 `logier.sign`、`logier.jrys`；KVStore 命名空间与配置键都用它 |
-| 模板 | `card_templates.go` 统一 `sync.OnceValue` 解析，插件结构体持 `*sdk.HTMLTemplate`，渲染时只执行不重解析 |
+| `Otonashi/plugins/<group>/` | 新增独立领域插件或产品组按领域建独立包；不要继续往 106 个文件的历史大杂烩目录 `plugins/logier/` 堆放新功能 |
+| `Otonashi/plugins/<group>/<name>.go` | 一个插件一个文件放 `Descriptor`、`Register`、处理器；同组共用 `*_card.go`、`*_internal_test.go`；可参考 `plugins/webpage/` 的 `plugin.go` + `core.go`/`auto.go`/`github.go` 结构 |
+| 插件 ID | `<group>.<name>`，如 `logier.sign`、`webpage.auto`；目录名与 `Descriptor.ID` 保持 `<group>` / `<group>.<name>` 对齐；KVStore 命名空间与配置键都用它 |
+| 功能包文件名 | 优先省略与包目录同名的冗余文件前缀，例如 `webpage` 下叫 `core.go`/`auto.go`/`github.go`，而不是 `webpage_auto.go` |
+| 模板 | 静态资产与模板放包内 `assets/` + `//go:embed` + `html/template`；统一 `sync.OnceValue` 解析，插件结构体持 `*sdk.HTMLTemplate`，渲染时只执行不重解析 |
 | 素材 | `//go:embed` 进二进制，转 `data:` URI；不引用 `http(s)`、`file:`、远程字体 |
+| 存量兼容 | 存量插件（`builtin.*`、`deer.core`、`logier.*`、`rconsole.*`、`webpage.*`）保留既有包路径与 ID，不做破坏兼容的目录迁移或更名；禁止重命名既有 `Descriptor.ID`、KVStore key 前缀或 YAML 配置键 |
 
 ## 3. Descriptor 与能力
 

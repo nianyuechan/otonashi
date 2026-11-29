@@ -92,16 +92,16 @@
 `Otonashi/plugins/import_boundary_test.go` 用 `go/parser` 的 `parser.ImportsOnly` 模式遍历 `Otonashi/plugins` 下全部非 `*_test.go` 的 `.go` 文件，不依赖外部命令：
 
 - 任何生产插件文件 import `github.com/nianyuechan/otonashi/Otonashi/internal/` 前缀的包都失败，并输出违规文件与完整 import 路径；
-- 唯一显式豁免是 `builtin/debug.go` 与 `builtin/debug_plugin.go`；两者共 7 条历史 `internal/*` import，属于已裁定保留的调试示例，豁免按 `filepath.ToSlash` 规范化后的精确相对路径匹配；
+- `pluginInternalImportExemptions` 为空 map：2026-11-29 起所有生产插件文件零 `internal/*` 豁免，`builtin/debug.go` 已删除，`builtin/debug_plugin.go` 已改为纯 `pkg/plugin/sdk` 实现；
 - `pkg/plugin/pluginkit` 自身另有一条同样的零 `internal/*` 断言，防止公开工具包重新耦合内部实现；
-- 测试通过 `builtin/debug.go` 的放行、其他插件同名路径的拒绝等反向用例，确保门禁不是空壳。
+- 测试用 `builtin/debug.go`、`builtin/debug_plugin.go` 与其他插件路径的反向用例证明一旦引入 `internal/*` 就会被门禁拒绝，确保门禁不是空壳。
 
-这份豁免只允许减少，不允许扩大。新增插件、`system/`、`deer/`、`logier/`、`rconsole/` 或未来任何目录一旦引入 `internal/*`，门禁立即失败；要新增豁免必须先改 ADR 并给出回收条件。
+豁免已清零且不允许重新引入。新增插件、`system/`、`deer/`、`logier/`、`rconsole/` 或未来任何目录一旦引入 `internal/*`，门禁立即失败；要新增豁免必须先改 ADR 并给出回收条件。
 
 ## 后果
 
 - 插件作者可以只读 `pkg/plugin/sdk`、`pkg/plugin/pluginkit` 与 `docs/README-Otonashi.md`；核心重构只要不改这些公开包就不影响插件。
-- `plugins/import_boundary_test.go` 把“生产插件不得引用内部实现”从评审约定升级为 AST 门禁，唯一的 debug 双文件豁免可审计、不可扩大。
+- `plugins/import_boundary_test.go` 把“生产插件不得引用内部实现”从评审约定升级为 AST 门禁，历史 debug 双文件豁免已全部清零，所有生产插件文件零 `internal/*` 导入。
 - 插件回调的 panic 被隔离（`internal/plugin/dispatch.go`）、生命周期失败会回滚，这些行为对插件是稳定的可观测语义。
 - 没有版本号带来的代价：`sdk` 与 `pluginkit` 的不兼容变更只能靠 ADR 与提交信息追溯，外部作者无法用版本号判断"我的插件还能不能跑"。这是 Q3 要补的。
 - 插件不能拿到 `Manager`、不能读写别的插件的命名空间、不能拿到 core 凭据（`ConfigView` 明确排除核心凭据）。
