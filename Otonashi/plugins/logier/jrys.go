@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"math"
 	"math/rand"
 	"strconv"
 	"strings"
@@ -33,13 +34,27 @@ const (
 
 	fortuneDateLayout = "2006-01-02"
 
-	// The base frame is measured on the normal one-line nickname at the 700px
-	// card width. Each extra wrapped nickname line adds one 23px/1.25 line box;
-	// the cap keeps pathological display names from producing a huge viewport.
-	fortuneCardBaseHeight   = 807
-	fortuneCardLineHeight   = 29
-	fortuneNameRunesPerLine = 20
-	fortuneMaxNameLines     = 4
+	// The poster is 700 px wide. The clear illustration band is fixed at 458 px
+	// and the frosted panel starts at 520 px, so the normal card is 1020 px and
+	// the picture keeps roughly 46% of the paper. Longer names, luck lines and
+	// verses grow the panel instead of clipping the footer.
+	fortuneCardBaseHeight    = 1020
+	fortunePosterTopHeight   = 458
+	fortunePanelMinHeight    = 520
+	fortuneCardBottomMargin  = 14
+	fortuneCardOuterInset    = 28
+	fortunePanelPadding      = 34
+	fortuneIdentityMinHeight = 42
+	fortuneNameLineHeight    = 30
+	fortuneNameRunesPerLine  = 18
+	fortuneMaxNameLines      = 6
+	fortuneStatsBlockHeight  = 102
+	fortuneLuckBlockHeight   = 72
+	fortuneLuckLineHeight    = 19
+	fortuneNoteBlockHeight   = 70
+	fortuneVerseLineHeight   = 27.75
+	fortuneFooterBlockHeight = 62
+	fortuneTextGap           = 16
 
 	fortuneUnavailableText = "运势记录暂时不可用，请稍后重试。"
 	fortuneRedrawnStatus   = "异象骤生，运势已改"
@@ -219,17 +234,17 @@ func (p *fortunePlugin) handle(ctx context.Context, c *sdk.Context, redraw bool)
 	}
 	// The backdrop is chosen after the state transition, outside the per-user
 	// lock, so a slow source never serialises a user's redraw decision.
-	data.Illustration = fortuneIllustration(ctx, p.illustration, c)
+	data.Poster = fortuneIllustration(ctx, p.illustration, c)
 	return p.replyCard(ctx, c, data)
 }
 
-// fortuneIllustration resolves one starry hero and re-encodes it as a bounded
-// JPEG data URI. The URI is generated from validated bytes, never from user
-// text, so template.URL is safe here.
-func fortuneIllustration(ctx context.Context, provider IllustrationProvider, c *sdk.Context) template.URL {
-	return IllustrationJPEGURL(ctx, provider, IllustrationRequest{
+// fortuneIllustration resolves one picture as a full-paper poster. The URI is
+// generated from validated bytes, never from user text, so template.URL/CSS are
+// safe here.
+func fortuneIllustration(ctx context.Context, provider IllustrationProvider, c *sdk.Context) CardPoster {
+	return IllustrationJPEGPoster(ctx, provider, IllustrationRequest{
 		Kind: "fortune", AccountID: c.Runtime.AccountID, GroupID: c.Event.GroupID,
-	}, 628)
+	}, 700)
 }
 
 // apply protects the complete read-check-draw-save transition. It returns all
@@ -356,8 +371,9 @@ type fortuneCardData struct {
 	Good   string
 	Bad    string
 	Verse  string
-	// Illustration is a width-bounded JPEG data URI used as the starry hero.
-	Illustration template.URL
+	// Poster carries the full-paper JPEG and the portrait/wide class. Empty
+	// fields mean no picture and the template keeps its mystic gradient.
+	Poster CardPoster
 
 	ThemeClass  string
 	DesignCSS   template.CSS
@@ -388,20 +404,82 @@ func (p *fortunePlugin) replyCard(ctx context.Context, c *sdk.Context, data fort
 	return p.replyText(ctx, c, fortuneText(data, outcome.Text))
 }
 
-// fortuneCardHeight keeps the measured one-line frame, then grows by whole
-// wrapped nickname lines so a long group card never clips the footer. The
-// estimate is intentionally conservative: a CJK nickname is wider than Latin
-// text at the same rune count, and a small surplus only leaves a gap above the
-// bottom-anchored footer when the name happens to fit on fewer lines.
+// fortuneCardHeight keeps the measured 1020 px poster baseline and grows the
+// frosted panel only when the wrapped name, luck lines or verse need more room.
+// The estimate is conservative: a CJK glyph is measured at one em, so a small
+// surplus leaves breathing room inside the panel rather than clipping the
+// bottom-anchored watermark.
 func fortuneCardHeight(data fortuneCardData) int {
-	lines := (utf8.RuneCountInString(strings.TrimSpace(data.Name)) + fortuneNameRunesPerLine - 1) / fortuneNameRunesPerLine
+	panel := fortunePanelRequiredHeight(data)
+	if panel < fortunePanelMinHeight {
+		panel = fortunePanelMinHeight
+	}
+	return fortuneCardOuterInset + fortunePosterTopHeight + int(math.Ceil(panel)) + fortuneCardBottomMargin
+}
+
+// fortunePanelRequiredHeight models the panel's CSS boxes at the 644 px panel
+// width: 20+14 px padding, identity, 18+84 px stats, 14+58 px luck row,
+// 16 px + note, and the 62 px footer block.
+func fortunePanelRequiredHeight(data fortuneCardData) float64 {
+	nameLines := fortuneNameLines(data.Name)
+	identity := float64(fortuneIdentityMinHeight)
+	if nameLines > 1 {
+		identity += float64(nameLines-1) * fortuneNameLineHeight
+	}
+
+	luckLines := max(fortuneTextLines(data.Good, 230, 12.5, 7), fortuneTextLines(data.Bad, 230, 12.5, 7))
+	luck := float64(fortuneLuckBlockHeight)
+	if luckLines > 1 {
+		luck += float64(luckLines-1) * fortuneLuckLineHeight
+	}
+
+	verseLines := fortuneTextLines(data.Verse, 560, 15, 8)
+	note := float64(fortuneNoteBlockHeight) + float64(verseLines)*fortuneVerseLineHeight
+
+	return float64(fortunePanelPadding) +
+		identity +
+		18 + fortuneStatsBlockHeight +
+		14 + luck +
+		fortuneTextGap + note +
+		fortuneFooterBlockHeight
+}
+
+func fortuneNameLines(name string) int {
+	lines := (utf8.RuneCountInString(strings.TrimSpace(name)) + fortuneNameRunesPerLine - 1) / fortuneNameRunesPerLine
 	if lines < 1 {
 		lines = 1
 	}
 	if lines > fortuneMaxNameLines {
 		lines = fortuneMaxNameLines
 	}
-	return fortuneCardBaseHeight + (lines-1)*fortuneCardLineHeight
+	return lines
+}
+
+// fortuneTextLines estimates wrapped lines with one em per wide glyph and a
+// one-character reserve for kerning. It mirrors signTextLines but keeps this
+// card's own widths independent from the check-in panel.
+func fortuneTextLines(text string, width, runeWidth, asciiWidth float64) int {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return 1
+	}
+	total := 0.0
+	for _, r := range trimmed {
+		if r < 0x80 {
+			total += asciiWidth
+			continue
+		}
+		total += runeWidth
+	}
+	effective := width - runeWidth
+	if effective < width/2 {
+		effective = width / 2
+	}
+	lines := int(math.Ceil(total / effective))
+	if lines < 1 {
+		return 1
+	}
+	return lines
 }
 
 func (p *fortunePlugin) replyText(ctx context.Context, c *sdk.Context, text string) (sdk.Result, error) {

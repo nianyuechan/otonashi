@@ -48,31 +48,31 @@ func illustrationE2EPNG(t *testing.T, width, height int, fill color.RGBA) []byte
 
 func cardJPEGURI(t *testing.T, html, kind string) string {
 	t.Helper()
-	marker := `src="data:image/jpeg;base64,`
+	marker := `--poster:url("data:image/jpeg;base64,`
 	start := strings.Index(html, marker)
 	if start < 0 {
-		t.Fatalf("%s card has no inline JPEG hero", kind)
+		t.Fatalf("%s card has no inline JPEG poster", kind)
 	}
-	start += len(`src="`)
+	start += len(`--poster:url("`)
 	end := strings.Index(html[start:], `"`)
 	if end < 0 {
-		t.Fatalf("%s card has an unterminated hero data URI", kind)
+		t.Fatalf("%s card has an unterminated poster data URI", kind)
 	}
 	uri := html[start : start+end]
 	header, payload, ok := strings.Cut(uri, ",")
 	if !ok || header != "data:image/jpeg;base64" {
-		t.Fatalf("%s hero is not a JPEG data URI", kind)
+		t.Fatalf("%s poster is not a JPEG data URI", kind)
 	}
 	raw, err := base64.StdEncoding.DecodeString(payload)
 	if err != nil {
-		t.Fatalf("decode %s hero: %v", kind, err)
+		t.Fatalf("decode %s poster: %v", kind, err)
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil {
-		t.Fatalf("decode %s hero config: %v", kind, err)
+		t.Fatalf("decode %s poster config: %v", kind, err)
 	}
 	if config.Width != 64 || config.Height != 32 {
-		t.Fatalf("%s hero = %dx%d, want the configured 64x32 picture", kind, config.Width, config.Height)
+		t.Fatalf("%s poster = %dx%d, want the configured 64x32 picture", kind, config.Width, config.Height)
 	}
 	return uri
 }

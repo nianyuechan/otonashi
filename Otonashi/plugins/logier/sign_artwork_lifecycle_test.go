@@ -286,16 +286,16 @@ func TestSignArtworkFailuresStayIndependent(t *testing.T) {
 				t.Fatal(err)
 			}
 			html := renderer.last().HTML
-			illustrationMatches := regexp.MustCompile(`(?s)<div id="content">.*?<img src="([^"]+)"`).FindAllStringSubmatch(html, -1)
+			posterMatches := regexp.MustCompile(`--poster:url\("([^"]+)"\)`).FindAllStringSubmatch(html, -1)
 			if test.illustrationFails {
-				if len(illustrationMatches) != 0 {
-					t.Fatal("failed illustration retained an image element")
+				if len(posterMatches) != 0 {
+					t.Fatal("failed illustration retained a poster background")
 				}
 			} else {
-				if len(illustrationMatches) != 1 {
-					t.Fatalf("illustration elements = %d, want 1", len(illustrationMatches))
+				if len(posterMatches) != 1 {
+					t.Fatalf("poster backgrounds = %d, want 1", len(posterMatches))
 				}
-				requireArtworkInlineURI(t, illustrationMatches[0][1], "illustration")
+				requireArtworkInlineURI(t, posterMatches[0][1], "illustration")
 			}
 			avatarMatches := regexp.MustCompile(`<img class="avatar" src="([^"]+)"`).FindAllStringSubmatch(html, -1)
 			if test.avatarFails {

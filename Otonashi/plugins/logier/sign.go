@@ -35,14 +35,11 @@ const (
 	signRepeatStatus      = "今日已签到"
 	signCompactQuoteRunes = 72
 
-	// The hero slot is the card's content width (700 - 28 sheet padding -
-	// 44 paper padding). Its height tracks the picture aspect between 340 and
-	// 392 px, keeping the visual around a 16:10 frame without cropping the
-	// subject out of the card.
-	signCardWidth             = 700
-	signIllustrationWidth     = 628
-	signIllustrationMinHeight = 340
-	signIllustrationMaxHeight = 392
+	// The poster uses the full 700 px paper. The JPEG is encoded at the same
+	// width; portrait material covers the sheet and wide material keeps a
+	// complete feathered foreground over a blurred copy.
+	signCardWidth         = 700
+	signIllustrationWidth = 700
 
 	// signImageTargetBytes and signImageMaxBytes deliberately coincide: the
 	// outbound card must never exceed 256 KiB of decoded bytes. The OneBot
@@ -228,7 +225,7 @@ func (p *signPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, er
 		return p.replyText(ctx, c, signUnavailableText)
 	}
 	quote := p.quoteText(ctx)
-	illustration, illustrationHeight, avatar := p.resolveCardImages(ctx, IllustrationRequest{
+	poster, avatar := p.resolveCardImages(ctx, IllustrationRequest{
 		Kind: "sign", AccountID: c.Runtime.AccountID, GroupID: c.Event.GroupID, UserID: c.Event.UserID, Store: c.Store,
 	}, AvatarRequest{
 		AccountID: c.Runtime.AccountID, GroupID: c.Event.GroupID, UserID: c.Event.UserID, Store: c.Store,
@@ -249,13 +246,12 @@ func (p *signPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, er
 		Quote:       quote,
 		LongQuote:   len([]rune(strings.TrimSpace(quote))) > signCompactQuoteRunes,
 		AvatarImage: avatar,
-		// The illustration is chosen outside the state lock, like the quote.
-		Illustration:       illustration,
-		IllustrationHeight: illustrationHeight,
-		ThemeClass:         pluginkit.CardThemeClass(pluginkit.ThemeWarmLight),
-		DesignCSS:          template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeWarmLight)),
-		Corners:            template.HTML(pluginkit.JournalCornersHTML()),
-		BrandFooter:        template.HTML(pluginkit.BrandWatermarkHTML()),
+		// The picture is chosen outside the state lock, like the quote.
+		Poster:      poster,
+		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeWarmLight),
+		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeWarmLight)),
+		Corners:     template.HTML(pluginkit.JournalCornersHTML()),
+		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 	return p.replyCard(ctx, c, data)
 }
@@ -263,10 +259,9 @@ func (p *signPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, er
 // resolveCardImages overlaps the independent picture and avatar lookups after
 // the quote has been chosen. It joins the avatar lookup before returning, even
 // when the picture provider panics.
-func (p *signPlugin) resolveCardImages(ctx context.Context, pictureRequest IllustrationRequest, avatarRequest AvatarRequest) (template.URL, int, template.URL) {
+func (p *signPlugin) resolveCardImages(ctx context.Context, pictureRequest IllustrationRequest, avatarRequest AvatarRequest) (CardPoster, template.URL) {
 	if p.avatar == nil {
-		picture, height := IllustrationJPEGBox(ctx, p.illustration, pictureRequest, signIllustrationWidth, signIllustrationMinHeight, signIllustrationMaxHeight)
-		return picture, height, ""
+		return IllustrationJPEGPoster(ctx, p.illustration, pictureRequest, signIllustrationWidth), ""
 	}
 
 	workCtx, cancel := context.WithCancel(ctx)
@@ -291,13 +286,13 @@ func (p *signPlugin) resolveCardImages(ctx context.Context, pictureRequest Illus
 		<-done
 	}()
 
-	picture, height := IllustrationJPEGBox(workCtx, p.illustration, pictureRequest, signIllustrationWidth, signIllustrationMinHeight, signIllustrationMaxHeight)
+	poster := IllustrationJPEGPoster(workCtx, p.illustration, pictureRequest, signIllustrationWidth)
 	<-done
 	if avatarPanic != nil {
 		// Keep the existing dispatcher panic boundary on the handler goroutine.
 		panic(avatarPanic)
 	}
-	return picture, height, avatar
+	return poster, avatar
 }
 
 type signState struct {
@@ -551,20 +546,21 @@ func signDisplayName(evt *sdk.Event) string {
 	return strconv.FormatInt(evt.UserID, 10)
 }
 
-// The card is a 700 px journal sheet: 14 px outer margin, a 670 px frosted
-// paper with 22 px padding, a 30 px header, a bounded hero picture, a profile
-// block, a three-cell stat grid, a note box and a 44 px watermark footer.
+// The card is a 700 px poster: a 458 px clear illustration band and a 520 px
+// frosted panel, with a 14 px sheet gutter and 14 px bottom margin. The panel
+// grows only when the wrapped profile or quote needs more room than the minimum.
 const (
-	signCardBaseHeight     = 834
-	signCardLongNameHeight = 848
+	signCardBaseHeight   = 1020
+	signPosterTopHeight  = 458
+	signPanelMinHeight   = 520
+	signCardBottomMargin = 14
+	signCardOuterInset   = 28
 	// signCardGrowMargin absorbs font-metric rounding once the card has to grow.
 	signCardGrowMargin = 8
 
-	// 28 px sheet padding plus 44 px paper padding.
-	signCardViewportInset = 72
-
-	signHeaderBaseHeight = 30
-	signNameLineHeight   = 26
+	signPanelPadding   = 38
+	signProfileHeight  = 78
+	signNameLineHeight = 26
 	// The name shares the row with the greeting; 430 px is a conservative
 	// content width after the greeting and its gap.
 	signNameLineWidth = 430
@@ -573,21 +569,15 @@ const (
 	// PingFang/Microsoft YaHei stack, so the boundary is intentionally safe.
 	signNameASCIIWidth = 18
 
-	signHeroTopGap     = 14
-	signProfileTopGap  = 16
-	signProfileHeight  = 78
-	signNameWrapOffset = 0
-	signStatsTopGap    = 12
-	signStatsHeight    = 64
-	signNoteTopGap     = 14
-	signNotePadding    = 32
-	signFooterTopGap   = 16
-	signFooterHeight   = 61
+	signStatsTopGap   = 16
+	signStatsHeight   = 72
+	signNoteTopGap    = 16
+	signNotePadding   = 32
+	signFooterHeight  = 62
+	signNoteLineWidth = 560
 
 	signQuoteShortLineHeight = 24.75
 	signQuoteLongLineHeight  = 20.15
-	// The note content box is 628 - 40 padding = 588 px; keep a reserve.
-	signQuoteLineWidth       = 580
 	signQuoteShortRuneWidth  = 15
 	signQuoteShortASCIIWidth = 15
 	signQuoteLongRuneWidth   = 13
@@ -595,39 +585,37 @@ const (
 )
 
 // signCardLayout is everything that decides the render viewport height. The
-// hero is bounded, so a very tall illustration cannot push the footer out.
+// pale band is fixed, so a very tall picture can no longer push the footer out.
 type signCardLayout struct {
-	Name               string
-	Quote              string
-	LongQuote          bool
-	IllustrationHeight int
+	Name      string
+	Quote     string
+	LongQuote bool
 }
 
-// signCardHeight returns the smallest card height that fits the bounded hero,
-// the complete quote and the footer. Names up to 20 runes keep the compact
-// 834 px sheet; longer names use 848 px. Both grow further when the measured
-// quote needs more room.
+// signCardHeight returns the 1020 px poster baseline, then grows the frosted
+// panel when the measured profile or quote needs more room.
 func signCardHeight(layout signCardLayout) int {
-	base := signCardBaseHeight
-	if len([]rune(strings.TrimSpace(layout.Name))) > 20 {
-		base = signCardLongNameHeight
-	}
 	required := signCardRequiredHeight(layout)
-	if required <= float64(base) {
-		return base
+	if required <= float64(signCardBaseHeight) {
+		return signCardBaseHeight
 	}
 	return int(math.Ceil(required)) + signCardGrowMargin
 }
 
-// signCardRequiredHeight measures the sheet conservatively at one em for
-// CJK/ASCII text. The browser geometry test then checks the complete quote
-// against the footer.
+// signCardRequiredHeight measures the fixed clear band plus the frosted panel
+// conservatively at one em for CJK/ASCII text.
 func signCardRequiredHeight(layout signCardLayout) float64 {
-	hero := math.Max(float64(signIllustrationMinHeight), math.Min(float64(signIllustrationMaxHeight), float64(layout.IllustrationHeight)))
+	panel := signPanelRequiredHeight(layout)
+	if panel < signPanelMinHeight {
+		panel = signPanelMinHeight
+	}
+	return signCardOuterInset + signPosterTopHeight + panel + signCardBottomMargin
+}
 
+func signPanelRequiredHeight(layout signCardLayout) float64 {
 	profile := float64(signProfileHeight)
 	if lines := signTextLines(layout.Name, signNameLineWidth, signNameRuneWidth, signNameASCIIWidth); lines > 1 {
-		profile += float64(lines-1)*signNameLineHeight + signNameWrapOffset
+		profile += float64(lines-1) * signNameLineHeight
 	}
 
 	fontSize := float64(signQuoteShortRuneWidth)
@@ -636,16 +624,14 @@ func signCardRequiredHeight(layout signCardLayout) float64 {
 	if layout.LongQuote {
 		fontSize, asciiWidth, lineHeight = float64(signQuoteLongRuneWidth), float64(signQuoteLongASCIIWidth), float64(signQuoteLongLineHeight)
 	}
-	quoteLines := signTextLines(layout.Quote, signQuoteLineWidth, fontSize, asciiWidth)
+	quoteLines := signTextLines(layout.Quote, signNoteLineWidth, fontSize, asciiWidth)
 	note := float64(signNotePadding) + float64(quoteLines)*lineHeight
 
-	return signCardViewportInset +
-		signHeaderBaseHeight +
-		signHeroTopGap + hero +
-		signProfileTopGap + profile +
+	return float64(signPanelPadding) +
+		profile +
 		signStatsTopGap + signStatsHeight +
 		signNoteTopGap + note +
-		signFooterTopGap + signFooterHeight
+		signFooterHeight
 }
 
 // signTextLines estimates how many lines a run of text needs in a block that
@@ -729,11 +715,9 @@ type signCardData struct {
 	// AvatarImage is empty for the offline placeholder or an inline data URI for
 	// an explicitly enabled, validated QQ avatar.
 	AvatarImage template.URL
-	// Illustration and IllustrationHeight drive the hero frame. The template
-	// binds the data URI and the bounded height; a local or downloaded picture
-	// never changes the card's footer or quote positions beyond that slot.
-	Illustration       template.URL
-	IllustrationHeight int
+	// Poster carries the full-paper JPEG and the portrait/wide class. Empty
+	// fields mean no picture and the template keeps its warm gradient.
+	Poster CardPoster
 
 	ThemeClass  string
 	DesignCSS   template.CSS
@@ -751,7 +735,7 @@ func (p *signPlugin) replyCard(ctx context.Context, c *sdk.Context, data signCar
 		HTML: html,
 		Options: sdk.RenderOptions{
 			Width:             signCardWidth,
-			Height:            signCardHeight(signCardLayout{Name: data.Name, Quote: data.Quote, LongQuote: data.LongQuote, IllustrationHeight: data.IllustrationHeight}),
+			Height:            signCardHeight(signCardLayout{Name: data.Name, Quote: data.Quote, LongQuote: data.LongQuote}),
 			DeviceScaleFactor: signImageScale, WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready",
 		},
 	})

@@ -70,6 +70,10 @@ const (
 	// sdk.MaxRenderImageBytes on purpose: that budget covers a sent image,
 	// while this one is embedded in an HTML document.
 	illustrationMaxInlineBytes = 1 << 20
+	// cardPosterArtWidth is the paper width after the 14 px sheet gutter on both
+	// sides. A wide poster foreground sizes itself from this width so the mask
+	// feather ends exactly at the rendered picture edge.
+	cardPosterArtWidth = 672
 	// illustrationMaxSources bounds the per-request source list. Only the first
 	// entries are considered, matching the original plugin's short lists.
 	illustrationMaxSources = 8
@@ -367,6 +371,50 @@ func IllustrationJPEGURL(ctx context.Context, provider IllustrationProvider, req
 		return template.URL(encoded)
 	}
 	return template.URL(image.DataURI())
+}
+
+// CardPoster is one full-bleed card backdrop. CSS declares the encoded picture
+// once as a custom property so a wide picture can reuse the same bytes for the
+// blurred backing and the feathered foreground without doubling the HTML.
+type CardPoster struct {
+	URL       template.URL
+	Class     string
+	CSS       template.CSS
+	ArtHeight int
+}
+
+// IllustrationJPEGPoster resolves a picture at the full poster width and
+// classifies its composition. Portrait and near-square pictures are cropped to
+// cover; wide pictures keep the complete frame in the upper clear area over a
+// blurred copy. No picture leaves every field empty so the template can fall
+// back to its theme gradient.
+func IllustrationJPEGPoster(ctx context.Context, provider IllustrationProvider, request IllustrationRequest, maxWidth int) CardPoster {
+	image := resolveIllustration(ctx, provider, request)
+	if len(image.Data) == 0 {
+		return CardPoster{}
+	}
+	uri := image.DataURI()
+	if encoded, err := pluginkit.ImageDataURI(image.Data, maxWidth); err == nil {
+		uri = encoded
+	}
+	class := "poster--portrait"
+	artHeight := 0
+	if image.Width > 0 && image.Height > 0 && float64(image.Width)/float64(image.Height) >= 1.15 {
+		class = "poster--wide"
+		artHeight = int(math.Round(float64(cardPosterArtWidth) * float64(image.Height) / float64(image.Width)))
+		if artHeight < 120 {
+			artHeight = 120
+		}
+		if artHeight > 820 {
+			artHeight = 820
+		}
+	}
+	return CardPoster{
+		URL:       template.URL(uri),
+		Class:     class,
+		CSS:       template.CSS(fmt.Sprintf(".poster{--poster:url(%q)}", uri)),
+		ArtHeight: artHeight,
+	}
 }
 
 // IllustrationJPEGBox is IllustrationJPEGURL plus the bounded display height
