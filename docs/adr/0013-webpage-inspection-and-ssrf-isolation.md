@@ -111,12 +111,23 @@
 - `plugins/webpage` 包内新增第二个独立插件切片 `webpage.auto`（`AutoPluginID = "webpage.auto"`、`AutoPriority = 5100`），与显式切片共享同一套 SSRF 策略、静态抓取、浏览器解析、格式化与截图校验核心，但拥有独立插件 ID、生命周期、冷却和去重状态。它只按 text 段抽取首个 `http/https` 链接；先让行 `ClaimsHigherPriority`，再校验 URL/域名策略，最后才消耗用户冷却（默认 15 秒）与群级规范化 URL 去重（默认 60 秒、忽略 fragment）。`mode` 仅接受 `extract`/`screenshot`/`both`；`screenshot_format` 默认 `jpeg`、仅接受 `jpeg`/`png`，`screenshot_quality` 默认 85 且限制 1..100，`include_text` 默认 `false`；`mode=screenshot` 默认只发一个图片段。网络、404/403、非 HTML、私网/域名拦截默认静默，`reply_errors=true` 才回简短失败提示；畸形域名、mode、截图格式或质量配置 fail-closed。`plugins.settings["webpage.auto"]` 与显式切片使用相同的三层浅覆盖和主人域名绕过语义，默认 `enabled=false`，`app.go` 仍走通用内置插件装配，不写插件 ID 特判。
 - `plugins/webpage` 包内新增 GitHub 裸链接切片 `webpage.github`（`GitHubPluginID = "webpage.github"`、`GitHubPriority = 4600`），只声明 `sdk.CapabilityMessages`，不依赖 `CapabilityWebpage`，因此静态抓取与图片下载在 go-render 未开启时仍可独立工作。它仅从 text 段识别首个 `github.com/<owner>/<repo>`（支持裸域名、`.git`、`/issues/<n>` 与 `/pull/<n>`），先经过 `ClaimsHigherPriority`（显式网页命令、rconsole、logier、自动切片不会被抢答）以及配置/域名/冷却门控，再抓取 GitHub 页面。页面 `og:image`/`twitter:image:src` 必须落在 `github.com`、`githubassets.com`、`githubusercontent.com` 根域或子域，否则回退 `https://opengraph.githubassets.com/otonashi/<owner>/<repo>[/issues|pull/<n>]`；图片请求复用静态代理客户端，并对每一跳叠加上述图片域白名单、SSRF 私网/内网主机名/端口检查和管理员 `blocked_domains`。成功获取图片时只回复一个 `sdk.ImagePNG`/`sdk.ImageJPEG` 图片段，不附带任何文字；只有图片地址为空、超过 4 MiB、非 200、无法解码或格式不支持时，才执行 `githubSummaryText`/`formatGitHubPreview` 并降级为纯文字摘要。页面和图片都失败时按 `reply_errors` 默认静默。`max_text_runes` 默认 260（0 表示只保留仓库名与简介），`dedup_seconds` 默认 60，成功回复后才写群级规范化 URL 去重，404/网络失败不占窗口；`include_url` 默认 `false`，且与 `max_text_runes` 一样仅作用于文字降级路径。`app.go` 仍只按内置列表常规追加，不写插件 ID 特判。
 
+### 4.1 QQ JSON 分享卡片
+
+QQ / NapCat 转发的分享卡片是 `json` 消息段，链接通常藏在 `Data["data"]` 的多层转义 JSON、`Data["content"]`、`Data["json"]` 或直接 `Data` 对象里，不能把卡片原文当作普通 text URL 抽取。识别统一走 `Otonashi/pkg/plugin/pluginkit` 的公开有界提取器 `ExtractJSONCardURLs` / `ExtractCardURLsFromData`，`rconsole` 与 `webpage` 不再各自维护一份遍历逻辑。
+
+- 提取器只接受 `http/https`；上限为单段 payload 64 KiB、递归深度 16、访问节点 1024、单 URL 2048 字节、最多 32 个候选。支持外层 JSON 字符串二次解包、整体 percent-encode 重试、HTML entity 与 `\/`，拒绝 userinfo、显式端口、空白/控制字符、非 HTTP(S) 与超长 URL，并去除 fragment、host 转小写。
+- 字段优先级固定为 `qqdocurl`（0）> `jumpUrl`/`jumpurl`（1）> `url`（2）> 其他字符串标量兜底（3）。键字段要求值本身以 `http(s)://` 开头，`mqqapi://...?url=https://...` 不会把内嵌 URL 误当成跳转目标；兜底只在没有有效键字段时启用。候选按 priority/path/field 稳定排序并按 URL 去重，`json` 段候选路径带 `json[i]` 前缀。
+- `webpage.github`（4600）与 `webpage.auto`（5100）在 `Register` 中追加 `router.Accept`。两道守卫都不可省略：先看消息是否含 `json` 段，再用 `ClaimsHigherPriority(eventText)` 把带显式命令的混合消息让给后置 `Rule`；拿到候选 URL 后逐个再查 `ClaimsHigherPriority(cardURL)`，保证平台卡片永远让给 `rconsole`（4500），GitHub 卡片让给 `webpage.github`，即使高优先级插件因冷却/网络失败返回 `AcceptNextPlugin`，低优先级切片也不补位双回。
+- 卡片候选复用与裸链接完全相同的配置/域名黑白名单/私网与 loopback/`file://` 拒绝/冷却/去重/`/v1/webpage`/GitHub 静态抓取/4xx/非 HTML/8 MiB 图片限制；策略拒绝的候选直接跳过，不能为“再试一个”而调用浏览器或放宽校验。只有实际 `c.Reply` 成功且回复非空才返回 `sdk.AcceptReturn`；未命中、拒绝、冷却、去重或渲染无回复一律 `sdk.AcceptNextPlugin`。原始 JSON 不进入群聊、日志或错误文案。
+- 默认随既有 `webpage.github` / `webpage.auto` 的 `enabled` 开关生效，不新增必填配置键，不改任何插件 ID、KV 前缀或既有 YAML 键名。
+
 ## 后果
 
 - 默认部署行为不变：不开启 `-allow-webpage` 时不会多一个浏览器进程，卡片渲染仍完全离线，网页端点明确返回禁用。
 - 显式开启网页能力后，卡片池与网页池故障隔离：网页浏览器崩溃不影响卡片 `/readyz`；卡片池也不获得外网权限。
 - `webpage.auto` 默认关闭；开启后普通网页裸链接由自动切片接管。推荐 `mode: screenshot` 时默认只发 1 张首屏图片（`screenshot_format: jpeg`、`screenshot_quality: 85`、`include_text: false`），不附带标题/状态/URL 文字；平台裸链接因 `rconsole` 更高优先级而继续走平台解析。自动切片对同一群同一规范化 URL 静默去重，不会因多个群员转发同一条链接刷屏。
 - `webpage.github` 默认关闭且只依赖消息能力；开启后 GitHub 仓库/Issue/PR 裸链接由 4600 优先级接管，成功获取图片时只发送官方 OpenGraph 预览图，不附带文字，也不启动 Chromium；图片失败时才降级为精简文字摘要。普通网页仍归 5100 的 `webpage.auto`，显式网页命令与平台链接仍分别由 37/4500 的切片先接管。
+- QQ JSON 分享卡片在 `Accept` 阶段与裸链接共用同一安全门禁和仲裁；平台卡片仍只由 `rconsole` 回复，GitHub 卡片只由 `webpage.github` 回复，普通卡片才由 `webpage.auto` 截图。任何被更高优先级插件声明的候选 URL 都不会被低优先级切片截胡。
 - 截图性能优化不改变 `POST /v1/render`、`-allow-network`、`egressSinkhole`、`/healthz`、`/readyz` 的既有语义；网页池并发度只通过启动脚本参数调整，代码默认仍为 1。
 - SSRF 策略在代理层统一执行，能覆盖主框架、子资源、重定向、Worker 普通 HTTP 请求；但 WebRTC/STUN、Direct Sockets、QUIC/WebTransport 等不走 HTTP 代理的通道仍不在证明范围，需网络层控制才能宣称全协议隔离。
 - 网页截图为视口截图，不会自动拼接整页，最大高度 4096；PNG/JPEG 超过 8 MiB 时由 SDK 门面拒绝，插件文本降级。

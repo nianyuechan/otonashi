@@ -38,6 +38,11 @@ var stabilityIndex = map[string]Stability{
 	"CompressCardTo":              sdk.StabilityStable,
 	"DecodeCardBytes":             sdk.StabilityStable,
 
+	// Bounded QQ/OneBot json share-card URL extraction.
+	"CardURLCandidate":        sdk.StabilityStable,
+	"ExtractJSONCardURLs":     sdk.StabilityStable,
+	"ExtractCardURLsFromData": sdk.StabilityStable,
+
 	// Pooled HTTP client.
 	"DefaultMaxRedirects": sdk.StabilityStable,
 	"DefaultHTTPTimeout":  sdk.StabilityStable,

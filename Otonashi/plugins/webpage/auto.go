@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -113,10 +114,13 @@ func (p *autoPlugin) Descriptor() sdk.Descriptor {
 }
 
 func (p *autoPlugin) Register(router sdk.Router) error {
-	return router.Rule(sdk.Rule{
+	if err := router.Rule(sdk.Rule{
 		ID: "webpage.auto.url", Event: "message", Pattern: `(?i)https?://\S+`,
 		Description: "自动解析公网网页链接（在显式指令与平台卡片之后触发）",
-	}, p.handleMessage)
+	}, p.handleMessage); err != nil {
+		return err
+	}
+	return router.Accept(p.acceptJSONCard)
 }
 
 func (p *autoPlugin) Start(context.Context) error { return nil }
@@ -138,10 +142,7 @@ func (p *autoPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Res
 		return sdk.Next, nil
 	}
 	if config.DomainPolicyErr != nil || config.ModeErr != nil || config.ScreenshotErr != nil || config.ProxyConfigErr != nil {
-		if config.ReplyErrors || config.ProxyConfigErr != nil {
-			return p.replyText(ctx, c, msgBadAutoCfg)
-		}
-		return sdk.Next, nil
+		return p.configFailure(ctx, c, config)
 	}
 	raw := extractFirstHTTPURL(c.Event)
 	if raw == "" {
@@ -152,6 +153,52 @@ func (p *autoPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Res
 	if err != nil {
 		return p.failure(ctx, c, config, targetErrorText(err))
 	}
+	return p.processURL(ctx, c, config, parsed)
+}
+
+func (p *autoPlugin) acceptJSONCard(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision, error) {
+	if c == nil || c.Event == nil {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if !hasJSONSegment(c.Event) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if text := strings.TrimSpace(eventText(c.Event)); text != "" && c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	config := loadAutoSettings(c.Config)
+	if !p.core.ready(c, config.settings) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if config.DomainPolicyErr != nil || config.ModeErr != nil || config.ScreenshotErr != nil || config.ProxyConfigErr != nil {
+		result, err := p.configFailure(ctx, c, config)
+		return acceptDecision(result, err)
+	}
+	policy := p.core.targetPolicy(c, config.settings)
+	for _, candidate := range pluginkit.ExtractJSONCardURLs(c.Event.Message) {
+		if c.Commands != nil && c.Commands.ClaimsHigherPriority(candidate.URL) {
+			continue
+		}
+		parsed, err := policy.validate(candidate.URL)
+		if err != nil {
+			// A rejected candidate never reaches the renderer. Continue scanning
+			// so a card with several fields can still yield one safe public URL.
+			continue
+		}
+		result, processErr := p.processURL(ctx, c, config, parsed)
+		return acceptDecision(result, processErr)
+	}
+	return sdk.AcceptNextPlugin, nil
+}
+
+func (p *autoPlugin) configFailure(ctx context.Context, c *sdk.Context, config autoSettings) (sdk.Result, error) {
+	if config.ReplyErrors || config.ProxyConfigErr != nil {
+		return p.replyText(ctx, c, msgBadAutoCfg)
+	}
+	return sdk.Next, nil
+}
+
+func (p *autoPlugin) processURL(ctx context.Context, c *sdk.Context, config autoSettings, parsed *url.URL) (sdk.Result, error) {
 	canonical := canonicalURL(parsed)
 	now := p.core.now()
 	cooldown := rateEntry{key: "cooldown:" + autoCooldownKey(c), window: config.Cooldown}

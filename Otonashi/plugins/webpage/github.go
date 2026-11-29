@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -127,10 +128,16 @@ func (p *githubPlugin) Descriptor() sdk.Descriptor {
 }
 
 func (p *githubPlugin) Register(router sdk.Router) error {
-	return router.Rule(sdk.Rule{
+	if err := router.Rule(sdk.Rule{
 		ID: "webpage.github.link", Event: "message", Pattern: githubRulePattern,
 		Description: "自动发送 GitHub 仓库 OpenGraph 预览卡片",
-	}, p.handleMessage)
+	}, p.handleMessage); err != nil {
+		return err
+	}
+	// QQ share cards carry their URL in a json segment that the text-only rule
+	// pattern cannot see. Accept runs before the rule stage and yields on any
+	// explicit command or URL claimed by a higher-priority plugin.
+	return router.Accept(p.acceptJSONCard)
 }
 
 func (p *githubPlugin) Start(context.Context) error { return nil }
@@ -152,15 +159,65 @@ func (p *githubPlugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.R
 		return sdk.Next, nil
 	}
 	if config.DomainPolicyErr != nil || config.ProxyConfigErr != nil {
-		if config.ProxyConfigErr != nil || config.ReplyErrors {
-			return p.replyText(ctx, c, msgBadGitHubCfg)
-		}
-		return sdk.Next, nil
+		return p.configFailure(ctx, c, config)
 	}
 	target, ok := parseGitHubTarget(c.Event)
 	if !ok {
 		return sdk.Next, nil
 	}
+	return p.processTarget(ctx, c, config, target)
+}
+
+func (p *githubPlugin) acceptJSONCard(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision, error) {
+	if c == nil || c.Event == nil {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if !hasJSONSegment(c.Event) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if text := strings.TrimSpace(eventText(c.Event)); text != "" && c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	config := loadGitHubSettings(c.Config)
+	if !p.core.readyMessages(c, config.settings) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if config.DomainPolicyErr != nil || config.ProxyConfigErr != nil {
+		result, err := p.configFailure(ctx, c, config)
+		return acceptDecision(result, err)
+	}
+	for _, candidate := range pluginkit.ExtractJSONCardURLs(c.Event.Message) {
+		if c.Commands != nil && c.Commands.ClaimsHigherPriority(candidate.URL) {
+			continue
+		}
+		target, ok := parseGitHubURL(candidate.URL)
+		if !ok {
+			continue
+		}
+		result, err := p.processTarget(ctx, c, config, target)
+		return acceptDecision(result, err)
+	}
+	return sdk.AcceptNextPlugin, nil
+}
+
+func acceptDecision(result sdk.Result, err error) (sdk.AcceptDecision, error) {
+	if err != nil {
+		return sdk.AcceptNextPlugin, err
+	}
+	if result == sdk.Stop {
+		return sdk.AcceptReturn, nil
+	}
+	return sdk.AcceptNextPlugin, nil
+}
+
+func (p *githubPlugin) configFailure(ctx context.Context, c *sdk.Context, config githubSettings) (sdk.Result, error) {
+	if config.ProxyConfigErr != nil || config.ReplyErrors {
+		return p.replyText(ctx, c, msgBadGitHubCfg)
+	}
+	return sdk.Next, nil
+}
+
+func (p *githubPlugin) processTarget(ctx context.Context, c *sdk.Context, config githubSettings, target githubTarget) (sdk.Result, error) {
 	policy := p.core.targetPolicy(c, config.settings)
 	parsed, err := policy.validate(target.PageURL.String())
 	if err != nil {
@@ -282,6 +339,14 @@ func parseGitHubTarget(event *sdk.Event) (githubTarget, bool) {
 		return githubTarget{}, false
 	}
 	raw := githubTokenAt(text, location[0])
+	if raw == "" {
+		return githubTarget{}, false
+	}
+	return parseGitHubURL(raw)
+}
+
+func parseGitHubURL(raw string) (githubTarget, bool) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return githubTarget{}, false
 	}

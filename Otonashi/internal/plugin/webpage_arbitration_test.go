@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -349,6 +350,179 @@ func TestGitHubPreviewArbitrationChain(t *testing.T) {
 	}
 	if text := sender.texts()[len(sender.texts())-1]; !strings.Contains(text, "仲裁接管") {
 		t.Fatalf("probe reply = %q", text)
+	}
+}
+
+// TestJSONCardArbitrationChain exercises the complete Session -> Accept ->
+// Rule chain with real rconsole, webpage.github, webpage.auto and a lower-number
+// priority probe. QQ json cards never reach the text-only rules.
+func TestJSONCardArbitrationChain(t *testing.T) {
+	registry, err := pluginconfig.New(map[string]pluginconfig.Layers{
+		"webpage": {Defaults: map[string]any{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0,
+			"always_browser_on_parse": true, "screenshot_timeout_seconds": 1,
+		}},
+		"webpage.github": {Defaults: map[string]any{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0,
+			"dedup_seconds": 0, "max_text_runes": 260,
+		}},
+		"webpage.auto": {Defaults: map[string]any{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0,
+			"dedup_seconds": 0, "always_browser_on_parse": true,
+			"mode": "screenshot", "screenshot_format": "png", "include_text": false,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var networkCalls atomic.Int64
+	failingClient := &http.Client{Transport: failingRoundTripper{calls: &networkCalls}}
+	githubClient := &http.Client{Transport: githubArbitrationTransport{image: integrationPNG(t)}}
+	sender := &sequenceSender{}
+	inspector := &fakeWebpage{result: sdk.WebpageResult{
+		URL: "https://example.com/", FinalURL: "https://example.com/", Title: "网页",
+		Text: "自动正文", StatusCode: 200, Screenshot: integrationPNG(t),
+	}}
+	manager := NewWithOptions(
+		sender,
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Options{Config: registry, Webpage: inspector},
+	)
+	if err := manager.Register(&priorityProbePlugin{}); err != nil {
+		t.Fatalf("register priority probe: %v", err)
+	}
+	if err := manager.Register(rconsole.New(rconsole.Options{
+		Logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+		HTTPClient:         failingClient,
+		DouyinHTTPClient:   failingClient,
+		MiyousheHTTPClient: failingClient,
+	})); err != nil {
+		t.Fatalf("register rconsole: %v", err)
+	}
+	if err := manager.Register(webpage.New(webpage.Options{})); err != nil {
+		t.Fatalf("register webpage: %v", err)
+	}
+	if err := manager.Register(webpage.NewGitHub(webpage.Options{HTTPClient: githubClient})); err != nil {
+		t.Fatalf("register webpage.github: %v", err)
+	}
+	if err := manager.Register(webpage.NewAuto(webpage.Options{})); err != nil {
+		t.Fatalf("register webpage.auto: %v", err)
+	}
+	startManager(t, manager)
+
+	jsonCard := func(url string) message.Segment {
+		payload := fmt.Sprintf(`{"app":"com.tencent.structmsg","meta":{"detail_1":{"qqdocurl":%q}}}`, url)
+		return message.Segment{Type: "json", Data: map[string]any{"data": payload}}
+	}
+	handle := func(t *testing.T, segments ...message.Segment) {
+		t.Helper()
+		if err := manager.HandleEvent(context.Background(), &event.Event{
+			PostType: "message", MessageType: "private", SelfID: 10001, UserID: 20002,
+			Message: segments,
+		}); err != nil {
+			t.Fatalf("HandleEvent(%v): %v", segments, err)
+		}
+	}
+
+	// 1. Five platform share cards belong to rconsole. A failing platform
+	// transport still produces rconsole's explicit fallback, never a second
+	// GitHub or auto reply.
+	platformURLs := []string{
+		"https://www.bilibili.com/video/BV1xx411c7mD",
+		"https://v.douyin.com/abc123/",
+		"https://www.xiaoheihe.cn/bbs/link/197821301",
+		"https://www.miyoushe.com/ys/article/58931234",
+		"https://www.xiaohongshu.com/explore/64f0c8a1000000001203d4e5?xsec_token=t1",
+	}
+	before := len(sender.outgoing)
+	beforeNetwork := networkCalls.Load()
+	for _, url := range platformURLs {
+		handle(t, jsonCard(url))
+		if got := len(sender.outgoing); got != before+1 {
+			t.Fatalf("platform card %q replies = %d, want one", url, got-before)
+		}
+		before++
+	}
+	if networkCalls.Load() <= beforeNetwork {
+		t.Fatal("platform JSON cards did not reach rconsole handlers")
+	}
+	for _, out := range sender.outgoing[len(sender.outgoing)-5:] {
+		for _, segment := range out.Message {
+			if segment.Type == "text" {
+				text, _ := segment.Data["text"].(string)
+				if strings.Contains(text, "GitHub：") || strings.Contains(text, "网页解析：") || strings.Contains(text, "网页截图") {
+					t.Fatalf("platform card was double-replied by another slice: %q", text)
+				}
+			}
+		}
+	}
+
+	// 2. GitHub share card belongs to webpage.github and yields one image, no
+	// auto screenshot.
+	autoCallsBefore := inspector.calls
+	before = len(sender.outgoing)
+	handle(t, jsonCard("https://github.com/ccch1mneyyy/dsh-go"))
+	if got := len(sender.outgoing); got != before+1 {
+		t.Fatalf("GitHub card replies = %d, want one", got-before)
+	}
+	outgoing := sender.outgoing[len(sender.outgoing)-1]
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+		t.Fatalf("GitHub card outgoing = %+v, want one image", outgoing)
+	}
+	if inspector.calls != autoCallsBefore {
+		t.Fatalf("webpage.auto ran for a GitHub card: %d -> %d", autoCallsBefore, inspector.calls)
+	}
+
+	// 3. A plain public share card belongs to webpage.auto and produces exactly
+	// one image segment with zero text.
+	autoCallsBefore = inspector.calls
+	before = len(sender.outgoing)
+	handle(t, jsonCard("https://example.com/"))
+	if got := len(sender.outgoing); got != before+1 {
+		t.Fatalf("generic card replies = %d, want one", got-before)
+	}
+	outgoing = sender.outgoing[len(sender.outgoing)-1]
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+		t.Fatalf("generic card outgoing = %+v, want one image", outgoing)
+	}
+	if inspector.calls != autoCallsBefore+1 {
+		t.Fatalf("webpage.auto calls = %d, want one", inspector.calls-autoCallsBefore)
+	}
+
+	// 4. Explicit text commands beat every JSON Accept hook, including mixed
+	// messages.
+	for _, tc := range []struct {
+		command string
+		reply   string
+	}{
+		{"#网页截图 https://example.com/", "网页截图"},
+		{"#仲裁探针 https://example.com/song", "仲裁接管"},
+	} {
+		before = len(sender.outgoing)
+		handle(t, message.Text(tc.command), jsonCard("https://example.com/"))
+		if got := len(sender.outgoing); got != before+1 {
+			t.Fatalf("mixed command %q replies = %d, want one", tc.command, got-before)
+		}
+		if got := sender.texts()[len(sender.texts())-1]; !strings.Contains(got, tc.reply) {
+			t.Fatalf("mixed command reply = %q, want %q", got, tc.reply)
+		}
+	}
+
+	// 5. Untrusted/private candidates are rejected before the renderer. A
+	// file:// field has no HTTP(S) candidate at all.
+	before = len(sender.outgoing)
+	autoCallsBefore = inspector.calls
+	for _, data := range []map[string]any{
+		{"url": "http://127.0.0.1/secret"},
+		{"url": "file:///etc/passwd"},
+	} {
+		handle(t, message.Segment{Type: "json", Data: data})
+	}
+	if got := len(sender.outgoing); got != before {
+		t.Fatalf("unsafe cards produced %d replies", got-before)
+	}
+	if inspector.calls != autoCallsBefore {
+		t.Fatalf("unsafe cards reached renderer: %d calls", inspector.calls-autoCallsBefore)
 	}
 }
 

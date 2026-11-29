@@ -1,7 +1,6 @@
 package rconsole
 
 import (
-	"encoding/json"
 	"html"
 	"net/url"
 	"regexp"
@@ -10,13 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
-)
-
-const (
-	maxCardPayloadBytes = 64 << 10
-	maxCardJSONDepth    = 16
-	maxCardJSONNodes    = 1024
 )
 
 var (
@@ -118,30 +112,20 @@ func parseXiaoheiheRefsFromSegments(segments []sdk.Segment) []xhhRef {
 }
 
 // parseXiaoheiheCardRefs reads only URL-bearing fields from a QQ share card,
-// then applies the same official-host gate as text messages. Titles, bodies,
-// and arbitrary nested strings are never treated as links.
+// then applies the same official-host gate as text messages. The bounded
+// traversal itself lives in the public pluginkit extractor.
 func parseXiaoheiheCardRefs(data map[string]any) []xhhRef {
-	if data == nil {
-		return nil
-	}
-	candidates := make([]cardURLCandidate, 0, 4)
-	budget := maxCardJSONNodes
-	for _, payload := range cardJSONPayloads(data) {
-		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].priority == candidates[j].priority {
-			return candidates[i].path < candidates[j].path
-		}
-		return candidates[i].priority < candidates[j].priority
-	})
+	return parseXiaoheiheRefsFromCardCandidates(pluginkit.ExtractCardURLsFromData(data))
+}
+
+func parseXiaoheiheRefsFromCardCandidates(candidates []pluginkit.CardURLCandidate) []xhhRef {
 	var result []xhhRef
 	seen := make(map[string]struct{})
 	for _, candidate := range candidates {
-		if !isAllowedXhhPageURL(candidate.raw) {
+		if !isAllowedXhhPageURL(candidate.URL) {
 			continue
 		}
-		ref, ok := parseXiaoheiheURL(candidate.raw)
+		ref, ok := parseXiaoheiheURL(candidate.URL)
 		if !ok {
 			continue
 		}
@@ -377,39 +361,23 @@ func parseVideoRefsFromSegments(segments []sdk.Segment) []videoRef {
 	return result
 }
 
-type cardURLCandidate struct {
-	priority int
-	path     string
-	raw      string
+// parseCardSegmentRefs extracts official Bilibili links from a OneBot json
+// segment. Only URLs accepted by the public qqdocurl > jumpUrl > url extractor
+// are inspected. A candidate must itself point at one of the four official
+// hosts before it can reach the short-link resolver, so a forged card URL
+// cannot become an SSRF hop.
+func parseCardSegmentRefs(data map[string]any) []videoRef {
+	return parseVideoRefsFromCardCandidates(pluginkit.ExtractCardURLsFromData(data))
 }
 
-// parseCardSegmentRefs extracts official Bilibili links from a OneBot json
-// segment. Only the url-bearing card fields are inspected: never the title,
-// description, or arbitrary nested strings. A candidate must itself point at
-// one of the four official hosts before it can reach the short-link resolver,
-// so a forged qqdocurl/jumpUrl cannot become an SSRF hop.
-func parseCardSegmentRefs(data map[string]any) []videoRef {
-	if data == nil {
-		return nil
-	}
-	candidates := make([]cardURLCandidate, 0, 4)
-	budget := maxCardJSONNodes
-	for _, payload := range cardJSONPayloads(data) {
-		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].priority == candidates[j].priority {
-			return candidates[i].path < candidates[j].path
-		}
-		return candidates[i].priority < candidates[j].priority
-	})
+func parseVideoRefsFromCardCandidates(candidates []pluginkit.CardURLCandidate) []videoRef {
 	var result []videoRef
 	seen := make(map[string]struct{})
 	for _, candidate := range candidates {
-		if !isAllowedCardURL(candidate.raw) {
+		if !isAllowedCardURL(candidate.URL) {
 			continue
 		}
-		for _, ref := range parseVideoRefs(candidate.raw) {
+		for _, ref := range parseVideoRefs(candidate.URL) {
 			if !isAllowedCardURL(ref.URL) {
 				continue
 			}
@@ -425,96 +393,6 @@ func parseCardSegmentRefs(data map[string]any) []videoRef {
 		return nil
 	}
 	return result
-}
-
-func cardJSONPayloads(data map[string]any) []any {
-	values := []any{data}
-	for _, key := range []string{"data", "content", "json"} {
-		raw, ok := data[key]
-		if !ok {
-			continue
-		}
-		switch typed := raw.(type) {
-		case string:
-			if decoded, ok := decodeCardJSON(typed); ok {
-				values = append(values, decoded)
-			}
-		case map[string]any, []any:
-			values = append(values, typed)
-		}
-	}
-	return values
-}
-
-func decodeCardJSON(raw string) (any, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || len(raw) > maxCardPayloadBytes {
-		return nil, false
-	}
-	// Some protocol implementations HTML-escape quotes and commas inside the
-	// CQ payload; undo that before handing the bytes to the JSON parser. The
-	// replacement also covers the common "\/" JSON escaping.
-	payload := strings.ReplaceAll(html.UnescapeString(raw), `\/`, "/")
-	var value any
-	if err := json.Unmarshal([]byte(payload), &value); err == nil {
-		return value, true
-	}
-	// A few clients percent-encode the entire data parameter. Retry only after
-	// the direct parse failed, so a literal % in a title is left untouched.
-	unescaped, err := url.QueryUnescape(payload)
-	if err != nil || unescaped == payload {
-		return nil, false
-	}
-	if err := json.Unmarshal([]byte(unescaped), &value); err == nil {
-		return value, true
-	}
-	return nil, false
-}
-
-func collectCardURLCandidates(value any, path string, depth int, out *[]cardURLCandidate, budget *int) {
-	if depth > maxCardJSONDepth || *budget <= 0 {
-		return
-	}
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, child := range typed {
-			if *budget <= 0 {
-				return
-			}
-			*budget--
-			lowerKey := strings.ToLower(strings.TrimSpace(key))
-			childPath := path + "." + lowerKey
-			if priority, ok := cardURLPriority(lowerKey); ok {
-				if text, ok := child.(string); ok {
-					if decoded := decodeCardScalar(text); decoded != "" {
-						*out = append(*out, cardURLCandidate{priority: priority, path: childPath, raw: decoded})
-					}
-				}
-			}
-			collectCardURLCandidates(child, childPath, depth+1, out, budget)
-		}
-	case []any:
-		for index, child := range typed {
-			if *budget <= 0 {
-				return
-			}
-			*budget--
-			collectCardURLCandidates(child, path+"["+strconv.Itoa(index)+"]", depth+1, out, budget)
-		}
-	}
-}
-
-func cardURLPriority(key string) (int, bool) {
-	switch key {
-	case "qqdocurl":
-		return 0, true
-	case "jumpurl":
-		return 1, true
-	case "url":
-		return 2, true
-	default:
-		return 0, false
-	}
 }
 
 func decodeCardScalar(value string) string {
@@ -926,31 +804,20 @@ func parseDouyinRefsFromSegments(segments []sdk.Segment) []douyinRef {
 	return result
 }
 
-// parseDouyinCardRefs applies the same URL-field-only policy as the Bilibili
-// and Heybox card parsers. Titles and arbitrary nested strings never become
-// network targets.
+// parseDouyinCardRefs applies the same URL-field policy as the Bilibili
+// and Heybox card parsers. The bounded traversal lives in pluginkit.
 func parseDouyinCardRefs(data map[string]any) []douyinRef {
-	if data == nil {
-		return nil
-	}
-	candidates := make([]cardURLCandidate, 0, 4)
-	budget := maxCardJSONNodes
-	for _, payload := range cardJSONPayloads(data) {
-		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].priority == candidates[j].priority {
-			return candidates[i].path < candidates[j].path
-		}
-		return candidates[i].priority < candidates[j].priority
-	})
+	return parseDouyinRefsFromCardCandidates(pluginkit.ExtractCardURLsFromData(data))
+}
+
+func parseDouyinRefsFromCardCandidates(candidates []pluginkit.CardURLCandidate) []douyinRef {
 	var result []douyinRef
 	seen := make(map[string]struct{})
 	for _, candidate := range candidates {
-		if !isAllowedDouyinPageURL(candidate.raw) {
+		if !isAllowedDouyinPageURL(candidate.URL) {
 			continue
 		}
-		ref, ok := parseDouyinRef(candidate.raw)
+		ref, ok := parseDouyinRef(candidate.URL)
 		if !ok {
 			continue
 		}
@@ -1201,31 +1068,20 @@ func parseMiyousheRefsFromSegments(segments []sdk.Segment) []miyousheRef {
 	return result
 }
 
-// parseMiyousheCardRefs reads only URL-bearing fields through the shared card
-// walker and then applies the official page host gate. Titles and arbitrary
-// nested strings are never treated as network targets.
+// parseMiyousheCardRefs reads only URL-bearing fields through the public
+// bounded extractor and then applies the official page host gate.
 func parseMiyousheCardRefs(data map[string]any) []miyousheRef {
-	if data == nil {
-		return nil
-	}
-	candidates := make([]cardURLCandidate, 0, 4)
-	budget := maxCardJSONNodes
-	for _, payload := range cardJSONPayloads(data) {
-		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].priority == candidates[j].priority {
-			return candidates[i].path < candidates[j].path
-		}
-		return candidates[i].priority < candidates[j].priority
-	})
+	return parseMiyousheRefsFromCardCandidates(pluginkit.ExtractCardURLsFromData(data))
+}
+
+func parseMiyousheRefsFromCardCandidates(candidates []pluginkit.CardURLCandidate) []miyousheRef {
 	var result []miyousheRef
 	seen := make(map[string]struct{})
 	for _, candidate := range candidates {
-		if !isAllowedMiyoushePageURL(candidate.raw) {
+		if !isAllowedMiyoushePageURL(candidate.URL) {
 			continue
 		}
-		ref, ok := parseMiyousheRef(candidate.raw)
+		ref, ok := parseMiyousheRef(candidate.URL)
 		if !ok {
 			continue
 		}

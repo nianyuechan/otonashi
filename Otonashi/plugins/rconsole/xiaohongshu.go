@@ -301,8 +301,8 @@ func parseXhsRefsFromSegments(segments []sdk.Segment) []xhsRef {
 
 // parseXhsCQJSONRefs handles adapters that hand over a raw [CQ:json,data=...]
 // string instead of a decoded json segment. CQ escapes bracket/comma entities,
-// so the payload is restored before JSON decoding; malformed payloads are
-// silently ignored.
+// so the payload is restored before handing it to the public bounded extractor;
+// malformed payloads are silently ignored.
 func parseXhsCQJSONRefs(text string) []xhsRef {
 	const prefix = "[CQ:json,data="
 	var result []xhsRef
@@ -326,43 +326,30 @@ func parseXhsCQJSONRefs(text string) []xhsRef {
 			candidates = append(candidates, decoded)
 		}
 		for _, candidate := range candidates {
-			var data map[string]any
-			if err := json.Unmarshal([]byte(candidate), &data); err != nil {
-				continue
+			refs := parseXhsCardRefs(map[string]any{"data": candidate})
+			if len(refs) > 0 {
+				result = append(result, refs...)
+				break
 			}
-			result = append(result, parseXhsCardRefs(data)...)
-			break
 		}
 	}
 	return result
 }
 
-// parseXhsCardRefs reads only URL-bearing card fields (qqdocurl, jumpUrl,
-// url) through the shared card JSON walker, then applies the same official
-// host gate as text messages. Titles and arbitrary nested strings never
-// become network targets.
+// parseXhsCardRefs applies the official-host gate to URLs produced by the
+// public qqdocurl > jumpUrl > url extractor.
 func parseXhsCardRefs(data map[string]any) []xhsRef {
-	if data == nil {
-		return nil
-	}
-	candidates := make([]cardURLCandidate, 0, 4)
-	budget := maxCardJSONNodes
-	for _, payload := range cardJSONPayloads(data) {
-		collectCardURLCandidates(payload, "", 0, &candidates, &budget)
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].priority == candidates[j].priority {
-			return candidates[i].path < candidates[j].path
-		}
-		return candidates[i].priority < candidates[j].priority
-	})
+	return xhsRefsFromCardCandidates(pluginkit.ExtractCardURLsFromData(data))
+}
+
+func xhsRefsFromCardCandidates(candidates []pluginkit.CardURLCandidate) []xhsRef {
 	var result []xhsRef
 	seen := make(map[string]struct{})
 	for _, candidate := range candidates {
-		if !isAllowedXhsEntryURL(candidate.raw) {
+		if !isAllowedXhsEntryURL(candidate.URL) {
 			continue
 		}
-		ref, ok := parseXhsRef(candidate.raw)
+		ref, ok := parseXhsRef(candidate.URL)
 		if !ok {
 			continue
 		}

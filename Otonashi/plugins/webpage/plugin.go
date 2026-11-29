@@ -397,6 +397,18 @@ func eventText(event *sdk.Event) string {
 	return builder.String()
 }
 
+func hasJSONSegment(event *sdk.Event) bool {
+	if event == nil {
+		return false
+	}
+	for _, segment := range event.Message {
+		if strings.EqualFold(strings.TrimSpace(segment.Type), "json") {
+			return true
+		}
+	}
+	return false
+}
+
 func effectiveDomainPolicy(c *sdk.Context, config settings) (allowed, blocked []string) {
 	allowed = append([]string(nil), config.AllowedDomains...)
 	blocked = append([]string(nil), config.BlockedDomains...)

@@ -575,6 +575,166 @@ func TestAutoPluginRequiresNoURL(t *testing.T) {
 	}
 }
 
+func TestAutoAcceptJSONCardScreenshot(t *testing.T) {
+	p := NewAuto(Options{}).(*autoPlugin)
+	sender := &fakeSender{}
+	inspector := &fakeInspector{result: sdk.WebpageResult{
+		URL: "https://example.com/", FinalURL: "https://example.com/", Title: "JSON 卡片页",
+		StatusCode: http.StatusOK, ContentType: "text/html", Screenshot: testJPEG(t),
+	}}
+	c := testContext(sender, configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
+		"mode": "screenshot", "screenshot_format": "jpeg", "screenshot_quality": 85,
+		"include_text": false,
+	}, inspector)
+	c.Event.Message = []sdk.Segment{{Type: "json", Data: map[string]any{
+		"data": `{"app":"com.tencent.structmsg","meta":{"detail_1":{` +
+			`"url":"https://example.com/","qqdocurl":"https://example.com/card"}}}`,
+	}}}
+	decision, err := p.acceptJSONCard(context.Background(), c)
+	if err != nil || decision != sdk.AcceptReturn {
+		t.Fatalf("decision=%v err=%v", decision, err)
+	}
+	if inspector.count() != 1 || sender.count() != 1 {
+		t.Fatalf("browser=%d replies=%d", inspector.count(), sender.count())
+	}
+	request := inspector.requests[0]
+	if request.URL != "https://example.com/card" || request.Mode != sdk.WebpageModeScreenshot ||
+		request.Options.ImageFormat != "jpeg" || request.Options.ImageQuality != 85 {
+		t.Fatalf("webpage request = %+v", request)
+	}
+	outgoing := sender.lastOutgoing()
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" || sender.lastText() != "" {
+		t.Fatalf("outgoing = %+v, text = %q", outgoing, sender.lastText())
+	}
+	if file, _ := outgoing.Message[0].Data["file"].(string); !strings.HasPrefix(file, "base64://") {
+		t.Fatalf("image payload = %q, want base64 inline image", file)
+	}
+}
+
+func TestAutoAcceptJSONCardSecurityAndPolicy(t *testing.T) {
+	base := configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
+		"mode": "screenshot", "screenshot_format": "jpeg", "screenshot_quality": 85,
+	}
+	cases := []struct {
+		name string
+		data map[string]any
+	}{
+		{"loopback", map[string]any{"url": "http://127.0.0.1/secret"}},
+		{"private", map[string]any{"url": "http://10.0.0.8/secret"}},
+		{"file scheme", map[string]any{"url": "file:///etc/passwd"}},
+		{"non-http", map[string]any{"url": "mqqapi://forward?url=https://example.com/"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewAuto(Options{}).(*autoPlugin)
+			sender := &fakeSender{}
+			inspector := &fakeInspector{}
+			c := testContext(sender, base, inspector)
+			c.Event.Message = []sdk.Segment{{Type: "json", Data: tc.data}}
+			decision, err := p.acceptJSONCard(context.Background(), c)
+			if err != nil || decision != sdk.AcceptNextPlugin {
+				t.Fatalf("decision=%v err=%v", decision, err)
+			}
+			if inspector.count() != 0 || sender.count() != 0 {
+				t.Fatalf("unsafe card browser=%d replies=%d", inspector.count(), sender.count())
+			}
+		})
+	}
+
+	t.Run("blocked candidate falls through to safe candidate", func(t *testing.T) {
+		p := NewAuto(Options{}).(*autoPlugin)
+		sender := &fakeSender{}
+		inspector := &fakeInspector{result: sdk.WebpageResult{
+			URL: "https://example.com/ok", FinalURL: "https://example.com/ok",
+			StatusCode: http.StatusOK, ContentType: "text/html", Screenshot: testJPEG(t),
+		}}
+		c := testContext(sender, configMap{
+			"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
+			"mode": "screenshot", "screenshot_format": "jpeg", "screenshot_quality": 85,
+			"blocked_domains": []any{"blocked.example"},
+		}, inspector)
+		c.Event.Message = []sdk.Segment{{Type: "json", Data: map[string]any{
+			"qqdocurl": "https://blocked.example/secret",
+			"url":      "https://example.com/ok",
+		}}}
+		decision, err := p.acceptJSONCard(context.Background(), c)
+		if err != nil || decision != sdk.AcceptReturn || inspector.count() != 1 {
+			t.Fatalf("decision=%v err=%v browser=%d", decision, err, inspector.count())
+		}
+		if request := inspector.requests[0]; request.URL != "https://example.com/ok" {
+			t.Fatalf("requested %q, want safe candidate", request.URL)
+		}
+	})
+
+	t.Run("status error and non-HTML stay silent", func(t *testing.T) {
+		for _, result := range []sdk.WebpageResult{
+			{URL: "https://example.com/missing", FinalURL: "https://example.com/missing",
+				StatusCode: http.StatusNotFound, ContentType: "text/html"},
+			{URL: "https://example.com/file.pdf", FinalURL: "https://example.com/file.pdf",
+				StatusCode: http.StatusOK, ContentType: "application/pdf"},
+		} {
+			p := NewAuto(Options{}).(*autoPlugin)
+			sender := &fakeSender{}
+			inspector := &fakeInspector{result: result}
+			c := testContext(sender, base, inspector)
+			c.Event.Message = []sdk.Segment{{Type: "json", Data: map[string]any{"url": result.URL}}}
+			decision, err := p.acceptJSONCard(context.Background(), c)
+			if err != nil || decision != sdk.AcceptNextPlugin || sender.count() != 0 {
+				t.Fatalf("result=%v decision=%v err=%v replies=%d", result, decision, err, sender.count())
+			}
+			if inspector.count() != 1 {
+				t.Fatalf("browser calls = %d, want one attempted fetch", inspector.count())
+			}
+		}
+	})
+
+	t.Run("arbitration yields before browser", func(t *testing.T) {
+		p := NewAuto(Options{}).(*autoPlugin)
+		sender := &fakeSender{}
+		inspector := &fakeInspector{}
+		c := testContext(sender, base, inspector)
+		c.Event.Message = []sdk.Segment{
+			sdk.Text("#网页截图 https://example.com/"),
+			{Type: "json", Data: map[string]any{"url": "https://example.com/"}},
+		}
+		c.Commands = &fakeArbiter{higher: true}
+		decision, err := p.acceptJSONCard(context.Background(), c)
+		if err != nil || decision != sdk.AcceptNextPlugin || inspector.count() != 0 {
+			t.Fatalf("decision=%v err=%v browser=%d", decision, err, inspector.count())
+		}
+		c.Event.Message = c.Event.Message[1:]
+		decision, err = p.acceptJSONCard(context.Background(), c)
+		if err != nil || decision != sdk.AcceptNextPlugin || inspector.count() != 0 {
+			t.Fatalf("claimed candidate decision=%v err=%v browser=%d", decision, err, inspector.count())
+		}
+	})
+}
+
+func TestAutoAcceptJSONCardDedup(t *testing.T) {
+	p := NewAuto(Options{}).(*autoPlugin)
+	sender := &fakeSender{}
+	inspector := &fakeInspector{result: sdk.WebpageResult{
+		URL: "https://example.com/", FinalURL: "https://example.com/",
+		StatusCode: http.StatusOK, ContentType: "text/html", Screenshot: testJPEG(t),
+	}}
+	c := testContext(sender, configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 60,
+		"mode": "screenshot", "screenshot_format": "jpeg", "screenshot_quality": 85,
+	}, inspector)
+	c.Event.Message = []sdk.Segment{{Type: "json", Data: map[string]any{"url": "https://example.com/"}}}
+	decision, err := p.acceptJSONCard(context.Background(), c)
+	if err != nil || decision != sdk.AcceptReturn || inspector.count() != 1 {
+		t.Fatalf("first decision=%v err=%v browser=%d", decision, err, inspector.count())
+	}
+	c.Event.UserID = 20003
+	decision, err = p.acceptJSONCard(context.Background(), c)
+	if err != nil || decision != sdk.AcceptNextPlugin || inspector.count() != 1 || sender.count() != 1 {
+		t.Fatalf("dedup decision=%v err=%v browser=%d replies=%d", decision, err, inspector.count(), sender.count())
+	}
+}
+
 type fakeArbiter struct {
 	higher bool
 }

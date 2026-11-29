@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -147,6 +148,120 @@ func TestGitHubRulePattern(t *testing.T) {
 		if pattern.MatchString(text) {
 			t.Fatalf("rule pattern matched non-GitHub %q", text)
 		}
+	}
+}
+
+func TestGitHubAcceptJSONCard(t *testing.T) {
+	var requested []string
+	plugin := NewGitHub(Options{HTTPClient: githubTestClient(func(r *http.Request) (*http.Response, error) {
+		requested = append(requested, r.URL.String())
+		switch r.URL.Host {
+		case "github.com":
+			if r.URL.Path == "/card.png" {
+				return githubResponse(http.StatusOK, "image/png", testPNG(t))
+			}
+			return githubResponse(http.StatusOK, "text/html; charset=utf-8",
+				[]byte(githubHTML("QQ 卡片仓库简介", "https://github.com/card.png",
+					"这是来自 QQ JSON 分享卡片的仓库正文，内容足够长以进入主内容区域。第二段继续补充说明，确保摘要可用。")))
+		default:
+			return githubResponse(http.StatusBadGateway, "text/plain", []byte("unexpected host"))
+		}
+	})}).(*githubPlugin)
+	sender := &fakeSender{}
+	c := testContext(sender, configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0,
+		"dedup_seconds": 60, "max_text_runes": 260,
+	}, nil)
+	payload := `{"app":"com.tencent.structmsg","meta":{"detail_1":{` +
+		`"qqdocurl":"https:\/\/github.com\/owner\/repo",` +
+		`"url":"https:\/\/github.com\/decoy\/repo"}}}`
+	c.Event.Message = []sdk.Segment{{Type: "json", Data: map[string]any{"data": strconv.Quote(payload)}}}
+	decision, err := plugin.acceptJSONCard(context.Background(), c)
+	if err != nil || decision != sdk.AcceptReturn {
+		t.Fatalf("decision=%v err=%v", decision, err)
+	}
+	if sender.count() != 1 {
+		t.Fatalf("replies = %d, want one image-only reply", sender.count())
+	}
+	outgoing := sender.lastOutgoing()
+	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" || sender.lastText() != "" {
+		t.Fatalf("outgoing = %+v, text = %q", outgoing, sender.lastText())
+	}
+	if len(requested) != 2 || !strings.Contains(requested[0], "github.com/owner/repo") {
+		t.Fatalf("requested URLs = %v, want qqdocurl ahead of url", requested)
+	}
+}
+
+func TestGitHubAcceptJSONCardYieldsAndFilters(t *testing.T) {
+	plugin := NewGitHub(Options{}).(*githubPlugin)
+	config := configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0,
+		"dedup_seconds": 0,
+	}
+	nonGitHub := []sdk.Segment{{Type: "json", Data: map[string]any{
+		"url": "https://example.com/ordinary",
+	}}}
+	sender := &fakeSender{}
+	c := testContext(sender, config, nil)
+	c.Event.Message = nonGitHub
+	if decision, err := plugin.acceptJSONCard(context.Background(), c); err != nil || decision != sdk.AcceptNextPlugin {
+		t.Fatalf("non-GitHub decision=%v err=%v", decision, err)
+	}
+	if sender.count() != 0 {
+		t.Fatalf("non-GitHub card replied %d times", sender.count())
+	}
+
+	githubCard := []sdk.Segment{{Type: "json", Data: map[string]any{
+		"url": "https://github.com/owner/repo",
+	}}}
+	c.Event.Message = append([]sdk.Segment{sdk.Text("#解析网页 https://example.com/")}, githubCard...)
+	c.Commands = &fakeArbiter{higher: true}
+	if decision, err := plugin.acceptJSONCard(context.Background(), c); err != nil || decision != sdk.AcceptNextPlugin {
+		t.Fatalf("explicit command decision=%v err=%v", decision, err)
+	}
+	if sender.count() != 0 {
+		t.Fatalf("explicit command card replied %d times", sender.count())
+	}
+
+	c.Event.Message = githubCard
+	if decision, err := plugin.acceptJSONCard(context.Background(), c); err != nil || decision != sdk.AcceptNextPlugin {
+		t.Fatalf("claimed URL decision=%v err=%v", decision, err)
+	}
+	if sender.count() != 0 {
+		t.Fatalf("claimed URL card replied %d times", sender.count())
+	}
+}
+
+func TestGitHubAcceptJSONCardCooldownAndDedup(t *testing.T) {
+	var requests atomic.Int32
+	plugin := NewGitHub(Options{HTTPClient: githubTestClient(func(r *http.Request) (*http.Response, error) {
+		requests.Add(1)
+		if r.URL.Host == "github.com" && r.URL.Path == "/card.png" {
+			return githubResponse(http.StatusOK, "image/png", testPNG(t))
+		}
+		return githubResponse(http.StatusOK, "text/html; charset=utf-8",
+			[]byte(githubHTML("缓存仓库", "https://github.com/card.png",
+				"缓存正文足够长以进入主内容区域。继续补充说明，确保卡片摘要可用。")))
+	})}).(*githubPlugin)
+	sender := &fakeSender{}
+	c := testContext(sender, configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 10,
+		"dedup_seconds": 60, "max_text_runes": 260,
+	}, nil)
+	c.Event.Message = []sdk.Segment{{Type: "json", Data: map[string]any{
+		"qqdocurl": "https://github.com/owner/repo",
+	}}}
+	decision, err := plugin.acceptJSONCard(context.Background(), c)
+	if err != nil || decision != sdk.AcceptReturn || sender.count() != 1 {
+		t.Fatalf("first decision=%v err=%v replies=%d", decision, err, sender.count())
+	}
+	before := requests.Load()
+	decision, err = plugin.acceptJSONCard(context.Background(), c)
+	if err != nil || decision != sdk.AcceptNextPlugin || sender.count() != 1 {
+		t.Fatalf("second decision=%v err=%v replies=%d", decision, err, sender.count())
+	}
+	if after := requests.Load(); after != before {
+		t.Fatalf("cooldown/dedup still issued %d extra requests", after-before)
 	}
 }
 
