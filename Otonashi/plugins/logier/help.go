@@ -847,37 +847,37 @@ const helpTemplate = `<!DOCTYPE html>
 <style>
 {{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
-html{background:#dbe9f2}
-body{width:825px;min-height:100vh;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;color:#333;
-background:#dbe9f2 {{.BackgroundCSS}} center top no-repeat;background-size:cover}
+html{background:#DDE5F8}
+body{width:825px;min-height:100vh;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;color:#282E4A;
+background:#DDE5F8 {{.BackgroundCSS}} center top no-repeat;background-size:cover}
 .container{width:825px;height:100vh;min-height:100vh;padding:20px 15px 10px 15px;position:relative;display:flex;flex-direction:column;background:{{.IllustrationCSS}} top left no-repeat;background-size:100% auto;
 --brand-title:#616a99;--brand-sub:#7c85b0;--brand-star-filter:none}
 .container::after{content:"";position:absolute;left:0;right:0;bottom:0;height:120px;pointer-events:none;z-index:0;
-background:linear-gradient(to bottom,rgba(219,233,242,0) 0%,rgba(219,233,242,.9) 62%,#dbe9f2 100%)}
+background:linear-gradient(to bottom,rgba(221,229,248,0) 0%,rgba(221,229,248,.9) 62%,#DDE5F8 100%)}
 .head-box{margin:60px 0 0 0;padding:10px 20px;border-radius:15px;position:relative;color:#fff}
 .head-box .title{font-size:50px;font-weight:800;line-height:1.2;letter-spacing:.02em;
 text-shadow:0 0 1px #000,1px 1px 3px rgba(0,0,0,.9)}
 .head-box .label{margin-top:4px;font-size:16px;line-height:1.2;
 text-shadow:0 0 1px #000,1px 1px 3px rgba(0,0,0,.9)}
-.cont-box{margin:20px 0;border-radius:15px;background:rgba(6,21,31,.5);
+.cont-box{margin:20px 0;border-radius:15px;background:rgba(22,28,58,.50);
 -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
 box-shadow:0 5px 10px 0 rgba(0,0,0,.15);overflow:hidden;position:relative}
-.help-group{background:rgba(6,21,31,.4);color:#ceb78b;font-size:18px;font-weight:700;
+.help-group{background:rgba(22,28,58,.42);color:#CDD6FF;font-size:18px;font-weight:700;
 line-height:1.5;padding:15px 15px 10px 20px;word-break:break-all}
-.help-table{display:table;width:100%;table-layout:fixed;border-collapse:collapse;color:#fff;text-align:left}
+.help-table{display:table;width:100%;table-layout:fixed;border-collapse:collapse;color:#EEF1FF;text-align:left}
 .help-table .tr{display:table-row}
 .help-table .td{display:table-cell;width:33.333%;padding:12px 0 12px 50px;vertical-align:top;
-position:relative;box-shadow:inset 0 0 1px 0 #888}
-.help-table .tr:nth-child(odd){background:rgba(6,21,31,.2)}
-.help-table .tr:nth-child(even){background:rgba(6,21,31,.35)}
+position:relative;box-shadow:inset 0 0 1px 0 rgba(198,206,255,.35)}
+.help-table .tr:nth-child(odd){background:rgba(22,28,58,.24)}
+.help-table .tr:nth-child(even){background:rgba(22,28,58,.38)}
 .help-icon{width:40px;height:40px;display:block;position:absolute;left:6px;top:12px;border-radius:5px;
 background:{{.IconSpriteCSS}} 0 0 no-repeat;background-size:500px auto;transform:scale(.85)}
 .help-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-color:#ceb78b;font-size:16px;line-height:24px;font-weight:700;word-break:break-all;overflow-wrap:anywhere}
+color:#DCE3FF;font-size:16px;line-height:24px;font-weight:700;word-break:break-all;overflow-wrap:anywhere}
 .help-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-margin-top:2px;color:#eee;font-size:13px;line-height:18px;word-break:break-all;overflow-wrap:anywhere}
+margin-top:2px;color:#E4E8FA;font-size:13px;line-height:18px;word-break:break-all;overflow-wrap:anywhere}
 .empty-box{padding:60px 20px;text-align:center}
-.empty-box .empty{font-size:16px;line-height:1.8;color:#eee}
+.empty-box .empty{font-size:16px;line-height:1.8;color:#E4E8FA}
 .notice{margin:8px 15px 0;font-size:11px;line-height:16px;text-align:center;color:#fff;position:relative;z-index:1;
 text-shadow:0 1px 3px #000,0 0 3px #000,0 0 7px rgba(0,0,0,.9);-webkit-text-stroke:.4px rgba(0,0,0,.6);word-break:break-all}
 .brand-footer{margin:10px 0 0;margin-top:auto;padding-left:10px;position:relative;z-index:1;text-align:left}

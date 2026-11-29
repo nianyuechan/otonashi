@@ -20,8 +20,8 @@ const tarotCardTemplate = `<!DOCTYPE html>
     height: {{.Height}}px;
     padding: 22px;
     font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
-    background: #0f1118;
-    color: #eee7d8;
+    background: #0E1124;
+    color: #EBEEFF;
   }
   .card {
     position: relative;
@@ -29,8 +29,8 @@ const tarotCardTemplate = `<!DOCTYPE html>
     padding: 28px 32px 24px;
     display: flex;
     flex-direction: column;
-    background: linear-gradient(158deg, #161a2b 0%, #20203a 46%, #2b2033 100%);
-    border: 1px solid rgba(216, 180, 106, .42);
+    background: linear-gradient(158deg, #14172B 0%, #1D2244 46%, #262A52 100%);
+    border: 1px solid rgba(198, 206, 255, .40);
     border-radius: 18px;
     overflow: visible;
     box-shadow: 0 18px 48px rgba(0, 0, 0, .45);
@@ -40,7 +40,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     content: "";
     position: absolute;
     inset: 8px;
-    border: 1px solid rgba(216, 180, 106, .14);
+    border: 1px solid rgba(198, 206, 255, .14);
     border-radius: 12px;
     pointer-events: none;
   }
@@ -51,7 +51,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     font-size: 144px;
     line-height: 1;
     font-weight: 700;
-    color: rgba(216, 180, 106, .07);
+    color: rgba(198, 206, 255, .07);
     letter-spacing: -.04em;
     pointer-events: none;
     user-select: none;
@@ -63,14 +63,14 @@ const tarotCardTemplate = `<!DOCTYPE html>
     flex-shrink: 0;
     font-size: 10px;
     letter-spacing: .22em;
-    color: #a99c7f;
+    color: #9BA4CC;
   }
   .eyebrow {
     margin-top: 30px;
     flex-shrink: 0;
     font-size: 11px;
     letter-spacing: .24em;
-    color: #c8b489;
+    color: #C6CEFF;
   }
   .title {
     margin-top: 9px;
@@ -79,14 +79,14 @@ const tarotCardTemplate = `<!DOCTYPE html>
     line-height: 1.2;
     font-weight: 700;
     letter-spacing: .05em;
-    color: #f3e7c9;
+    color: #F4F6FF;
   }
   .name-en {
     margin-top: 5px;
     flex-shrink: 0;
     font-size: 12px;
     letter-spacing: .12em;
-    color: #9c93a8;
+    color: #9AA1C8;
     text-transform: uppercase;
   }
   .badge-row {
@@ -96,12 +96,12 @@ const tarotCardTemplate = `<!DOCTYPE html>
   .badge {
     display: inline-block;
     padding: 5px 14px;
-    border: 1px solid rgba(216, 180, 106, .55);
+    border: 1px solid rgba(198, 206, 255, .52);
     border-radius: 999px;
-    background: rgba(216, 180, 106, .12);
+    background: rgba(198, 206, 255, .12);
     font-size: 12px;
     letter-spacing: .2em;
-    color: #e5cc97;
+    color: #DCE3FF;
   }
   .section {
     margin-top: 22px;
@@ -110,13 +110,13 @@ const tarotCardTemplate = `<!DOCTYPE html>
   .label {
     font-size: 10px;
     letter-spacing: .28em;
-    color: #c8b489;
+    color: #C6CEFF;
   }
   .meaning {
     margin-top: 7px;
     font-size: 16px;
     line-height: 1.75;
-    color: #f0e5cc;
+    color: #E8EBFF;
     white-space: pre-wrap;
     word-break: break-word;
     overflow-wrap: anywhere;
@@ -125,7 +125,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     margin-top: 7px;
     font-size: 13px;
     line-height: 1.95;
-    color: #d7d2c6;
+    color: #C9D0EA;
     white-space: pre-wrap;
     word-break: break-word;
     overflow-wrap: anywhere;
@@ -134,7 +134,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     margin-top: 20px;
     padding: 13px 16px 12px;
     flex-shrink: 0;
-    border-left: 2px solid rgba(216, 180, 106, .5);
+    border-left: 2px solid rgba(198, 206, 255, .48);
     border-radius: 0 10px 10px 0;
     background: rgba(255, 255, 255, .045);
   }
@@ -142,7 +142,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     margin-top: 7px;
     font-size: 12px;
     line-height: 1.7;
-    color: #d8cfbc;
+    color: #D5DBF2;
     white-space: pre-wrap;
     word-break: break-word;
     overflow-wrap: anywhere;
@@ -151,26 +151,26 @@ const tarotCardTemplate = `<!DOCTYPE html>
     margin-top: 6px;
     font-size: 10px;
     line-height: 1.6;
-    color: #9a8f7c;
+    color: #8F97BD;
   }
   .reading-note {
     margin-top: 18px;
     padding: 10px 12px;
     flex-shrink: 0;
-    border: 1px dashed rgba(216, 180, 106, .28);
+    border: 1px dashed rgba(198, 206, 255, .26);
     border-radius: 8px;
     font-size: 10px;
     line-height: 1.75;
-    color: #b6ab94;
+    color: #B3BBDB;
   }
   .spacer { flex: 1; min-height: 14px; }
   .notice {
     padding-top: 10px;
     flex-shrink: 0;
-    border-top: 1px solid rgba(216, 180, 106, .18);
+    border-top: 1px solid rgba(198, 206, 255, .16);
     font-size: 9.5px;
     line-height: 1.65;
-    color: #8f8779;
+    color: #8A92B8;
   }
   .footer {
     margin-top: 8px;
@@ -179,7 +179,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     justify-content: flex-start;
     font-size: 9px;
     letter-spacing: .2em;
-    color: #7e7870;
+    color: #7C84A8;
   }
   .card.rainbow {
     background: linear-gradient(158deg, hsl(var(--hue), 30%, 9%) 0%, hsl(var(--hue), 34%, 19%) 46%, hsl(var(--hue), 26%, 13%) 100%);

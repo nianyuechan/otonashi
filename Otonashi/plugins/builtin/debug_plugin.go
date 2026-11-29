@@ -12,7 +12,7 @@ const (
 	defaultDebugReply = "[Otonashi] M1 调试回复"
 
 	debugRenderTemplateName = "builtin.debug.render"
-	debugRenderTemplateText = `<!doctype html><html><head><meta charset="utf-8"><title>Otonashi render</title><style>body{font-family:sans-serif;padding:24px}h1{color:#2f6feb}pre{white-space:pre-wrap}</style></head><body><h1>Otonashi render</h1><pre>{{.Content}}</pre></body></html>`
+	debugRenderTemplateText = `<!doctype html><html><head><meta charset="utf-8"><title>Otonashi render</title><style>body{margin:0;padding:24px;background:#F6F7FF;color:#282E4A;font-family:sans-serif}h1{margin:0 0 14px;color:#4F5EC7;font-size:24px}pre{white-space:pre-wrap;padding:16px;border:1px solid #D9DDF5;border-radius:12px;background:rgba(255,255,255,.82);box-shadow:0 8px 20px rgba(80,88,150,.10)}</style></head><body><h1>Otonashi render</h1><pre>{{.Content}}</pre></body></html>`
 )
 
 type debugRenderTemplateData struct {

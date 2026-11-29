@@ -78,6 +78,14 @@ QQ / NapCat 分享卡片的 `json` 段也进入同一条链路：`pluginkit.Extr
 
 `plugins.settings["stats"]` 的 `enabled`/`master_only`/`top_n`（夹取 3–20，默认 10）/`window`（默认 `day`）/`cooldown_seconds`（默认 3，进程内节流，命中窗口内静默让行）/`show_footnotes` 只影响展示，不影响是否统计。无法渲染时回落到纯文本榜单，信息量按屏幕一屏裁剪。插件的 `cooldown_seconds` 走进程内节流，因此不会出现在引擎的 `cooldown_total` 诊断计数里；引擎侧冷却是调度中心自己的 `sdk.Rule.Cooldown`，两者语义不同。
 
+### 卡片视觉：音无印象色
+
+- 四套主题在 `pkg/plugin/pluginkit/theme.go` 收敛为同一角色体系：冰瓷雾白纸底 `#F6F8FF`/`#F3F5FF`，透白纸张 `rgba(255,255,255,.80)`，雾紫蓝强调 `#7D8FF7`、深字 `#4F5EC7`、淡熏衣紫 `#B8B3FB`，正文深柔靛 `#282E4A`、次级 `#6E779E`；深色系统一为静谧深夜雾靛 `#13162B → #20254A`，高光取星雾银紫 `#94A6FF`、淡熏衣紫 `#D2CBFF`、柔樱紫 `#EBB9DB`。
+- `ThemeFreshLight`（`stats`、网易云点歌）、`ThemeMediaLight`（`rconsole` 媒体卡默认）、`ThemeWarmLight`（签到）、`ThemeMysticDark`（运势）只换色，不删变量键、不改布局与尺寸；`deer` 月历/榜单/好友名册、`logier` 老婆/CP/算卦/塔罗/帮助与 `builtin.debug` 的 `#render` 页面同步收拢，塔罗彩虹牌保留原有 `--hue` HSL 渐变。
+- 角标 `JournalCornersHTML()` 从五角星改为柔角四瓣花＋微星芒线描，仍是 48×48 viewBox、透明底、零文字、四个 `journal-corner--tl/tr/bl/br`。
+- 品牌水印 `OTONASHI` / `by Rukawa` 与 11 条 path 完整保留，仅内星中心 `#e6fff6 → #EEF2FF`；`CoverScrimCSS()` 的 700 px 卡片、20 px 圆角、`2×2`/`3×2` 统计与 `4×1` 页脚几何不变，只调冰瓷雾蓝底色。
+- 角色立绘/插画（`help-main.png`、`help-bg.jpg`、`icon.png`、签到本地图库）零改动；`stats` 的 344/68/433/414/455/27 高度模型、`logier` 帮助 3 列/6 组/12 行/1500 px 分页、塔罗彩虹 HSL 与各卡字段契约均不变。
+
 ## 离线测试
 
 默认单元测试只监听 `httptest` 分配的本地临时端口，不读取 SnowLuma 配置，也不连接 `127.0.0.1:3001` 或真实 renderer。只有显式设置 `RENDER_INTEGRATION_URL` 时才运行真实渲染联调。

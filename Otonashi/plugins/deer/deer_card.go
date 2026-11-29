@@ -19,32 +19,32 @@ const deerCalendarTemplate = `<!DOCTYPE html>
 {{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
 body{width:700px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
-background:#efe9db;color:#2f2a22}
+background:#F4F5FF;color:#282E4A}
 .card{width:700px;padding:22px 24px;display:flex;flex-direction:column;
-height:{{.Height}}px;background:linear-gradient(165deg,#fffdf7 0%,#f8f2e5 100%);
-border:1px solid #d7c9ad;box-shadow:0 10px 26px rgba(88,70,40,.14);
+height:{{.Height}}px;background:linear-gradient(165deg,#FCFCFF 0%,#F3F4FF 100%);
+border:1px solid #D9DDF5;box-shadow:0 10px 26px rgba(80,88,150,.14);
 --brand-title:#7b82ae;--brand-sub:#949bc0;--brand-star-filter:none}
 .header{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;
-letter-spacing:.2em;color:#9a8766}
-.title{margin-top:6px;font-size:26px;font-weight:700;color:#3e3323;letter-spacing:.02em}
-.name{margin-top:2px;font-size:16px;color:#6d5c42;line-height:1.4;word-break:break-all;overflow-wrap:anywhere}
+letter-spacing:.2em;color:#8F97B8}
+.title{margin-top:6px;font-size:26px;font-weight:700;color:#282E4A;letter-spacing:.02em}
+.name{margin-top:2px;font-size:16px;color:#5B6490;line-height:1.4;word-break:break-all;overflow-wrap:anywhere}
 .name.name-long{font-size:12px;line-height:1.3;max-height:34px;overflow:hidden}
 .status{display:inline-block;align-self:flex-start;margin-top:8px;padding:3px 11px;border-radius:999px;
-font-size:11px;background:#efe2c5;color:#6d5222;border:1px solid #ddcba3}
+font-size:11px;background:#ECEAFF;color:#4F5EC7;border:1px solid #D5D1F5}
 .weekdays{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px;
-font-size:11px;letter-spacing:.14em;color:#9c8b6e;text-align:center}
+font-size:11px;letter-spacing:.14em;color:#9AA1C0;text-align:center}
 .weeks{flex:1;display:flex;flex-direction:column;gap:4px;margin-top:4px;min-height:0}
 .week{flex:1;display:grid;grid-template-columns:repeat(7,1fr);gap:4px;min-height:0}
-.cell{border:1px solid #e6dac2;border-radius:8px;background:#fffdf8;padding:4px 6px;
+.cell{border:1px solid #E1E4F5;border-radius:8px;background:#FEFEFF;padding:4px 6px;
 display:flex;flex-direction:column;justify-content:space-between;min-width:0;overflow:hidden}
 .cell.empty{border-color:transparent;background:transparent}
-.cell.today{border-color:#b1832f;box-shadow:inset 0 0 0 1px #b1832f}
-.day{font-size:11px;color:#8a785c}
-.count{align-self:flex-end;font-size:15px;font-weight:700;line-height:1.1;color:#a64a2f;word-break:keep-all}
-.count.one{color:#4d7a43;font-size:16px}
+.cell.today{border-color:#7D8FF7;box-shadow:inset 0 0 0 1px #7D8FF7,0 0 10px rgba(125,143,247,.28)}
+.day{font-size:11px;color:#8A91B2}
+.count{align-self:flex-end;font-size:15px;font-weight:700;line-height:1.1;color:#4F5EC7;word-break:keep-all}
+.count.one{color:#8A7BD8;font-size:16px}
 .summary{display:flex;justify-content:space-between;align-items:baseline;margin-top:9px;
-font-size:12px;color:#756446}
-.footer{margin-top:5px;text-align:left;font-size:10px;letter-spacing:.14em;color:#a9987c}
+font-size:12px;color:#6E779E}
+.footer{margin-top:5px;text-align:left;font-size:10px;letter-spacing:.14em;color:#9AA1C0}
 </style>
 </head>
 <body>

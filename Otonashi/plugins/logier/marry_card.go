@@ -13,28 +13,28 @@ const marryCardTemplate = `<!DOCTYPE html>
 {{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
 body{width:480px;height:640px;padding:24px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
-background:linear-gradient(160deg,#2a1220 0%,#4a1e33 55%,#63304a 100%);color:#fff2e6}
-.card{height:100%;display:flex;flex-direction:column;position:relative;border:1px solid rgba(246,196,214,.45);
-border-radius:22px;padding:24px;background:radial-gradient(circle at 82% 8%,rgba(246,196,214,.2),transparent 55%);
+background:linear-gradient(160deg,#1B1F3B 0%,#262B52 55%,#2F3464 100%);color:#EEF1FF}
+.card{height:100%;display:flex;flex-direction:column;position:relative;border:1px solid rgba(184,179,251,.42);
+border-radius:22px;padding:24px;background:radial-gradient(circle at 82% 8%,rgba(235,185,219,.16),transparent 55%);
 box-shadow:0 18px 40px rgba(0,0,0,.35);overflow:hidden;
---brand-title:#f2dce8;--brand-sub:rgba(242,220,232,.72);--brand-star-filter:brightness(1.12)}
+--brand-title:#E4E7FF;--brand-sub:rgba(228,231,255,.72);--brand-star-filter:brightness(1.12)}
 .card::after{content:"";position:absolute;right:-42px;top:-42px;width:150px;height:150px;border-radius:50%;
-border:1px solid rgba(246,196,214,.25)}
-.header{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;letter-spacing:.16em;color:#e0b6c6}
-.requester{margin-top:16px;font-size:13px;letter-spacing:.06em;color:#d8b3c2}
-.name{margin-top:10px;font-size:30px;font-weight:700;line-height:1.25;color:#fff6f0;
+border:1px solid rgba(235,185,219,.22)}
+.header{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;letter-spacing:.16em;color:#B9AFE0}
+.requester{margin-top:16px;font-size:13px;letter-spacing:.06em;color:#B3B8DC}
+.name{margin-top:10px;font-size:30px;font-weight:700;line-height:1.25;color:#F6F7FF;
 word-break:break-all;overflow-wrap:anywhere}
 .name-long{font-size:18px}
 .name-xlong{font-size:14px}
-.identity{margin-top:10px;font-size:13px;letter-spacing:.05em;color:#f2c9d8}
-.date{margin-top:6px;font-size:12px;letter-spacing:.08em;color:#bfa0b0}
+.identity{margin-top:10px;font-size:13px;letter-spacing:.05em;color:#D9CBF2}
+.date{margin-top:6px;font-size:12px;letter-spacing:.08em;color:#9AA1C6}
 .status{display:inline-block;align-self:flex-start;margin-top:13px;padding:5px 12px;border-radius:999px;font-size:12px;
-background:rgba(246,196,214,.14);border:1px solid rgba(246,196,214,.34);color:#ffdbe8}
-.divider{height:1px;margin:18px 0;background:linear-gradient(90deg,rgba(246,196,214,.65),rgba(246,196,214,.05))}
-.verse{padding:14px 16px;border-left:3px solid rgba(246,196,214,.75);background:rgba(255,255,255,.05);
-border-radius:0 12px 12px 0;font-size:15px;line-height:1.85;color:#ffe9df}
+background:rgba(235,185,219,.14);border:1px solid rgba(235,185,219,.32);color:#FFE3F3}
+.divider{height:1px;margin:18px 0;background:linear-gradient(90deg,rgba(184,179,251,.55),rgba(184,179,251,.05))}
+.verse{padding:14px 16px;border-left:3px solid rgba(235,185,219,.65);background:rgba(255,255,255,.05);
+border-radius:0 12px 12px 0;font-size:15px;line-height:1.85;color:#F3E9FF}
 .spacer{flex:1}
-.footer{font-size:11px;letter-spacing:.12em;color:#a98a9c;text-align:left}
+.footer{font-size:11px;letter-spacing:.12em;color:#8E95BC;text-align:left}
 </style>
 </head>
 <body>

@@ -14,11 +14,11 @@ const fortuneCardTemplate = `<!DOCTYPE html>
 .hero-banner{margin-top:14px;height:354px}
 .hero-banner img{height:100%}
 .hero-banner .hero-tint{background:
-radial-gradient(circle at 12% 18%,rgba(255,243,208,.62) 0 1px,transparent 2px),
-radial-gradient(circle at 26% 34%,rgba(255,243,208,.46) 0 1px,transparent 2px),
-radial-gradient(circle at 82% 20%,rgba(255,243,208,.55) 0 1px,transparent 2px),
-radial-gradient(circle at 92% 58%,rgba(255,243,208,.42) 0 1px,transparent 2px),
-linear-gradient(180deg,rgba(14,9,28,.22) 0%,rgba(14,9,28,.48) 62%,rgba(14,9,28,.68) 100%)}
+radial-gradient(circle at 12% 18%,rgba(220,227,255,.62) 0 1px,transparent 2px),
+radial-gradient(circle at 26% 34%,rgba(220,227,255,.46) 0 1px,transparent 2px),
+radial-gradient(circle at 82% 20%,rgba(220,227,255,.55) 0 1px,transparent 2px),
+radial-gradient(circle at 92% 58%,rgba(220,227,255,.42) 0 1px,transparent 2px),
+linear-gradient(180deg,rgba(10,12,26,.22) 0%,rgba(10,12,26,.48) 62%,rgba(10,12,26,.68) 100%)}
 .hero-caption{position:relative;z-index:2}
 .identity{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-top:16px}
 .name{flex:1;min-width:0;font-size:23px;line-height:1.25;font-weight:700;color:var(--ink);word-break:break-all;overflow-wrap:anywhere}

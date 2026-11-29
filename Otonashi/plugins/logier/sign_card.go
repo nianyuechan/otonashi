@@ -21,7 +21,7 @@ const signCardTemplate = `<!DOCTYPE html>
 .profile-row{display:flex;align-items:center;gap:14px;margin-top:16px;min-height:78px}
 .avatar{width:58px;height:58px;border-radius:50%;flex:0 0 58px;display:flex;align-items:center;justify-content:center;
 background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;font-size:23px;font-weight:700;
-box-shadow:0 0 0 3px var(--accent-soft),0 8px 18px rgba(120,86,52,.16)}
+box-shadow:0 0 0 3px var(--accent-soft),0 8px 18px rgba(100,96,180,.16)}
 img.avatar{display:block;object-fit:cover;box-shadow:0 0 0 3px var(--accent-soft)}
 .user-info{flex:1;min-width:0}
 .user-name-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}

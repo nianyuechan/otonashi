@@ -190,7 +190,7 @@ const helpGeometryExpression = `(() => {
   const content = document.querySelector('.container');
   const groupNodes = Array.from(document.querySelectorAll('.cont-box'));
   const notice = document.querySelector('.notice');
-  const footer = document.querySelector('.copyright');
+  const footer = document.querySelector('.brand-footer');
   const clipped = [];
   const overrun = [];
   for (const [index, node] of Array.from(document.querySelectorAll('.help-title, .help-desc')).entries()) {
