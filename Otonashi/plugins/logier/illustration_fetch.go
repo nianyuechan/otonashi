@@ -32,6 +32,11 @@ var (
 
 type illustrationAllowPrivateKey struct{}
 
+// illustrationBrowserUserAgent mirrors the browser header several random-image
+// endpoints expect. It changes no policy: redirect, peer and size checks still
+// run on the hardened client.
+const illustrationBrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
 // httpDoer is the thin wrapper around the hardened clients so tests can replace
 // it without touching the dial policy in production code.
 //
@@ -80,10 +85,41 @@ func (d *httpDoer) client(allowPrivate bool) *http.Client {
 	return d.public
 }
 
+// get validates the source again and delegates to the hardened client. The
+// caller has already established that the entry is an http(s) URL. Legacy
+// sources keep the original 1 MiB inline budget; illustration_urls uses the
+// larger original budget through download directly.
 func (d *httpDoer) get(ctx context.Context, source string, allowPrivate bool) (Illustration, error) {
 	parsed, err := illustrationURL(source)
 	if err != nil {
 		return Illustration{}, err
+	}
+	data, privateOnly, err := d.download(ctx, source, allowPrivate, illustrationMaxInlineBytes, false, true)
+	if err != nil {
+		return Illustration{}, err
+	}
+	image, err := illustrationValidate(data)
+	if err != nil {
+		return Illustration{}, err
+	}
+	image.Source = parsed.Hostname()
+	image.privateOnly = privateOnly
+	return image, nil
+}
+
+// download is the single hardened GET used by both illustration modes. It
+// records every redirect hop's peer address, rejects non-public peers unless
+// the account opted in, bounds the body before reading and applies the same
+// redirect policy to both modes. requireImageType is reserved for legacy
+// sources; illustration_urls deliberately trusts the decoded bytes because some
+// random-image endpoints return image/octet-stream.
+func (d *httpDoer) download(ctx context.Context, source string, allowPrivate bool, maxBytes int64, acceptWebP, requireImageType bool) ([]byte, bool, error) {
+	parsed, err := illustrationURL(source)
+	if err != nil {
+		return nil, false, err
+	}
+	if maxBytes <= 0 {
+		maxBytes = illustrationMaxInlineBytes
 	}
 	// The peer address is recorded for the cache: a picture downloaded over a
 	// non-public address may only be served to an account that allowed it,
@@ -109,39 +145,44 @@ func (d *httpDoer) get(ctx context.Context, source string, allowPrivate bool) (I
 	ctx = httptrace.WithClientTrace(ctx, trace)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
-		return Illustration{}, fmt.Errorf("%w: build request", errIllustrationUnsupportedSource)
+		return nil, false, fmt.Errorf("%w: build request", errIllustrationUnsupportedSource)
 	}
-	request.Header.Set("Accept", "image/jpeg, image/png, image/gif")
-	request.Header.Set("User-Agent", "Otonashi-logier/illustration")
+	if acceptWebP {
+		request.Header.Set("Accept", "image/jpeg,image/png,image/webp,image/gif;q=0.9")
+		request.Header.Set("User-Agent", illustrationBrowserUserAgent)
+	} else {
+		request.Header.Set("Accept", "image/jpeg, image/png, image/gif")
+		request.Header.Set("User-Agent", "Otonashi-logier/illustration")
+	}
+	if illustrationBilibiliHost(parsed.Hostname()) {
+		request.Header.Set("Referer", "https://www.bilibili.com/")
+	}
 	response, err := d.client(allowPrivate).Do(request)
 	if err != nil {
-		return Illustration{}, err
+		return nil, false, err
 	}
 	defer response.Body.Close()
 
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return Illustration{}, fmt.Errorf("%w: status %d", errIllustrationStatus, response.StatusCode)
+		return nil, false, fmt.Errorf("%w: status %d", errIllustrationStatus, response.StatusCode)
 	}
-	contentType := response.Header.Get("Content-Type")
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err != nil || !illustrationContentTypeAllowed(mediaType) {
-		return Illustration{}, fmt.Errorf("%w: %q", errIllustrationUnsupportedType, illustrationSafeMediaType(mediaType))
+	if requireImageType {
+		contentType := response.Header.Get("Content-Type")
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		if err != nil || !illustrationContentTypeAllowed(mediaType) {
+			return nil, false, fmt.Errorf("%w: %q", errIllustrationUnsupportedType, illustrationSafeMediaType(mediaType))
+		}
 	}
-	if response.ContentLength > illustrationMaxInlineBytes {
-		return Illustration{}, errIllustrationTooLarge
+	if response.ContentLength > maxBytes {
+		return nil, false, errIllustrationTooLarge
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, illustrationMaxInlineBytes+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
 	if err != nil {
-		return Illustration{}, fmt.Errorf("%w: %v", errIllustrationBody, illustrationErrorReason(err))
+		return nil, false, fmt.Errorf("%w: %v", errIllustrationBody, illustrationErrorReason(err))
 	}
-	if len(data) == 0 || len(data) > illustrationMaxInlineBytes {
-		return Illustration{}, errIllustrationTooLarge
+	if len(data) == 0 || int64(len(data)) > maxBytes {
+		return nil, false, errIllustrationTooLarge
 	}
-	image, err := illustrationValidate(data)
-	if err != nil {
-		return Illustration{}, err
-	}
-	image.Source = parsed.Hostname()
 	// A successful response always had at least one connection; treating an
 	// empty trace as private keeps the cache conservative if a future transport
 	// stops reporting peers. Any hop that used a non-public peer taints the
@@ -149,14 +190,25 @@ func (d *httpDoer) get(ctx context.Context, source string, allowPrivate bool) (I
 	peerMu.Lock()
 	observed := append([]net.IP(nil), peers...)
 	peerMu.Unlock()
-	image.privateOnly = len(observed) == 0
-	for _, peer := range observed {
+	return data, illustrationDownloadPrivate(observed), nil
+}
+
+func illustrationDownloadPrivate(peers []net.IP) bool {
+	if len(peers) == 0 {
+		return true
+	}
+	for _, peer := range peers {
 		if !illustrationAddressAllowed(peer, false) {
-			image.privateOnly = true
-			break
+			return true
 		}
 	}
-	return image, nil
+	return false
+}
+
+func illustrationBilibiliHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host == "hdslb.com" || strings.HasSuffix(host, ".hdslb.com") ||
+		host == "bilibili.com" || strings.HasSuffix(host, ".bilibili.com")
 }
 
 func illustrationURL(raw string) (*url.URL, error) {
@@ -191,7 +243,7 @@ func illustrationRedirectPolicy(request *http.Request, via []*http.Request) erro
 
 func illustrationContentTypeAllowed(mediaType string) bool {
 	switch strings.ToLower(mediaType) {
-	case "image/jpeg", "image/jpg", "image/png", "image/gif":
+	case "image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp":
 		return true
 	default:
 		return false

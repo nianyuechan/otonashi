@@ -142,7 +142,23 @@ func (p *signPlugin) Descriptor() sdk.Descriptor {
 
 // Register installs the single check-in rule.
 func (p *signPlugin) Register(router sdk.Router) error {
-	return router.Rule(sdk.Rule{ID: "logier.sign.daily", Event: "message", Pattern: `^#?(今日)?(签到|打卡)$`, Description: "每日签到，生成运势卡片"}, p.handle)
+	if err := router.Rule(sdk.Rule{ID: "logier.sign.daily", Event: "message", Pattern: `^#?(今日)?(签到|打卡)$`, Description: "每日签到，生成运势卡片"}, p.handle); err != nil {
+		return err
+	}
+	return router.Rule(sdk.Rule{
+		ID:          "logier.sign.origin",
+		Event:       "message",
+		Pattern:     originPattern,
+		Description: "查看引用签到卡片使用的背景原图",
+	}, p.handleOrigin)
+}
+
+// handleOrigin is the tail of the two-plugin command chain: jrys yields on a
+// miss, and sign either serves its own receipt or gives the definitive missing
+// message.
+func (p *signPlugin) handleOrigin(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	enabled := c != nil && signEnabled(c.Config)
+	return handleCardOriginCommand(ctx, c, enabled)
 }
 
 func (p *signPlugin) Start(context.Context) error { return nil }
@@ -757,7 +773,10 @@ func (p *signPlugin) replyCard(ctx context.Context, c *sdk.Context, data signCar
 		}
 		outboundBytes, format := signSegmentSize(segment)
 		sendStart := time.Now()
-		_, sendErr := c.Reply(ctx, cardSegments(c.Event, segment)...)
+		result, sendErr := c.Reply(ctx, cardSegments(c.Event, segment)...)
+		if sendErr == nil && result.MessageID > 0 {
+			storeCardOrigin(ctx, c, "sign", result.MessageID, data.Poster)
+		}
 		p.logger.Info("sign card reply",
 			"render_ms", renderMS,
 			"render_bytes", renderBytes,

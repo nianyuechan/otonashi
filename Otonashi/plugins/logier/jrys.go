@@ -185,7 +185,7 @@ func (p *fortunePlugin) Descriptor() sdk.Descriptor {
 	}
 }
 
-// Register installs the draw and redraw rules.
+// Register installs the draw, redraw and origin rules.
 func (p *fortunePlugin) Register(router sdk.Router) error {
 	for _, rule := range []struct {
 		id          string
@@ -203,7 +203,20 @@ func (p *fortunePlugin) Register(router sdk.Router) error {
 			return err
 		}
 	}
-	return nil
+	return router.Rule(sdk.Rule{
+		ID:          "logier.jrys.origin",
+		Event:       "message",
+		Pattern:     originPattern,
+		Description: "查看引用运势卡片使用的背景原图",
+	}, p.handleOrigin)
+}
+
+// handleOrigin answers only when this plugin has its own receipt. If the quoted
+// card belongs to the later sign plugin, Next lets that plugin resolve its own
+// store without either plugin reading the other's keys.
+func (p *fortunePlugin) handleOrigin(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	enabled := c != nil && fortuneEnabled(c.Config)
+	return handleCardOriginCommand(ctx, c, enabled)
 }
 
 func (p *fortunePlugin) Start(context.Context) error { return nil }
@@ -404,7 +417,10 @@ func (p *fortunePlugin) replyCard(ctx context.Context, c *sdk.Context, data fort
 		if err != nil {
 			return p.replyText(ctx, c, fortuneText(data, outcome.Text))
 		}
-		_, err = c.Reply(ctx, cardSegments(c.Event, segment)...)
+		result, err := c.Reply(ctx, cardSegments(c.Event, segment)...)
+		if err == nil && result.MessageID > 0 {
+			storeCardOrigin(ctx, c, "fortune", result.MessageID, data.Poster)
+		}
 		return sdk.Stop, err
 	}
 	return p.replyText(ctx, c, fortuneText(data, outcome.Text))

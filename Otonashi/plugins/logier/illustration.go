@@ -41,8 +41,9 @@ import (
 	"fmt"
 	"html/template"
 	"image"
+	"image/color"
 	_ "image/gif"
-	_ "image/jpeg"
+	"image/jpeg"
 	_ "image/png"
 	"io"
 	"log/slog"
@@ -57,6 +58,7 @@ import (
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+	"golang.org/x/image/draw"
 )
 
 const (
@@ -70,6 +72,10 @@ const (
 	// sdk.MaxRenderImageBytes on purpose: that budget covers a sent image,
 	// while this one is embedded in an HTML document.
 	illustrationMaxInlineBytes = 1 << 20
+	// illustrationOriginalMaxBytes bounds the unscaled bytes retained for
+	// #查看原图. It matches the SDK send budget: a larger source is transcoded or
+	// progressively reduced before it enters the message record.
+	illustrationOriginalMaxBytes = sdk.MaxRenderImageBytes
 	// cardPosterArtWidth is the paper width after the 14 px sheet gutter on both
 	// sides. A wide poster foreground sizes itself from this width so the mask
 	// feather ends exactly at the rendered picture edge.
@@ -94,9 +100,11 @@ const (
 	illustrationLocalCachePaths = 8
 	illustrationLocalCacheBytes = 24 << 20
 	// illustrationCacheEntries and illustrationCacheBytes bound the validated
-	// remote-image cache (the random rotation pool).
+	// remote-image cache (the random rotation pool). The byte budget counts the
+	// card JPEG and the retained original together, so a full-resolution entry
+	// cannot silently double the process footprint.
 	illustrationCacheEntries     = 8
-	illustrationCacheBytes       = 16 << 20
+	illustrationCacheBytes       = 32 << 20
 	illustrationCacheSourceLimit = 8
 	// illustrationCacheTTL keeps a downloaded picture valid for a short while.
 	// Once it expires the source is consulted again.
@@ -137,8 +145,9 @@ const (
 	// avoid a same-day repeat without retaining user identifiers indefinitely.
 	illustrationLastTTL = 7 * 24 * time.Hour
 	// illustrationRemoteMaxWidth is the hero width used when a remote source is
-	// resized through pluginkit before it becomes an inline JPEG.
-	illustrationRemoteMaxWidth = 640
+	// resized through pluginkit before it becomes an inline JPEG. It matches the
+	// 700 px poster so the card never upscales the downloaded picture.
+	illustrationRemoteMaxWidth = 700
 )
 
 var (
@@ -161,12 +170,19 @@ var (
 	errIllustrationUnavailable = errors.New("logier.illustration: no real picture available")
 )
 
-// Illustration is one validated card picture.
+// Illustration is one validated card picture. Data is the inline, card-sized
+// JPEG or source image. Original keeps the unscaled bytes used by #查看原图 when
+// the source was a remote illustration; local material falls back to Data.
 type Illustration struct {
 	Data   []byte
 	MIME   string
 	Width  int
 	Height int
+	// Original is the unscaled image payload retained for #查看原图. It is always
+	// a JPEG, PNG or GIF and never exceeds sdk.MaxRenderImageBytes. When it is
+	// nil, OriginalImage falls back to Data.
+	Original     []byte
+	OriginalMIME string
 	// ID is a stable, non-user-visible identifier used only to avoid repeating
 	// the same picture for one account+user. It is the content hash for local and
 	// remote material.
@@ -187,6 +203,19 @@ func (i Illustration) DataURI() string {
 		return ""
 	}
 	return "data:" + i.MIME + ";base64," + base64.StdEncoding.EncodeToString(i.Data)
+}
+
+// OriginalImage returns the unscaled payload and its MIME type. Older local and
+// legacy-remote entries only carry Data; that data is already the validated
+// source image, so it remains a valid original.
+func (i Illustration) OriginalImage() ([]byte, string) {
+	if len(i.Original) > 0 {
+		return i.Original, i.OriginalMIME
+	}
+	if len(i.Data) > 0 {
+		return i.Data, i.MIME
+	}
+	return nil, ""
 }
 
 // IllustrationRequest identifies the card asking for a picture. AccountID and
@@ -381,6 +410,10 @@ type CardPoster struct {
 	Class     string
 	CSS       template.CSS
 	ArtHeight int
+	// Original and OriginalMIME are the unscaled payload behind this poster.
+	// They never enter the HTML; replyCard uses them for the #查看原图 receipt.
+	Original     []byte
+	OriginalMIME string
 }
 
 // IllustrationJPEGPoster resolves a picture at the full poster width and
@@ -393,6 +426,7 @@ func IllustrationJPEGPoster(ctx context.Context, provider IllustrationProvider, 
 	if len(image.Data) == 0 {
 		return CardPoster{}
 	}
+	original, originalMIME := image.OriginalImage()
 	uri := image.DataURI()
 	if encoded, err := pluginkit.ImageDataURI(image.Data, maxWidth); err == nil {
 		uri = encoded
@@ -410,10 +444,12 @@ func IllustrationJPEGPoster(ctx context.Context, provider IllustrationProvider, 
 		}
 	}
 	return CardPoster{
-		URL:       template.URL(uri),
-		Class:     class,
-		CSS:       template.CSS(fmt.Sprintf(".poster{--poster:url(%q)}", uri)),
-		ArtHeight: artHeight,
+		URL:          template.URL(uri),
+		Class:        class,
+		CSS:          template.CSS(fmt.Sprintf(".poster{--poster:url(%q)}", uri)),
+		ArtHeight:    artHeight,
+		Original:     original,
+		OriginalMIME: originalMIME,
 	}
 }
 
@@ -577,19 +613,30 @@ func (p *illustrationProvider) fetch(ctx context.Context, source string, allowPr
 	return p.client.get(ctx, source, allowPrivate)
 }
 
-// fetchWithPluginkit handles illustration_urls: the shared pluginkit image
-// pipeline downloads, scales to the 640 px hero width and encodes JPEG, while
-// the caller's hardened client keeps the same private-address policy and
-// redirect limit as the legacy sources path.
+// fetchWithPluginkit handles illustration_urls: the shared pluginkit header
+// policy and the caller's hardened client download the original picture once,
+// under the same private-address policy and redirect limit as the legacy
+// sources path. The card receives a 700 px JPEG; the unscaled bytes stay on the
+// same Illustration for the #查看原图 receipt, so a random-image URL is never
+// requested a second time.
 func (p *illustrationProvider) fetchWithPluginkit(ctx context.Context, source string, allowPrivate bool) (Illustration, error) {
 	if !isIllustrationRemoteSource(source) {
 		return Illustration{}, errIllustrationUnsupportedSource
 	}
-	// The hardened dialer reads the policy from the context, not from the
-	// client instance; the private client alone is not enough to allow a
-	// loopback fixture or a configured intranet source.
-	ctx = context.WithValue(ctx, illustrationAllowPrivateKey{}, allowPrivate)
-	uri, err := pluginkit.CoverDataURI(ctx, p.client.client(allowPrivate), source, illustrationRemoteMaxWidth)
+	// download owns the allow-private context value and the connection trace.
+	raw, privateOnly, err := p.client.download(ctx, source, allowPrivate, illustrationOriginalMaxBytes, true, false)
+	if err != nil {
+		return Illustration{}, err
+	}
+	validated, err := illustrationValidate(raw)
+	if err != nil {
+		return Illustration{}, err
+	}
+	original, originalMIME, err := illustrationOriginalBytes(validated)
+	if err != nil {
+		return Illustration{}, err
+	}
+	uri, err := pluginkit.ImageDataURI(original, illustrationRemoteMaxWidth)
 	if err != nil {
 		return Illustration{}, err
 	}
@@ -598,29 +645,79 @@ func (p *illustrationProvider) fetchWithPluginkit(ctx context.Context, source st
 		return Illustration{}, errIllustrationUnsupportedType
 	}
 	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(uri, prefix))
-	if err != nil || len(data) == 0 {
+	if err != nil || len(data) == 0 || len(data) > illustrationMaxInlineBytes {
 		return Illustration{}, errIllustrationInvalid
-	}
-	if len(data) > illustrationMaxInlineBytes {
-		return Illustration{}, errIllustrationTooLarge
-	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return Illustration{}, errIllustrationInvalid
-	}
-	mime, ok := illustrationMIME(format)
-	if !ok {
-		return Illustration{}, errIllustrationUnsupportedType
 	}
 	return Illustration{
-		Data:        data,
-		MIME:        mime,
-		Width:       config.Width,
-		Height:      config.Height,
-		ID:          illustrationKey(data),
-		Source:      illustrationSourceLabel(source),
-		privateOnly: allowPrivate,
+		Data:         data,
+		MIME:         "image/jpeg",
+		Width:        validated.Width,
+		Height:       validated.Height,
+		Original:     original,
+		OriginalMIME: originalMIME,
+		ID:           illustrationKey(original),
+		Source:       illustrationSourceLabel(source),
+		privateOnly:  privateOnly,
 	}, nil
+}
+
+// illustrationOriginalBytes returns the unscaled payload accepted by the image
+// message path. JPEG, PNG and GIF bytes are kept verbatim when they fit the SDK
+// budget. WebP is decoded and re-encoded because OneBot displays it
+// inconsistently; anything over the budget follows the same safe JPEG path.
+func illustrationOriginalBytes(validated Illustration) ([]byte, string, error) {
+	if len(validated.Data) == 0 {
+		return nil, "", errIllustrationInvalid
+	}
+	if validated.MIME != "image/webp" && len(validated.Data) <= illustrationOriginalMaxBytes {
+		return validated.Data, validated.MIME, nil
+	}
+	source, _, err := image.Decode(bytes.NewReader(validated.Data))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: unreadable original", errIllustrationInvalid)
+	}
+	return encodeIllustrationJPEGWithin(source, illustrationOriginalMaxBytes)
+}
+
+// encodeIllustrationJPEGWithin preserves the full frame while stepping quality
+// and, only if necessary, proportional dimensions until the payload fits. The
+// white flattening keeps transparent WebP/PNG material from turning black in
+// JPEG.
+func encodeIllustrationJPEGWithin(source image.Image, maxBytes int) ([]byte, string, error) {
+	current := flattenIllustrationOnWhite(source)
+	for {
+		for _, quality := range []int{92, 88, 84, 78, 72, 64, 56} {
+			var buffer bytes.Buffer
+			if err := jpeg.Encode(&buffer, current, &jpeg.Options{Quality: quality}); err != nil {
+				return nil, "", fmt.Errorf("%w: encode original", errIllustrationInvalid)
+			}
+			if buffer.Len() <= maxBytes {
+				return buffer.Bytes(), "image/jpeg", nil
+			}
+		}
+		if current.Bounds().Dx() <= 64 || current.Bounds().Dy() <= 64 {
+			break
+		}
+		current = scaleIllustration(current, 0.8)
+	}
+	return nil, "", errIllustrationTooLarge
+}
+
+func flattenIllustrationOnWhite(source image.Image) *image.NRGBA {
+	bounds := source.Bounds()
+	target := image.NewNRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	draw.Draw(target, target.Bounds(), &image.Uniform{C: color.White}, image.Point{}, draw.Src)
+	draw.Draw(target, target.Bounds(), source, bounds.Min, draw.Over)
+	return target
+}
+
+func scaleIllustration(source image.Image, factor float64) *image.NRGBA {
+	bounds := source.Bounds()
+	width := max(1, int(math.Round(float64(bounds.Dx())*factor)))
+	height := max(1, int(math.Round(float64(bounds.Dy())*factor)))
+	target := image.NewNRGBA(image.Rect(0, 0, width, height))
+	draw.CatmullRom.Scale(target, target.Bounds(), source, bounds, draw.Src, nil)
+	return target
 }
 
 func (p *illustrationProvider) pick(n int) int {
@@ -1133,12 +1230,17 @@ func illustrationKey(data []byte) string {
 }
 
 // add stores one validated picture and merges its provenance with any existing
-// entry for the same bytes.
+// entry for the same bytes. The byte accounting includes the retained original,
+// not only the card JPEG, so the LRU budget tracks the real memory footprint.
 func (c *illustrationCache) add(image Illustration, sourceKey string) {
 	if len(image.Data) == 0 || len(image.Data) > illustrationMaxInlineBytes || sourceKey == "" {
 		return
 	}
-	key := illustrationKey(image.Data)
+	key := illustrationID(image)
+	if key == "" {
+		key = illustrationKey(image.Data)
+	}
+	retained := int64(len(image.Data)) + int64(len(image.Original))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
@@ -1154,7 +1256,7 @@ func (c *illustrationCache) add(image Illustration, sourceKey string) {
 		sources:     map[string]bool{sourceKey: image.privateOnly},
 		sourceOrder: []string{sourceKey},
 		expires:     now.Add(c.ttl),
-		bytes:       int64(len(image.Data)),
+		bytes:       retained,
 	}
 	c.entries[key] = entry
 	c.index.add(key)
