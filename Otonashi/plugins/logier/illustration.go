@@ -13,8 +13,9 @@ package logier
 // available the provider returns an empty Illustration and the card renders only
 // its theme gradient and journal frame. The provider never downloads unless a
 // remote source is configured and explicitly enabled, so the default build stays
-// fully offline. Remote images are validated with the same byte, side, pixel and
-// decode limits as the emoji library and are passed to go-render as inline data
+// fully offline. Remote images are validated with the illustration byte,
+// side, pixel and decode budget (8192 side / 16M pixels, 1 MiB inline body) and
+// are passed to go-render as inline data
 // URIs; the renderer never needs network egress.
 //
 // Two 2026-11-18 review findings shape the remote path:
@@ -35,6 +36,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,7 +44,7 @@ import (
 	"html/template"
 	"image"
 	"image/color"
-	_ "image/gif"
+	"image/gif"
 	"image/jpeg"
 	_ "image/png"
 	"io"
@@ -148,16 +150,28 @@ const (
 	// resized through pluginkit before it becomes an inline JPEG. It matches the
 	// 700 px poster so the card never upscales the downloaded picture.
 	illustrationRemoteMaxWidth = 700
+	// illustrationMaxSide and illustrationMaxPixels are the card-illustration
+	// budgets. They must not reuse the stricter emoji limits: real photo
+	// endpoints can return 8-11M pixel WebP files that are safe to decode, while
+	// emoji output keeps its 4096/8Mi contract unchanged.
+	illustrationMaxSide   = 8192
+	illustrationMaxPixels = 16_000_000
+	illustrationMaxFrames = 64
 )
 
 var (
-	// errIllustrationInvalid marks every image rejected by the shared validator.
+	// errIllustrationInvalid marks a malformed or non-image body. Dimension
+	// overruns use errIllustrationDimensions so logs can distinguish them.
 	errIllustrationInvalid = fmt.Errorf("%w: illustration", errEmojiImageInvalid)
 	// errIllustrationBlockedAddress marks a host resolved to a local, private,
 	// link-local or otherwise non-public address.
 	errIllustrationBlockedAddress = errors.New("logier.illustration: blocked address")
 	// errIllustrationTooLarge marks a response or file over the inline budget.
 	errIllustrationTooLarge = errors.New("logier.illustration: image too large")
+	// errIllustrationDimensions marks an image whose side or pixel count exceeds
+	// the illustration budget. It is deliberately separate from a malformed body
+	// so logs can distinguish "too many pixels" from "not an image".
+	errIllustrationDimensions = errors.New("logier.illustration: image dimensions exceed budget")
 	// errIllustrationUnsupportedType marks a non-image content type.
 	errIllustrationUnsupportedType = errors.New("logier.illustration: unsupported content type")
 	// errIllustrationTooManyRedirects marks a redirect chain over the limit.
@@ -938,6 +952,8 @@ func illustrationErrorReason(err error) string {
 	switch {
 	case errors.Is(err, errIllustrationBlockedAddress):
 		return "blocked address"
+	case errors.Is(err, errIllustrationDimensions):
+		return "dimensions over budget"
 	case errors.Is(err, errIllustrationTooLarge):
 		return "too large"
 	case errors.Is(err, errIllustrationUnsupportedType):
@@ -1559,8 +1575,8 @@ func (c *illustrationLocalCache) size() (paths int, bytes int64) {
 }
 
 // loadIllustrationPath reads one configured file or directory. Symlinks are
-// skipped, traversal is depth-bounded, and every image goes through the same
-// validator as an emoji, with the stricter inline byte budget applied.
+// skipped, traversal is depth-bounded, and every image goes through the
+// illustration validator with the stricter inline byte budget applied.
 func loadIllustrationPath(path string) ([]Illustration, error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -1654,11 +1670,13 @@ func loadIllustrationFile(path string) (Illustration, error) {
 }
 
 // illustrationValidate is the single validation point for local files, cached
-// downloads and fresh downloads. It reuses the emoji validator (full decode,
-// 4096 side, 8 Mi pixels, GIF frame budget) and only then reads the dimensions.
+// downloads and fresh downloads. It uses the illustration-specific side/pixel
+// budget and still performs a full decode; emojiImageValidateBytes keeps its
+// stricter 4096/8Mi contract for emoji output and is intentionally not called
+// here.
 func illustrationValidate(data []byte) (Illustration, error) {
-	if err := emojiImageValidateBytes(data); err != nil {
-		return Illustration{}, fmt.Errorf("%w: %v", errIllustrationInvalid, err)
+	if err := illustrationImageValidateBytes(data); err != nil {
+		return Illustration{}, err
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -1669,6 +1687,131 @@ func illustrationValidate(data []byte) (Illustration, error) {
 		return Illustration{}, errIllustrationUnsupportedType
 	}
 	return Illustration{Data: data, MIME: mime, Width: config.Width, Height: config.Height, ID: illustrationKey(data)}, nil
+}
+
+// illustrationImageValidateBytes is the illustration counterpart of the emoji
+// validator. The byte, redirect and MIME policies are unchanged; only the
+// dimension budget differs (8192 side / 16M pixels). It still decodes every
+// accepted image fully, and walks GIF blocks before gif.DecodeAll allocates
+// frames.
+func illustrationImageValidateBytes(data []byte) error {
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("%w: unreadable image header", errIllustrationInvalid)
+	}
+	if config.Width <= 0 || config.Height <= 0 {
+		return fmt.Errorf("%w: invalid image dimensions", errIllustrationInvalid)
+	}
+	if config.Width > illustrationMaxSide || config.Height > illustrationMaxSide {
+		return fmt.Errorf("%w: image side exceeds %d", errIllustrationDimensions, illustrationMaxSide)
+	}
+	if int64(config.Width)*int64(config.Height) > illustrationMaxPixels {
+		return fmt.Errorf("%w: image pixels exceed %d", errIllustrationDimensions, illustrationMaxPixels)
+	}
+	switch format {
+	case "gif":
+		if err := illustrationValidateGIFStructure(data); err != nil {
+			return err
+		}
+		frames, err := gif.DecodeAll(bytes.NewReader(data))
+		if err != nil {
+			return fmt.Errorf("%w: corrupt gif", errIllustrationInvalid)
+		}
+		if len(frames.Image) == 0 {
+			return fmt.Errorf("%w: gif has no frames", errIllustrationInvalid)
+		}
+		return nil
+	case "png", "jpeg", "webp":
+		if _, _, err := image.Decode(bytes.NewReader(data)); err != nil {
+			return fmt.Errorf("%w: corrupt %s", errIllustrationInvalid, format)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: unsupported format %q", errIllustrationInvalid, format)
+	}
+}
+
+// illustrationValidateGIFStructure mirrors the emoji block walk with the
+// illustration budget. Structure damage is an invalid body; frame count, frame
+// side and aggregate pixels are dimension-budget failures so logs can tell them
+// apart.
+func illustrationValidateGIFStructure(data []byte) error {
+	const headerLength = 13 // 6-byte signature + 7-byte logical screen descriptor
+	if len(data) < headerLength {
+		return fmt.Errorf("%w: truncated gif header", errIllustrationInvalid)
+	}
+	if signature := string(data[:6]); signature != "GIF87a" && signature != "GIF89a" {
+		return fmt.Errorf("%w: invalid gif signature", errIllustrationInvalid)
+	}
+	packed := data[10] // logical screen descriptor flags
+	pos := headerLength
+	if packed&0x80 != 0 {
+		pos += 3 * (1 << ((packed & 0x07) + 1))
+		if pos > len(data) {
+			return fmt.Errorf("%w: truncated gif color table", errIllustrationInvalid)
+		}
+	}
+	frames := 0
+	totalPixels := 0
+	for {
+		if pos >= len(data) {
+			return fmt.Errorf("%w: gif has no trailer", errIllustrationInvalid)
+		}
+		switch data[pos] {
+		case 0x3B: // trailer
+			if frames == 0 {
+				return fmt.Errorf("%w: gif has no frames", errIllustrationInvalid)
+			}
+			return nil
+		case 0x21: // extension introducer: label + sub-block chain
+			pos++
+			if pos >= len(data) {
+				return fmt.Errorf("%w: truncated gif extension", errIllustrationInvalid)
+			}
+			pos++ // extension label
+			next, ok := emojiImageSkipGIFSubBlocks(data, pos)
+			if !ok {
+				return fmt.Errorf("%w: truncated gif extension data", errIllustrationInvalid)
+			}
+			pos = next
+		case 0x2C: // image descriptor: 9 bytes + optional table + LZW data
+			if pos+10 > len(data) {
+				return fmt.Errorf("%w: truncated gif image descriptor", errIllustrationInvalid)
+			}
+			width := int(binary.LittleEndian.Uint16(data[pos+5 : pos+7]))
+			height := int(binary.LittleEndian.Uint16(data[pos+7 : pos+9]))
+			imagePacked := data[pos+9]
+			pos += 10
+			if imagePacked&0x80 != 0 {
+				pos += 3 * (1 << ((imagePacked & 0x07) + 1))
+				if pos > len(data) {
+					return fmt.Errorf("%w: truncated gif local color table", errIllustrationInvalid)
+				}
+			}
+			if pos >= len(data) {
+				return fmt.Errorf("%w: truncated gif image data", errIllustrationInvalid)
+			}
+			pos++ // LZW minimum code size
+			next, ok := emojiImageSkipGIFSubBlocks(data, pos)
+			if !ok {
+				return fmt.Errorf("%w: truncated gif image data", errIllustrationInvalid)
+			}
+			pos = next
+			frames++
+			if frames > illustrationMaxFrames {
+				return fmt.Errorf("%w: gif exceeds %d frames", errIllustrationDimensions, illustrationMaxFrames)
+			}
+			if width > illustrationMaxSide || height > illustrationMaxSide {
+				return fmt.Errorf("%w: gif frame side exceeds %d", errIllustrationDimensions, illustrationMaxSide)
+			}
+			totalPixels += width * height
+			if totalPixels > illustrationMaxPixels {
+				return fmt.Errorf("%w: gif frames exceed %d pixels", errIllustrationDimensions, illustrationMaxPixels)
+			}
+		default:
+			return fmt.Errorf("%w: unknown gif block 0x%02x", errIllustrationInvalid, data[pos])
+		}
+	}
 }
 
 func illustrationMIME(format string) (string, bool) {

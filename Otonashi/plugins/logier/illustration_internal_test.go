@@ -163,6 +163,21 @@ func illustrationPNG(t *testing.T, width, height int, fill color.RGBA) []byte {
 	return buffer.Bytes()
 }
 
+// illustrationGrayPNG keeps large dimension fixtures cheap: a solid Gray PNG
+// decodes to one byte per pixel and still exercises the full-decode path.
+func illustrationGrayPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	img := image.NewGray(image.Rect(0, 0, width, height))
+	for i := range img.Pix {
+		img.Pix[i] = 0x80
+	}
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, img); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
 // illustrationDefaultFixture is an explicit, real PNG supplied by a test
 // embedding. It stands in only for a host-provided default; production has no
 // self-drawn SVG fallback.
@@ -665,6 +680,43 @@ func TestIllustrationOversizeBodyIsRejected(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("hits = %d", hits.Load())
+	}
+}
+
+func TestIllustrationDimensionBudgetIsIndependentFromEmoji(t *testing.T) {
+	// 4000x3000 = 12M pixels: above emoji's 8Mi and below the illustration 16M
+	// budget. The fixture must pass the illustration validator and still be
+	// rejected by the emoji validator.
+	twelveMillion := illustrationGrayPNG(t, 4000, 3000)
+	validated, err := illustrationValidate(twelveMillion)
+	if err != nil {
+		t.Fatalf("illustration validator rejected a 12M-pixel PNG: %v", err)
+	}
+	if validated.Width != 4000 || validated.Height != 3000 || validated.MIME != "image/png" {
+		t.Fatalf("validated fixture = %dx%d %s", validated.Width, validated.Height, validated.MIME)
+	}
+	if err := emojiImageValidateBytes(twelveMillion); err == nil {
+		t.Fatal("emoji validator accepted a 12M-pixel PNG; its 8Mi contract must stay unchanged")
+	}
+
+	// 4200x4000 = 16.8M pixels: over the illustration budget, rejected before a
+	// full decode.
+	overBudget := illustrationGrayPNG(t, 4200, 4000)
+	if _, err := illustrationValidate(overBudget); err == nil {
+		t.Fatal("illustration validator accepted a 16.8M-pixel PNG")
+	} else if !errors.Is(err, errIllustrationDimensions) {
+		t.Fatalf("over-budget error = %v, want errIllustrationDimensions", err)
+	} else if reason := illustrationErrorReason(err); reason != "dimensions over budget" {
+		t.Fatalf("over-budget reason = %q", reason)
+	}
+
+	htmlBody := []byte("<html>not an image</html>")
+	if _, err := illustrationValidate(htmlBody); err == nil {
+		t.Fatal("illustration validator accepted an HTML body")
+	} else if !errors.Is(err, errIllustrationInvalid) || errors.Is(err, errIllustrationDimensions) {
+		t.Fatalf("HTML body error = %v, want invalid image, not dimensions", err)
+	} else if reason := illustrationErrorReason(err); reason != "invalid image" {
+		t.Fatalf("HTML body reason = %q", reason)
 	}
 }
 
