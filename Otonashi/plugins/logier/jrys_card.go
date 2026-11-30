@@ -61,6 +61,8 @@ border:1px solid rgba(148,166,255,.40);color:#DCE2FF;font-size:11.5px;line-heigh
 .fortune-stats{margin-top:18px;grid-template-columns:1fr 1fr;gap:12px}
 .fortune-stats .stat-card{min-height:84px;padding:15px 16px;display:flex;flex-direction:column;justify-content:space-between;
 background:rgba(255,255,255,.065);border-color:rgba(148,166,255,.24)}
+.fortune-stats .stat-card:first-child{justify-content:center}
+.fortune-stats .stat-card:last-child{justify-content:center}
 .level{font-size:34px;line-height:1.05;font-weight:780;letter-spacing:.08em;color:var(--accent-ink);white-space:nowrap}
 .stars{font-size:22px;line-height:1.25;letter-spacing:.12em;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .luck-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
@@ -97,7 +99,7 @@ background:rgba(255,255,255,.045);border-color:rgba(148,166,255,.24)}
         <div class="status">{{.Status}}</div>
       </div>
       <div class="stat-grid fortune-stats">
-        <div class="stat-card"><div class="level">{{.Level}}</div><span class="stat-label">今日运势</span></div>
+        <div class="stat-card"><div class="level">{{.Level}}</div></div>
         <div class="stat-card"><div class="stars">{{.Stars}}</div><span class="stat-label">幸运星级</span></div>
       </div>
       <div class="luck-row">

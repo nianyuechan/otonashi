@@ -260,6 +260,23 @@ func (p *Plugin) handleHelp(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	if c == nil || c.Event == nil {
 		return sdk.Next, nil
 	}
+	// The text menu is a fallback, not a second answer. If any other running
+	// plugin claims the same command, let that owner render it; with no other
+	// owner the built-in text catalogue remains available.
+	if c.Commands != nil {
+		var text strings.Builder
+		for _, segment := range c.Event.Message {
+			if segment.Type != "text" {
+				continue
+			}
+			if value, ok := segment.Data["text"].(string); ok {
+				text.WriteString(value)
+			}
+		}
+		if c.Commands.ClaimsText(text.String()) {
+			return sdk.Next, nil
+		}
+	}
 	if p.help == nil {
 		_, err := c.Reply(ctx, sdk.Text("帮助目录暂不可用。"))
 		return sdk.Stop, err

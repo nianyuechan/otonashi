@@ -1,9 +1,11 @@
 package logier
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
@@ -94,6 +96,93 @@ func TestHelpTruncatesAndEscapes(t *testing.T) {
 	}
 	if strings.Contains(html, `<b>&"`) || !strings.Contains(html, "&lt;b&gt;&amp;") {
 		t.Fatalf("template did not escape the title")
+	}
+}
+
+func TestHelpTemplateUsesA2SingleColumnLayout(t *testing.T) {
+	for _, want := range []string{
+		"width:700px",
+		"min-height:calc(100vh - 48px)",
+		"color:#B9AFE0",
+		"margin-bottom:10px",
+		"grid-template-columns:2px minmax(0,1fr)",
+		"grid-template-columns:32px minmax(0,1fr)",
+		"height:52px",
+		"width:32px;height:32px",
+		"font-size:14px;line-height:18px;font-weight:700",
+		"font-size:12px;line-height:16px",
+		"white-space:nowrap;text-overflow:ellipsis",
+	} {
+		if !strings.Contains(helpTemplate, want) {
+			t.Fatalf("A2 help template misses %q", want)
+		}
+	}
+	for _, stale := range []string{"grid-template-columns:repeat(3", ".help-table .td:empty", "display:-webkit-box"} {
+		if strings.Contains(helpTemplate, stale) {
+			t.Fatalf("old grid or multi-line clamp remains in the A2 template: %q", stale)
+		}
+	}
+}
+
+func TestHelpTemplateUsesMysticPosterFrame(t *testing.T) {
+	for _, want := range []string{
+		"body{position:relative;width:700px;min-height:100vh;padding:24px",
+		"background-color:#1B1F3B;background-image:linear-gradient(160deg,rgba(27,31,59,.74) 0%,rgba(38,43,82,.70) 55%,rgba(47,52,100,.68) 100%),{{.BackgroundCSS}};background-size:auto,cover;background-position:center,center;background-repeat:no-repeat;color:#EEF1FF",
+		"body::after{content:\"\";position:absolute;inset:0;z-index:20;pointer-events:none;box-shadow:inset 0 0 0 8px #FFFFFF}",
+		".container{position:relative;width:100%;min-height:calc(100vh - 48px);display:flex;flex-direction:column;border:1px solid rgba(184,179,251,.42);border-radius:22px;padding:24px;background:radial-gradient(circle at 82% 8%,rgba(235,185,219,.16),transparent 55%);box-shadow:0 18px 40px rgba(0,0,0,.35);overflow:hidden",
+		"--brand-title:#E4E7FF;--brand-sub:rgba(228,231,255,.72);--brand-star-filter:brightness(1.12)",
+		".container::after{content:\"\";position:absolute;right:-42px;top:-42px;width:150px;height:150px;border-radius:50%;border:1px solid rgba(235,185,219,.22);pointer-events:none}",
+		".panel{position:relative;z-index:1;flex:1;display:flex;flex-direction:column}",
+		"color:#F3E9FF",
+		"color:#B3B8DC",
+		"background:rgba(235,185,219,.14);border:1px solid rgba(235,185,219,.32);color:#FFE3F3",
+	} {
+		if !strings.Contains(helpTemplate, want) {
+			t.Fatalf("mystic poster help template misses %q", want)
+		}
+	}
+	for _, stale := range []string{".hero{", `<div class="hero"`, "{{.IllustrationCSS}}", "backdrop-filter"} {
+		if strings.Contains(helpTemplate, stale) {
+			t.Fatalf("old illustration or frosted-light layer remains: %q", stale)
+		}
+	}
+}
+
+type helpPosterStubProvider struct{ calls int }
+
+func (p *helpPosterStubProvider) Illustration(context.Context, IllustrationRequest) (Illustration, error) {
+	p.calls++
+	return Illustration{Data: helpMainPNG, MIME: "image/png", Width: 825, Height: 1167}, nil
+}
+
+func TestHelpHeroCacheReusesValidatedCover(t *testing.T) {
+	provider := &helpPosterStubProvider{}
+	cache := newHelpHeroCache(provider, func() time.Time { return time.Unix(1800, 0) }, nil)
+	first := cache.dataURI(context.Background(), 10, 100)
+	second := cache.dataURI(context.Background(), 10, 100)
+	if first == helpMainDataURI || first != second {
+		t.Fatal("main and subordinate cards did not share the validated cover")
+	}
+	if provider.calls != 1 {
+		t.Fatalf("illustration provider calls = %d, want 1", provider.calls)
+	}
+}
+
+func TestMainHelpTemplateUsesThreePluginEntries(t *testing.T) {
+	for _, want := range []string{".plugin-entry", "height:50px", ".main-section-title", ".plugin-name", ".plugin-command", ".plugin-desc", ".plugin-count", ".plugin-bottom", "border-radius:999px"} {
+		if !strings.Contains(helpTemplate, want) {
+			t.Fatalf("main help template misses %q", want)
+		}
+	}
+}
+
+func TestHelpIconSpriteUses32pxCells(t *testing.T) {
+	item := helpCardItem{Icon: 83}
+	if got, want := item.IconX(), 64; got != want {
+		t.Fatalf("icon 83 X = %d, want %d", got, want)
+	}
+	if got, want := item.IconY(), 256; got != want {
+		t.Fatalf("icon 83 Y = %d, want %d", got, want)
 	}
 }
 
@@ -264,7 +353,7 @@ func TestHelpPaginationBoundsAndCoverage(t *testing.T) {
 		}
 		rows := 0
 		for _, group := range page.Groups {
-			rows += (len(group.Items) + 2) / 3
+			rows += len(group.Items)
 			if len(group.Items) > maxHelpItemsPerRoom {
 				t.Fatalf("page %d group has %d items", pageIndex+1, len(group.Items))
 			}
@@ -303,8 +392,9 @@ func TestHelpPaginationBoundsAndCoverage(t *testing.T) {
 
 // TestHelpDefaultCatalogStaysOneBoundedPage pins the shipped default menu: a
 // build with no operator library cannot serve a custom image command, so that
-// entry is hidden and the menu keeps its single 1278 px page. The variant with a
-// usable custom command is bounded separately below.
+// entry is hidden and the content-sized menu keeps its single 1356 px page:
+// 274 px chrome + 17*52 px rows + 5*30 px group headings + 4*12 px gaps.
+// The variant with a usable custom command is bounded separately below.
 func TestHelpDefaultCatalogStaysOneBoundedPage(t *testing.T) {
 	active := realDefaultPluginSet()
 	// A default build has no library, so the custom command slice has no usable
@@ -314,8 +404,8 @@ func TestHelpDefaultCatalogStaysOneBoundedPage(t *testing.T) {
 	if len(pages) != 1 {
 		t.Fatalf("default catalogue produced %d pages", len(pages))
 	}
-	if pages[0].Height != 1278 {
-		t.Fatalf("default card height = %d, want 1278", pages[0].Height)
+	if pages[0].Height != 1356 {
+		t.Fatalf("default card height = %d, want 1356", pages[0].Height)
 	}
 	if len(pages[0].Groups) != 5 {
 		t.Fatalf("default groups = %d, want 5", len(pages[0].Groups))
@@ -330,13 +420,16 @@ func TestHelpDefaultCatalogStaysOneBoundedPage(t *testing.T) {
 }
 
 // TestHelpCustomAPIEntryKeepsPagesBounded proves the extra entry cannot break
-// the page bounds: with a usable custom command the three-column menu still fits
-// one page, and the entry is listed exactly once.
+// the page bounds: with a usable custom command the 18-row A2 menu splits before
+// the notice group, producing 1262 px and 408 px pages, and lists the entry once.
 func TestHelpCustomAPIEntryKeepsPagesBounded(t *testing.T) {
 	active := realDefaultPluginSet()
 	pages := helpCardPages(&sdk.Context{Event: &sdk.Event{GroupID: 100, UserID: 20}}, helpFeatures, active)
-	if len(pages) != 1 {
-		t.Fatalf("menu with the custom entry produced %d pages, want one", len(pages))
+	if len(pages) != 2 {
+		t.Fatalf("menu with the custom entry produced %d pages, want two", len(pages))
+	}
+	if pages[0].Height != 1262 || pages[1].Height != 408 {
+		t.Fatalf("custom entry page heights = %d, %d; want 1262, 408", pages[0].Height, pages[1].Height)
 	}
 	items, seen := 0, 0
 	rows := 0
@@ -344,8 +437,9 @@ func TestHelpCustomAPIEntryKeepsPagesBounded(t *testing.T) {
 		if len(page.Groups) > maxHelpPageGroups {
 			t.Fatalf("page %d has %d groups", pageIndex+1, len(page.Groups))
 		}
+		rows = 0
 		for _, group := range page.Groups {
-			rows += (len(group.Items) + 2) / 3
+			rows += len(group.Items)
 			for _, item := range group.Items {
 				items++
 				if item.Title == "#图片指令" {

@@ -24,6 +24,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/builtin"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/deer"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/system"
@@ -374,6 +375,7 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 		if closer, ok := illustration.(interface{ Close() error }); ok {
 			application.illustrationStop = closer.Close
 		}
+		helpOptions.Illustration = illustration
 		signOptions := logier.SignOptions{Illustration: illustration, Logger: logger}
 		if avatars, ok := illustration.(logier.AvatarProvider); ok {
 			signOptions.Avatar = avatars
@@ -392,6 +394,11 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			logier.NewHelp(helpOptions),
 			logier.NewWelcome(logier.WelcomeOptions{}),
 			logier.NewExit(logier.ExitOptions{}),
+			// 土块表情合成：独立领域包，词库内嵌，远程生成走带缓存与并发上限的客户端。
+			memes.New(memes.Options{
+				Logger:  logger,
+				BaseURL: memes.BaseURLFromConfig(settings.Snapshot().View(memes.PluginID, 0, 0)),
+			}),
 			// The manager-owned arbitration capability is resolved per message,
 			// after every plugin has registered, so a configured literal cannot
 			// duplicate a registered command regardless of registration order.

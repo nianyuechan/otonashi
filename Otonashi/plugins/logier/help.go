@@ -1,7 +1,6 @@
-// The help plugin renders an offline, snapshot-driven command menu. It embeds
-// the original logier-plugin theme images as data URIs and renders with inline
-// CSS through the shared SDK renderer; it never reads the theme from disk or
-// requests the public network.
+// The help plugin renders a snapshot-driven command menu. Command icons and
+// the fallback illustration are embedded as data URIs; optional provider images
+// are validated and inlined through the same offline rendering path.
 package logier
 
 import (
@@ -10,8 +9,8 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
-	"math"
 	"strings"
+	"time"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
@@ -25,9 +24,11 @@ const (
 	// HelpPriority runs after the other logier slices and before deer (36).
 	HelpPriority = 37
 
-	helpTitle    = "音无帮助"
-	helpSubtitle = "离线功能菜单"
-	helpFooter   = "Otonashi · 音无"
+	helpTitle          = "音无帮助"
+	helpSubtitle       = "离线功能菜单"
+	helpMainSubtitle   = "选择插件查看目录"
+	helpMainReturnText = "返回 #音无帮助"
+	helpFooter         = "Otonashi · 音无"
 
 	helpEmptyText  = "当前没有已运行且启用的功能。"
 	helpNoticeText = "仅显示当前账号/群中已运行且已启用的功能；默认构建不含真实表情素材、GPT 或外部图源，进退群通知仅纯文本。"
@@ -48,28 +49,29 @@ const (
 	maxHelpDescRunes    = 34
 	maxHelpGroupRunes   = 20
 
-	// The help card follows the original logier-plugin three-column layout. A
-	// grid row is 24 px of cell padding plus a two-line title (24 px/line) and
-	// a two-line description (18 px/line); the estimate below is deliberately
-	// rounded up so a deterministic page bound can never be smaller than the
-	// rendered card.
-	helpPageColumns       = 3
-	helpRowPadding        = 24
-	helpTitleLineHeight   = 24
-	helpDescLineHeight    = 18
-	helpRowSlack          = 4
-	helpGroupHeaderHeight = 52
-	helpPanelMargin       = 20
-	// Card chrome: 20 px container top, the 60 px head offset, title/label,
-	// the last panel margin, the notice and the brand watermark footer.
-	helpCardFixedHeight = 296
+	// A2 uses one 52 px command row per item. Each group adds a 20 px chapter
+	// title and its 10 px gap; later groups are separated by another 12 px.
+	helpCommandRowHeight  = 52
+	helpGroupHeaderHeight = 30
+	helpPanelMargin       = 12
+	// helpCardFixedHeight remains the pagination budget so the visual height
+	// reduction cannot move commands between pages. The render fixed height is
+	// the real poster chrome; shorter menus shrink instead of reserving a banner.
+	helpCardFixedHeight       = 415
+	helpCardRenderFixedHeight = 274
+	minHelpCardHeight         = 375
 
-	// A page never exceeds six groups, twelve three-column rows or 1500 CSS px.
-	// The shipped default menu (five groups, seventeen items, seven rows) stays
-	// on one bounded page; the stress catalogue splits before it overflows.
+	// A page never exceeds six groups, seventeen command rows or 1500 CSS px.
+	// The shipped default menu (five groups and seventeen items) is exactly
+	// 1497 px; the eighteenth item moves the notice group to a second page.
 	maxHelpCardHeight = 1500
 	maxHelpPageGroups = 6
-	maxHelpPageRows   = 12
+	maxHelpPageRows   = 17
+
+	// The main card has no notice or command-group heading. Its fixed chrome is
+	// 225 px: outer frame, card padding, header, one section title and footer.
+	helpMainRowHeight   = 50
+	helpMainFixedHeight = 225
 )
 
 // HelpAvailability is the app-supplied, read-only availability snapshot. App
@@ -97,6 +99,11 @@ type HelpOptions struct {
 	// material. It is a narrow read-only function, not a registry, and it is
 	// consulted per event so two accounts never share one frozen answer.
 	EmojiMaterialForAccount func(accountID int64) bool
+	// Illustration resolves the shared, already validated remote/local picture.
+	// Nil keeps the embedded help-main.png without any network access.
+	Illustration IllustrationProvider
+	// Now supplies the 30-minute illustration slot clock; tests may inject a fixed clock.
+	Now func() time.Time
 	// Logger receives fixed lifecycle diagnostics, notably a recovered render
 	// panic. A nil logger discards them, so tests and callers that do not care
 	// keep the previous silent behavior.
@@ -115,6 +122,22 @@ type helpItem struct {
 type helpGroup struct {
 	Name  string
 	Items []helpItem
+}
+
+type helpScope int
+
+const (
+	helpScopeLogier helpScope = iota
+	helpScopeDeer
+	helpScopeNotice
+)
+
+type helpMainEntry struct {
+	Name       string
+	Command    string
+	Desc       string
+	CountLabel string
+	IconURI    template.URL
 }
 
 // HelpGroup and HelpItem expose the catalog shape to embedding tests without
@@ -184,6 +207,10 @@ type helpCardData struct {
 	Version     string
 	PageLabel   string
 	EmptyText   string
+	BackHint    string
+	HeroURI     string
+	Main        bool
+	Entries     []helpMainEntry
 	Groups      []helpCardGroup
 	Empty       bool
 	Height      int
@@ -202,52 +229,29 @@ type helpCardItem struct {
 	Icon  int
 }
 
-// IllustrationCSS, BackgroundCSS and IconSpriteCSS expose the embedded local
-// theme assets as complete CSS url(...) values. A plain data URI is rewritten to
-// #ZgotmplZ inside a CSS url() context; html/template.CSS keeps the declaration
-// safe while still injecting the local bytes, never a public URL.
-func (helpCardData) IllustrationCSS() template.CSS {
-	return template.CSS(`url("` + helpMainDataURI + `")`)
-}
-func (helpCardData) BackgroundCSS() template.CSS {
-	return template.CSS(`url("` + helpBackgroundDataURI + `")`)
+// BackgroundCSS and IconSpriteCSS expose local bytes as complete CSS url(...)
+// values without allowing a public network subresource.
+func (data helpCardData) BackgroundCSS() template.CSS {
+	uri := data.HeroURI
+	if uri == "" {
+		uri = helpMainDataURI
+	}
+	return template.CSS(`url("` + uri + `")`)
 }
 func (helpCardData) IconSpriteCSS() template.CSS {
 	return template.CSS(`url("` + helpIconSpriteDataURI + `")`)
 }
 
-// Rows lays the items out three per table row, padding the final row with empty
-// cells. The original template did the same by counting colCount and filling
-// empty <td> cells; doing it in Go keeps the height estimate and the rendered
-// table on one layout description.
-func (group helpCardGroup) Rows() [][]helpCardItem {
-	return helpCardRows(group.Items)
-}
-
-func helpCardRows(items []helpCardItem) [][]helpCardItem {
-	rows := make([][]helpCardItem, 0, (len(items)+helpPageColumns-1)/helpPageColumns)
-	for start := 0; start < len(items); start += helpPageColumns {
-		row := make([]helpCardItem, helpPageColumns)
-		end := start + helpPageColumns
-		if end > len(items) {
-			end = len(items)
-		}
-		copy(row, items[start:end])
-		rows = append(rows, row)
-	}
-	return rows
-}
-
 func (item helpCardItem) HasIcon() bool { return item.Icon > 0 }
 
-// IconX/IconY reproduce the original icon.png sprite math: a ten-column sheet,
-// 50 CSS px per cell after background-size:500px auto.
+// IconX/IconY reproduce the original ten-column sprite with each cell scaled
+// to 32 CSS px and the sheet background scaled to 320 px.
 func (item helpCardItem) IconX() int {
 	if item.Icon <= 0 {
 		return 0
 	}
 	x := (item.Icon - 1) % 10
-	return x * 50
+	return x * 32
 }
 
 func (item helpCardItem) IconY() int {
@@ -255,7 +259,7 @@ func (item helpCardItem) IconY() int {
 		return 0
 	}
 	x := (item.Icon - 1) % 10
-	return ((item.Icon - x - 1) / 10) * 50
+	return ((item.Icon - x - 1) / 10) * 32
 }
 
 type helpPlugin struct {
@@ -270,6 +274,8 @@ type helpPlugin struct {
 	noMaterialCatalog []HelpGroup
 	defaultMaterial   bool
 	materialFor       func(accountID int64) bool
+	customCatalog     bool
+	hero              *helpHeroCache
 	card              *sdk.HTMLTemplate
 	// images caches only the rendered PNG keyed by the finished HTML and options.
 	// The visible menu is still computed on every event, so a permission, account
@@ -298,6 +304,8 @@ func NewHelp(opts HelpOptions) sdk.Plugin {
 		noMaterialCatalog: noMaterialCatalog,
 		defaultMaterial:   opts.EmojiLibrary,
 		materialFor:       opts.EmojiMaterialForAccount,
+		customCatalog:     opts.Catalog != nil,
+		hero:              newHelpHeroCache(opts.Illustration, opts.Now, opts.Logger),
 		card:              helpCardHTML(),
 		images:            newHelpImageCache(nil),
 		flows:             newHelpRenderFlows(opts.Logger),
@@ -359,21 +367,33 @@ func (p *helpPlugin) Descriptor() sdk.Descriptor {
 		ID:           HelpPluginID,
 		Version:      HelpVersion,
 		Priority:     HelpPriority,
-		Description:  "鸢尾花兼容帮助菜单",
+		Description:  "音无分组帮助菜单",
 		Events:       []string{"message"},
 		Capabilities: []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityRender},
 	}
 }
 
-// Register installs the legacy command aliases verbatim. The original JS
-// regular expression had no case-insensitive flag and exactly one optional #.
+// Register puts the main directory and every plugin scope into the shared rule
+// registry. The system text fallback arbitrates bare #帮助 as before; unique
+// commands also yield if a higher-priority owner claims them at dispatch time.
 func (p *helpPlugin) Register(router sdk.Router) error {
-	return router.Rule(sdk.Rule{
-		ID:          "logier.help.menu",
-		Event:       "message",
-		Pattern:     `^#?(logier|鸢尾花|yuanweihua|iris|鸢尾|yuanwei)(帮助|help|指令|菜单|命令)$`,
-		Description: "查看鸢尾花插件分组帮助（兼容旧指令）",
-	}, p.handle)
+	rules := []struct {
+		id, pattern, description string
+		handler                  sdk.HandlerFunc
+	}{
+		{"logier.help.bare", `^#?(音无帮助|帮助|菜单|help)$`, "查看音无插件入口", p.handleMain},
+		{"logier.help.menu", `^#?(logier|鸢尾花|yuanweihua|iris|鸢尾|yuanwei)(帮助|help|指令|菜单|命令)$`, "查看鸢尾花插件目录（兼容旧指令）", p.handleLogier},
+		{"logier.help.deer", `^#?鹿管帮助$`, "查看鹿管插件目录", p.handleDeer},
+		{"logier.help.notice", `^#?群管帮助$`, "查看群管插件目录", p.handleNotice},
+	}
+	for _, rule := range rules {
+		if err := router.Rule(sdk.Rule{
+			ID: rule.id, Event: "message", Pattern: rule.pattern, Description: rule.description,
+		}, rule.handler); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *helpPlugin) Start(ctx context.Context) error {
@@ -386,21 +406,91 @@ func (p *helpPlugin) Stop(context.Context) error {
 	return nil
 }
 
-func (p *helpPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+func (p *helpPlugin) handleMain(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
 	if c == nil || c.Event == nil {
 		return sdk.Next, nil
 	}
 	if !helpEnabled(c.Config) {
 		return sdk.Next, nil
 	}
-	// The material state, catalogue variant and notice are chosen per event from
-	// the event's bot account. Nothing shared is rewritten, so two accounts
-	// handled at the same time cannot leak one another's copy. Three states are
-	// distinct: the legacy zero-config default, an account table whose current
-	// account has no material, and a current account with a library. A non-nil
-	// materialFor is authoritative even when the legacy EmojiLibrary flag is
-	// true, so an account-mapped deployment never silently falls back to the
-	// process-wide answer.
+	text := helpEventText(c.Event)
+	// The bare #帮助/#菜单/#help aliases deliberately keep the existing
+	// single-direction system fallback. Only the new unique main command needs
+	// a higher-priority guard here; checking the aliases too would make both
+	// owners yield to each other.
+	if (text == "#音无帮助" || text == "音无帮助") && c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
+		return sdk.Next, nil
+	}
+	catalog, _ := p.catalogForEvent(c)
+	entries := p.mainEntries(c, catalog)
+	data := helpCardData{
+		Title: helpTitle, Subtitle: helpMainSubtitle, Version: HelpVersion,
+		HeroURI:   p.hero.dataURI(ctx, helpAccountID(c), helpGroupID(c)),
+		PageLabel: helpVersionLabel(1, 1), Height: helpMainCardHeight(len(entries)),
+		Main: true, Entries: entries,
+		BrandCSS: template.CSS(pluginkit.BrandWatermarkCSS), BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+	}
+	fallback := func(reason string) (sdk.Result, error) {
+		return p.replyText(ctx, c, helpText(data, reason))
+	}
+	return p.renderPages(ctx, c, []helpCardData{data}, fallback)
+}
+
+func (p *helpPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return p.handleLogier(ctx, c)
+}
+
+func (p *helpPlugin) handleLogier(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return p.handleScope(ctx, c, helpScopeLogier)
+}
+
+func (p *helpPlugin) handleDeer(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return p.handleScope(ctx, c, helpScopeDeer)
+}
+
+func (p *helpPlugin) handleNotice(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return p.handleScope(ctx, c, helpScopeNotice)
+}
+
+func (p *helpPlugin) handleScope(ctx context.Context, c *sdk.Context, scope helpScope) (sdk.Result, error) {
+	if c == nil || c.Event == nil {
+		return sdk.Next, nil
+	}
+	if !helpEnabled(c.Config) {
+		return sdk.Next, nil
+	}
+	if c.Commands != nil && c.Commands.ClaimsHigherPriority(helpEventText(c.Event)) {
+		return sdk.Next, nil
+	}
+	catalog, notice := p.catalogForEvent(c)
+	pages := helpCardPages(c, p.scopedCatalog(catalog, scope), p.active)
+	title, subtitle := "", ""
+	switch scope {
+	case helpScopeDeer:
+		title, subtitle = "鹿管帮助", "鹿与互助目录"
+	case helpScopeNotice:
+		title, subtitle = "群管帮助", "群事件目录"
+	default:
+		title, subtitle = "鸢尾花帮助", "日常玩法目录"
+	}
+	heroURI := p.hero.dataURI(ctx, helpAccountID(c), helpGroupID(c))
+	for index := range pages {
+		pages[index].HeroURI = heroURI
+		pages[index].Title = title
+		pages[index].Subtitle = subtitle
+		pages[index].BackHint = helpMainReturnText
+		pages[index].Notice = notice
+	}
+	fallback := func(reason string) (sdk.Result, error) {
+		return p.replyText(ctx, c, helpText(helpFullCardData(pages), reason))
+	}
+	return p.renderPages(ctx, c, pages, fallback)
+}
+
+// catalogForEvent chooses the account-scoped copy without mutating shared
+// catalog state. The main and subordinate directories therefore see identical
+// material facts while each applies its own scope filter.
+func (p *helpPlugin) catalogForEvent(c *sdk.Context) ([]HelpGroup, string) {
 	hasMaterial := p.defaultMaterial
 	accountScoped := false
 	if p.materialFor != nil {
@@ -421,13 +511,89 @@ func (p *helpPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, er
 			catalog = p.noMaterialCatalog
 		}
 	}
-	pages := helpCardPages(c, catalog, p.active)
-	for index := range pages {
-		pages[index].Notice = notice
+	return catalog, notice
+}
+
+// scopedCatalog partitions the built-in table without changing plugin IDs or
+// availability. An injected catalog remains the logier stress/performance
+// fixture, so existing pagination and in-flight tests keep their meaning.
+func (p *helpPlugin) scopedCatalog(catalog []HelpGroup, scope helpScope) []HelpGroup {
+	if p.customCatalog {
+		if scope == helpScopeLogier {
+			return catalog
+		}
+		return nil
 	}
-	fallback := func(reason string) (sdk.Result, error) {
-		return p.replyText(ctx, c, helpText(helpFullCardData(pages), reason))
+	order := []string{"今日系列", "塔罗", "表情包"}
+	if scope == helpScopeDeer {
+		order = []string{"鹿"}
+	} else if scope == helpScopeNotice {
+		order = []string{"进退群通知"}
 	}
+	byName := make(map[string]helpGroup, len(catalog))
+	for _, group := range catalog {
+		byName[group.Name] = group
+	}
+	groups := make([]helpGroup, 0, len(order))
+	for _, name := range order {
+		if group, ok := byName[name]; ok {
+			groups = append(groups, group)
+		}
+	}
+	return groups
+}
+
+func helpVisibleItemCount(groups []helpGroup) int {
+	count := 0
+	for _, group := range groups {
+		count += len(group.Items)
+	}
+	return count
+}
+
+func (p *helpPlugin) mainEntries(c *sdk.Context, catalog []HelpGroup) []helpMainEntry {
+	definitions := []struct {
+		scope         helpScope
+		name, command string
+		desc          string
+		iconURI       string
+	}{
+		{helpScopeLogier, "鸢尾花", "#鸢尾花帮助", "运势、签到、算卦、塔罗、表情包、早安晚安、老婆与CP", helpLogierIconDataURI},
+		{helpScopeDeer, "鹿管", "#鹿管帮助", "鹿、鹿榜、鹿友与帮鹿", helpDeerIconDataURI},
+		{helpScopeNotice, "群管", "#群管帮助", "迎新与退群通知", helpNoticeIconDataURI},
+	}
+	entries := make([]helpMainEntry, 0, len(definitions))
+	for _, definition := range definitions {
+		visible := filterHelpGroups(p.scopedCatalog(catalog, definition.scope), c, p.active)
+		entries = append(entries, helpMainEntry{
+			Name: definition.name, Command: definition.command, Desc: definition.desc,
+			CountLabel: fmt.Sprintf("%d 条", helpVisibleItemCount(visible)),
+			IconURI:    template.URL(definition.iconURI),
+		})
+	}
+	return entries
+}
+
+func helpMainCardHeight(entries int) int {
+	return helpMainFixedHeight + entries*helpMainRowHeight
+}
+
+func helpEventText(evt *sdk.Event) string {
+	if evt == nil {
+		return ""
+	}
+	var text strings.Builder
+	for _, segment := range evt.Message {
+		if segment.Type == "text" {
+			if value, ok := segment.Data["text"].(string); ok {
+				text.WriteString(value)
+			}
+		}
+	}
+	return text.String()
+}
+
+func (p *helpPlugin) renderPages(ctx context.Context, c *sdk.Context, pages []helpCardData, fallback func(string) (sdk.Result, error)) (sdk.Result, error) {
 	if c.Render == nil {
 		return fallback("")
 	}
@@ -441,7 +607,7 @@ func (p *helpPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, er
 			return fallback(err.Error())
 		}
 		options := sdk.RenderOptions{
-			Width:             825,
+			Width:             700,
 			Height:            data.Height,
 			DeviceScaleFactor: 2,
 			WaitUntil:         sdk.WaitDocumentStable,
@@ -547,8 +713,8 @@ func helpEnabled(view sdk.ConfigView) bool {
 }
 
 // helpCardPages builds the visible catalog and splits it into bounded card
-// pages. A page holds at most six groups, twelve three-column grid rows and a
-// card no taller than 1500 CSS px, so every listed item stays inside the
+// pages. A page holds at most six groups, seventeen single-column command rows
+// and a card no taller than 1500 CSS px, so every listed item stays inside the
 // screenshot instead of overlapping the notice or being clipped. Groups are
 // never split.
 func helpCardPages(c *sdk.Context, catalog []HelpGroup, active HelpAvailability) []helpCardData {
@@ -594,7 +760,7 @@ func helpCardPages(c *sdk.Context, catalog []HelpGroup, active HelpAvailability)
 // paginateHelpGroups splits groups greedily under the page limits. The
 // incremental height estimate is the same function used for the actual card, so
 // the bound is enforced rather than guessed after rendering. A single group is
-// always smaller than the page limits (ten items become four three-column rows).
+// always smaller than the page limits (ten items occupy ten fixed-height rows).
 func paginateHelpGroups(groups []helpGroup) [][]helpGroup {
 	pages := make([][]helpGroup, 0, len(groups))
 	current := make([]helpGroup, 0, maxHelpPageGroups)
@@ -610,17 +776,19 @@ func paginateHelpGroups(groups []helpGroup) [][]helpGroup {
 		pageHeight = 0
 	}
 	for _, group := range groups {
-		groupRows := (len(group.Items) + helpPageColumns - 1) / helpPageColumns
+		groupRows := len(group.Items)
 		groupHeight := helpGroupCardHeight(group)
+		added := groupHeight
 		if len(current) > 0 {
-			added := helpPanelMargin + groupHeight
+			added += helpPanelMargin
 			if len(current)+1 > maxHelpPageGroups ||
 				rows+groupRows > maxHelpPageRows ||
 				helpCardFixedHeight+pageHeight+added > maxHelpCardHeight {
 				flush()
+				added = groupHeight
 			}
 		}
-		pageHeight += helpPanelMargin + groupHeight
+		pageHeight += added
 		current = append(current, group)
 		rows += groupRows
 	}
@@ -628,17 +796,19 @@ func paginateHelpGroups(groups []helpGroup) [][]helpGroup {
 	return pages
 }
 
-// helpCardHeight is the deterministic upper bound for a rendered page: fixed
-// card chrome, one panel margin and one group estimate per group. Row estimates
-// round up to two title and two description lines, so a page can leave spare
-// background but the notice and footer never start before the last row ends.
+// helpCardHeight mirrors the CSS structure: poster chrome, one chapter heading
+// and one 52 px row per item, plus gaps only between groups. The footer uses any
+// remaining flex space, and small menus shrink to the 375 px content floor.
 func helpCardHeight(groups []helpCardGroup) int {
-	height := helpCardFixedHeight
-	for _, group := range groups {
-		height += helpPanelMargin + helpGroupHeight(group)
+	height := helpCardRenderFixedHeight
+	for index, group := range groups {
+		if index > 0 {
+			height += helpPanelMargin
+		}
+		height += helpGroupHeight(group)
 	}
-	if height < 620 {
-		height = 620
+	if height < minHelpCardHeight {
+		height = minHelpCardHeight
 	}
 	return height
 }
@@ -658,56 +828,7 @@ func helpGroupCardHeight(group helpGroup) int {
 }
 
 func helpGroupHeight(group helpCardGroup) int {
-	height := helpGroupHeaderHeight
-	for _, row := range group.Rows() {
-		height += helpRowHeight(row)
-	}
-	return height
-}
-
-// helpRowHeight mirrors the CSS: 12 px top/bottom padding, a two-line-clamped
-// 16 px/24 px title and a two-line-clamped 13 px/18 px description. A line
-// estimate uses conservative CJK widths (12 title / 15 description characters)
-// so a browser fallback font cannot make the real row taller than the bound.
-func helpRowHeight(row []helpCardItem) int {
-	titleLines, descLines := 0, 0
-	for _, item := range row {
-		if strings.TrimSpace(item.Title) == "" {
-			continue
-		}
-		if lines := helpTextLines(item.Title, 12, 2); lines > titleLines {
-			titleLines = lines
-		}
-		if lines := helpTextLines(item.Desc, 15, 2); lines > descLines {
-			descLines = lines
-		}
-	}
-	if titleLines == 0 {
-		return 0
-	}
-	if descLines == 0 {
-		descLines = 1
-	}
-	return helpRowPadding + helpTitleLineHeight*titleLines + helpDescLineHeight*descLines + helpRowSlack
-}
-
-func helpTextLines(text string, perLine, maxLines int) int {
-	width := 0.0
-	for _, r := range strings.TrimSpace(text) {
-		if r <= 0x7f {
-			width += 0.55
-		} else {
-			width += 1
-		}
-	}
-	lines := int(math.Ceil(width / float64(perLine)))
-	if lines < 1 {
-		lines = 1
-	}
-	if lines > maxLines {
-		lines = maxLines
-	}
-	return lines
+	return helpGroupHeaderHeight + len(group.Items)*helpCommandRowHeight
 }
 
 func helpVersionLabel(page, pages int) string {
@@ -733,6 +854,21 @@ func helpFullCardData(pages []helpCardData) helpCardData {
 	all.Height = 0
 	all.PageLabel = helpVersionLabel(1, 1)
 	return all
+}
+
+// helpGroupID is the same precedence the visibility filter uses: the runtime
+// group when present, otherwise the raw event GroupID.
+func helpGroupID(c *sdk.Context) int64 {
+	if c == nil {
+		return 0
+	}
+	if c.Runtime.GroupID > 0 {
+		return c.Runtime.GroupID
+	}
+	if c.Event != nil {
+		return c.Event.GroupID
+	}
+	return 0
 }
 
 // helpAccountID is the same precedence the visibility filter uses: the runtime
@@ -811,7 +947,11 @@ func truncateHelpRunes(text string, limit int) string {
 func helpText(data helpCardData, reason string) string {
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "【%s】\n%s\n", data.Title, data.Subtitle)
-	if data.Empty {
+	if data.Main {
+		for _, entry := range data.Entries {
+			fmt.Fprintf(&builder, "· %s %s —— %s（%s）\n", entry.Name, entry.Command, entry.Desc, entry.CountLabel)
+		}
+	} else if data.Empty {
 		builder.WriteString(helpEmptyText)
 		builder.WriteString("\n")
 	} else {
@@ -823,23 +963,26 @@ func helpText(data helpCardData, reason string) string {
 		}
 	}
 	builder.WriteString("\n")
+	if data.BackHint != "" {
+		builder.WriteString(data.BackHint)
+		builder.WriteString("\n\n")
+	}
 	notice := data.Notice
-	if notice == "" {
+	if notice == "" && !data.Main {
 		notice = helpNoticeText
 	}
-	builder.WriteString(notice)
+	if notice != "" {
+		builder.WriteString(notice)
+	}
 	if strings.TrimSpace(reason) != "" {
 		fmt.Fprintf(&builder, "\n渲染提示：%s", truncateHelpRunes(reason, maxHelpDescRunes))
 	}
 	return builder.String()
 }
 
-// helpTemplate follows the original logier-plugin help theme: the local
-// character illustration and ice background, a 50 px title with the original
-// white shadow, translucent dark group panels, the gold group/command labels,
-// the icon.png sprite and a three-column table. The original HTML/CSS came from
-// resources/help/index.html + index.css + Helptheme.js; only the data source and
-// the embedded local assets differ, so go-render still needs no network access.
+// helpTemplate combines the daily-wife card's midnight frame and left-aligned
+// hierarchy with a full-card illustration and an 8px white outer frame. Command
+// icons stay embedded; filtering and pagination budgets are unchanged.
 const helpTemplate = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -847,54 +990,64 @@ const helpTemplate = `<!DOCTYPE html>
 <style>
 {{.BrandCSS}}
 *{margin:0;padding:0;box-sizing:border-box}
-html{background:#DDE5F8}
-body{width:825px;min-height:100vh;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;color:#282E4A;
-background:#DDE5F8 {{.BackgroundCSS}} center top no-repeat;background-size:cover}
-.container{width:825px;height:100vh;min-height:100vh;padding:20px 15px 10px 15px;position:relative;display:flex;flex-direction:column;background:{{.IllustrationCSS}} top left no-repeat;background-size:100% auto;
---brand-title:#616a99;--brand-sub:#7c85b0;--brand-star-filter:none}
-.container::after{content:"";position:absolute;left:0;right:0;bottom:0;height:120px;pointer-events:none;z-index:0;
-background:linear-gradient(to bottom,rgba(221,229,248,0) 0%,rgba(221,229,248,.9) 62%,#DDE5F8 100%)}
-.head-box{margin:60px 0 0 0;padding:10px 20px;border-radius:15px;position:relative;color:#fff}
-.head-box .title{font-size:50px;font-weight:800;line-height:1.2;letter-spacing:.02em;
-text-shadow:0 0 1px #000,1px 1px 3px rgba(0,0,0,.9)}
-.head-box .label{margin-top:4px;font-size:16px;line-height:1.2;
-text-shadow:0 0 1px #000,1px 1px 3px rgba(0,0,0,.9)}
-.cont-box{margin:20px 0;border-radius:15px;background:rgba(22,28,58,.50);
--webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
-box-shadow:0 5px 10px 0 rgba(0,0,0,.15);overflow:hidden;position:relative}
-.help-group{background:rgba(22,28,58,.42);color:#CDD6FF;font-size:18px;font-weight:700;
-line-height:1.5;padding:15px 15px 10px 20px;word-break:break-all}
-.help-table{display:table;width:100%;table-layout:fixed;border-collapse:collapse;color:#EEF1FF;text-align:left}
-.help-table .tr{display:table-row}
-.help-table .td{display:table-cell;width:33.333%;padding:12px 0 12px 50px;vertical-align:top;
-position:relative;box-shadow:inset 0 0 1px 0 rgba(198,206,255,.35)}
-.help-table .tr:nth-child(odd){background:rgba(22,28,58,.24)}
-.help-table .tr:nth-child(even){background:rgba(22,28,58,.38)}
-.help-icon{width:40px;height:40px;display:block;position:absolute;left:6px;top:12px;border-radius:5px;
-background:{{.IconSpriteCSS}} 0 0 no-repeat;background-size:500px auto;transform:scale(.85)}
-.help-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-color:#DCE3FF;font-size:16px;line-height:24px;font-weight:700;word-break:break-all;overflow-wrap:anywhere}
-.help-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-margin-top:2px;color:#E4E8FA;font-size:13px;line-height:18px;word-break:break-all;overflow-wrap:anywhere}
-.empty-box{padding:60px 20px;text-align:center}
-.empty-box .empty{font-size:16px;line-height:1.8;color:#E4E8FA}
-.notice{margin:8px 15px 0;font-size:11px;line-height:16px;text-align:center;color:#fff;position:relative;z-index:1;
-text-shadow:0 1px 3px #000,0 0 3px #000,0 0 7px rgba(0,0,0,.9);-webkit-text-stroke:.4px rgba(0,0,0,.6);word-break:break-all}
-.brand-footer{margin:10px 0 0;margin-top:auto;padding-left:10px;position:relative;z-index:1;text-align:left}
+html{background:#1B1F3B}
+body{position:relative;width:700px;min-height:100vh;padding:24px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;background-color:#1B1F3B;background-image:linear-gradient(160deg,rgba(27,31,59,.74) 0%,rgba(38,43,82,.70) 55%,rgba(47,52,100,.68) 100%),{{.BackgroundCSS}};background-size:auto,cover;background-position:center,center;background-repeat:no-repeat;color:#EEF1FF}
+body::after{content:"";position:absolute;inset:0;z-index:20;pointer-events:none;box-shadow:inset 0 0 0 8px #FFFFFF}
+.container{position:relative;width:100%;min-height:calc(100vh - 48px);display:flex;flex-direction:column;border:1px solid rgba(184,179,251,.42);border-radius:22px;padding:24px;background:radial-gradient(circle at 82% 8%,rgba(235,185,219,.16),transparent 55%);box-shadow:0 18px 40px rgba(0,0,0,.35);overflow:hidden;
+--brand-title:#E4E7FF;--brand-sub:rgba(228,231,255,.72);--brand-star-filter:brightness(1.12)}
+.container::after{content:"";position:absolute;right:-42px;top:-42px;width:150px;height:150px;border-radius:50%;border:1px solid rgba(235,185,219,.22);pointer-events:none}
+.panel{position:relative;z-index:1;flex:1;display:flex;flex-direction:column}
+.head-box{height:54px;min-height:54px;margin-bottom:14px;border-bottom:1px solid rgba(184,179,251,.18)}
+.head-box .title{font-size:26px;line-height:32px;font-weight:750;letter-spacing:.03em;color:#F6F7FF}
+.head-box .label{margin-top:3px;font-size:12px;line-height:17px;color:#B3B8DC;letter-spacing:.04em}
+.cont-box{margin-top:12px;flex:0 0 auto}
+.head-box + .cont-box{margin-top:0}
+.help-group{height:20px;margin-bottom:10px;overflow:hidden;color:#B9AFE0;font-size:13px;line-height:20px;font-weight:700;letter-spacing:.16em;white-space:nowrap;text-overflow:ellipsis}
+.help-table{display:grid;grid-template-columns:2px minmax(0,1fr);column-gap:14px}
+.group-rule{display:block;width:2px;height:100%;border-radius:2px;background:linear-gradient(180deg,rgba(235,185,219,.65),rgba(235,185,219,.05))}
+.group-items{min-width:0}
+.help-table .td{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;align-items:center;width:100%;height:52px;border-bottom:1px solid rgba(184,179,251,.14)}
+.help-table .td:last-child{border-bottom:0}
+.help-icon{width:32px;height:32px;display:block;border-radius:7px;background:{{.IconSpriteCSS}} 0 0 no-repeat;background-size:320px auto;box-shadow:0 1px 2px rgba(0,0,0,.24)}
+.plugin-icon{background:rgba(255,255,255,.92);object-fit:contain}
+.help-title{display:block;overflow:hidden;color:#F3E9FF;font-size:14px;line-height:18px;font-weight:700;white-space:nowrap;text-overflow:ellipsis}
+.help-desc{display:block;overflow:hidden;margin-top:1px;color:#B3B8DC;font-size:12px;line-height:16px;font-weight:400;white-space:nowrap;text-overflow:ellipsis}
+.main-section-title{height:20px;margin-bottom:10px;color:#B9AFE0;font-size:13px;line-height:20px;font-weight:700;letter-spacing:.16em}
+.main-entries{display:flex;flex-direction:column}
+.container.main .head-box{height:50px;min-height:50px;margin-bottom:10px}
+.container.main .brand-footer{height:37px;min-height:37px}
+.plugin-entry{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;align-items:center;width:100%;height:50px;border-bottom:1px solid rgba(184,179,251,.14)}
+.plugin-entry:last-child{border-bottom:0}
+.plugin-copy{display:block;min-width:0}
+.plugin-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.plugin-bottom{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0;margin-top:2px}
+.plugin-name{color:#F3E9FF;font-size:14px;line-height:18px;font-weight:700;white-space:nowrap}
+.plugin-command{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:2px 8px;border-radius:999px;background:rgba(235,185,219,.14);border:1px solid rgba(235,185,219,.32);color:#FFE3F3;font-size:11px;line-height:16px;font-weight:700;white-space:nowrap}
+.plugin-desc{display:block;overflow:hidden;min-width:0;color:#B3B8DC;font-size:12px;line-height:16px;white-space:nowrap;text-overflow:ellipsis}
+.plugin-count{flex:0 0 auto;color:#9AA1C6;font-size:11px;line-height:16px;font-weight:600;white-space:nowrap;text-align:right}
+.back-hint{margin-left:auto;margin-right:14px;padding-bottom:3px;color:#9AA1C6;font-size:11px;line-height:16px;white-space:nowrap}
+.empty-box{height:205px;min-height:205px;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center}
+.empty-box .empty{font-size:16px;line-height:1.8;color:#B3B8DC}
+.notice{margin:14px 0 0;padding-top:13px;border-top:1px solid rgba(184,179,251,.18);color:#9AA1C6;font-size:11px;line-height:17px;text-align:left;word-break:break-all}
+.brand-footer{margin-top:auto;padding-top:8px;height:46px;min-height:46px;display:flex;align-items:flex-end;justify-content:space-between;position:relative;text-align:left}
+.brand-footer .brand-star{width:28px;height:28px;flex-basis:28px}
+.page-label{padding-bottom:3px;color:#9AA1C6;font-size:12px;line-height:18px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.08em}
 </style>
 </head>
 <body>
-<div class="container{{if .Empty}} empty{{end}}" id="ready">
+<div class="container{{if .Main}} main{{end}}{{if .Empty}} empty{{end}}" id="ready">
+<div class="panel">
 <div class="head-box">
 <div class="title">{{.Title}}</div>
-<div class="label">{{.Subtitle}} · v{{.Version}} · {{.PageLabel}}</div>
+<div class="label">{{.Subtitle}} · v{{.Version}}</div>
 </div>
-{{if .Empty}}<div class="cont-box empty-box"><div class="empty">{{.EmptyText}}</div></div>{{else}}{{range .Groups}}<div class="cont-box">
+{{if .Main}}<div class="main-section-title">插件入口</div><div class="main-entries">{{range .Entries}}<div class="plugin-entry"><img class="help-icon plugin-icon" src="{{.IconURI}}" alt=""><span class="plugin-copy"><span class="plugin-heading"><strong class="plugin-name">{{.Name}}</strong><span class="plugin-command">{{.Command}}</span></span><span class="plugin-bottom"><span class="plugin-desc">{{.Desc}}</span><span class="plugin-count">{{.CountLabel}}</span></span></span></div>{{end}}</div>{{else}}{{if .Empty}}<div class="empty-box"><div class="empty">{{.EmptyText}}</div></div>{{else}}{{range .Groups}}<div class="cont-box">
 <div class="help-group">{{.Name}}</div>
-<div class="help-table">{{range .Rows}}<div class="tr">{{range .}}{{if .Title}}<div class="td"><span class="help-icon" style="background-position:-{{.IconX}}px -{{.IconY}}px"></span><strong class="help-title">{{.Title}}</strong><span class="help-desc">{{.Desc}}</span></div>{{else}}<div class="td"></div>{{end}}{{end}}</div>{{end}}</div>
-</div>{{end}}{{end}}
-<div class="notice">{{.Notice}}</div>
-<div class="brand-footer">{{.BrandFooter}}</div>
+<div class="help-table"><span class="group-rule"></span><div class="group-items">{{range .Items}}<div class="td"><span class="help-icon" style="background-position:-{{.IconX}}px -{{.IconY}}px"></span><span class="command-copy"><strong class="help-title">{{.Title}}</strong><span class="help-desc">{{.Desc}}</span></span></div>{{end}}</div></div>
+</div>{{end}}{{end}}{{end}}
+{{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
+<div class="brand-footer">{{.BrandFooter}}{{if .BackHint}}<span class="back-hint">{{.BackHint}}</span>{{end}}<span class="page-label">{{.PageLabel}}</span></div>
+</div>
 </div>
 </body>
 </html>`

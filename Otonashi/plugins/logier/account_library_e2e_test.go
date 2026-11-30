@@ -365,7 +365,7 @@ func TestAccountLibrariesThroughOrdinaryConfigAndFakeOneBot(t *testing.T) {
 	}
 	fallback := failureHarness.expectSend(t, 15*time.Second)
 	failureText := assertHelpFallbackText(t, fallback, 600)
-	for _, want := range []string{"【音无帮助】", "今日系列", "表情包", helpAccountNoMaterialNotice, helpAccountNoMaterialDesc} {
+	for _, want := range []string{"【鸢尾花帮助】", "今日系列", "表情包", "返回 #音无帮助", helpAccountNoMaterialNotice, helpAccountNoMaterialDesc} {
 		if !strings.Contains(failureText, want) {
 			t.Fatalf("account 12 render-failure text misses %q\n%s", want, failureText)
 		}

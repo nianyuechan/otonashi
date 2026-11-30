@@ -102,6 +102,16 @@ plugins:
       user: {}
       # 浅覆盖顺序：default、账号:default、群、账号:群。
       groups: {}
+    # 土块表情合成（earth-k-plugin 移植）：内嵌 768 个模板 / 1090 个触发词，
+    # 消息以触发词开头即可生成，可 @人、回复图片或追加文字参数。
+    # 生成依赖兼容 meme-generator 的远程 API；enabled 可随时热重载，
+    # base_url 在启动时读取，默认 https://h.winterqkl.cn/memes/。
+    # 上游不可用时生成会回复文字兜底，可改为自建/镜像服务地址；
+    # 出站请求尊重 HTTP_PROXY / HTTPS_PROXY / NO_PROXY 环境变量。
+    memes.core:
+      defaults:
+        enabled: true
+        base_url: "https://h.winterqkl.cn/memes/"
     logier.suangua:
       defaults:
         enabled: true

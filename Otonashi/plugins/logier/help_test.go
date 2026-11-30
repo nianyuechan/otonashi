@@ -15,6 +15,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/system"
 )
 
 type helpActive struct {
@@ -111,13 +112,18 @@ func TestHelpAllAliasesAndCommandSuffixes(t *testing.T) {
 			}
 		}
 	}
-	if got := len(sender.snapshot()); got != len(prefixes)*len(suffixes)*2 {
+	for _, text := range []string{"#帮助", "帮助", "#菜单", "菜单", "#help", "help"} {
+		if err := manager.HandleEvent(context.Background(), helpGroupEvent(text)); err != nil {
+			t.Fatalf("HandleEvent(%q) error = %v", text, err)
+		}
+	}
+	if got := len(sender.snapshot()); got != len(prefixes)*len(suffixes)*2+6 {
 		t.Fatalf("alias replies = %d", got)
 	}
 
 	// The legacy regex has exactly one optional #, no internal whitespace,
 	// no case folding and no trailing text.
-	for _, text := range []string{"#logier 帮助", "Logier帮助", "#帮助logier", "##帮助", "logier帮助我", "帮助"} {
+	for _, text := range []string{"#logier 帮助", "Logier帮助", "#帮助logier", "##帮助", "#帮助x", "#帮助 ", "logier帮助我"} {
 		before := len(sender.snapshot())
 		if err := manager.HandleEvent(context.Background(), helpGroupEvent(text)); err != nil {
 			t.Fatalf("HandleEvent(%q) error = %v", text, err)
@@ -125,6 +131,65 @@ func TestHelpAllAliasesAndCommandSuffixes(t *testing.T) {
 		if after := len(sender.snapshot()); after != before {
 			t.Fatalf("invalid command %q replied", text)
 		}
+	}
+}
+
+func TestBareHelpCardOwnsSystemTextFallback(t *testing.T) {
+	sender := &captureSender{}
+	renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+	registry, err := pluginconfig.New(map[string]pluginconfig.Layers{
+		logier.HelpPluginID: {Defaults: map[string]any{"enabled": true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := pluginmanager.NewWithOptions(sender, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		pluginmanager.Options{Config: registry, Render: renderer})
+	if err := manager.Register(system.New(system.Options{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Register(logier.NewHelp(logier.HelpOptions{Active: &helpActive{enabled: allHelpFeatures()}})); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := manager.Stop(ctx); err != nil {
+			t.Errorf("Stop() error = %v", err)
+		}
+	})
+
+	for _, command := range []string{"#音无帮助", "#帮助", "#菜单", "#help"} {
+		if err := manager.HandleEvent(context.Background(), helpGroupEvent(command)); err != nil {
+			t.Fatalf("HandleEvent(%q) error = %v", command, err)
+		}
+	}
+	outgoing := sender.snapshot()
+	if len(outgoing) != 4 {
+		t.Fatalf("main help aliases produced %d replies, want four cards: %+v", len(outgoing), outgoing)
+	}
+	for index, reply := range outgoing {
+		if len(reply.Message) != 2 || segmentOf(reply, 0).Type != "at" || segmentOf(reply, 1).Type != "image" {
+			t.Fatalf("bare help reply %d is not one image: %+v", index+1, reply.Message)
+		}
+		if text := outgoingText(reply); strings.Contains(text, "Otonashi 指令菜单") || strings.Contains(text, "帮助目录暂不可用") {
+			t.Fatalf("system text fallback duplicated card %d: %q", index+1, text)
+		}
+	}
+	if renderer.count() != 1 {
+		t.Fatalf("four identical main help pages render calls = %d, want one cached render", renderer.count())
+	}
+	mainHTML := renderer.last().HTML
+	for _, want := range []string{"#鸢尾花帮助", "#鹿管帮助", "#群管帮助", "运势、签到、算卦、塔罗、表情包、早安晚安、老婆与CP", "鹿、鹿榜、鹿友与帮鹿", "迎新与退群通知"} {
+		if !strings.Contains(mainHTML, want) {
+			t.Fatalf("main help alias card misses %q", want)
+		}
+	}
+	if strings.Contains(mainHTML, "#今日运势") || strings.Contains(mainHTML, "新成员入群") {
+		t.Fatal("main help alias card still renders the full command catalog")
 	}
 }
 
@@ -142,7 +207,7 @@ func TestHelpShowsOnlyActiveFeaturesAndCurrentScene(t *testing.T) {
 	if strings.Contains(html, "今日运势") {
 		t.Fatalf("disabled fortune appeared in menu: %s", html)
 	}
-	for _, want := range []string{"签到", "算一卦", "表情包", "鹿榜", "帮鹿", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌"} {
+	for _, want := range []string{"签到", "算一卦", "表情包", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("menu missing %q", want)
 		}
@@ -170,12 +235,24 @@ func TestHelpShowsOnlyActiveFeaturesAndCurrentScene(t *testing.T) {
 	if strings.Contains(privateHTML, "今日CP") {
 		t.Fatalf("group-only daily CP shown in private menu")
 	}
-	if !strings.Contains(privateHTML, "签到") || !strings.Contains(privateHTML, "看鹿") || !strings.Contains(privateHTML, "鹿友") {
-		t.Fatalf("private menu lost private-capable features")
+	if !strings.Contains(privateHTML, "签到") {
+		t.Fatalf("private logier directory lost private-capable features")
 	}
 	for _, want := range []string{"#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌"} {
 		if !strings.Contains(privateHTML, want) {
 			t.Fatalf("private menu lost tarot entry %q", want)
+		}
+	}
+	if err := manager.HandleEvent(context.Background(), helpPrivateEvent("#鹿管帮助")); err != nil {
+		t.Fatal(err)
+	}
+	deerHTML := renderer.last().HTML
+	if strings.Contains(deerHTML, "鹿榜") {
+		t.Fatal("private deer directory advertised the group-only board")
+	}
+	for _, want := range []string{"看鹿", "鹿友", "帮鹿"} {
+		if !strings.Contains(deerHTML, want) {
+			t.Fatalf("private deer directory lost %q", want)
 		}
 	}
 }
@@ -192,9 +269,31 @@ func TestHelpDefaultCatalogPrivateMenuFiltersBoard(t *testing.T) {
 	if strings.Contains(html, "鹿榜") || strings.Contains(html, "今日老婆") || strings.Contains(html, "今日CP") {
 		t.Fatalf("default private catalog advertises a group-only entry")
 	}
-	for _, want := range []string{"看鹿", "鹿友", "#签到", "早上好", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌"} {
+	for _, want := range []string{"#签到", "早上好", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌"} {
 		if !strings.Contains(html, want) {
-			t.Fatalf("default private catalog lost %q", want)
+			t.Fatalf("default private logier directory lost %q", want)
+		}
+	}
+	if err := manager.HandleEvent(context.Background(), helpPrivateEvent("#鹿管帮助")); err != nil {
+		t.Fatal(err)
+	}
+	privateDeerHTML := renderer.last().HTML
+	if strings.Contains(privateDeerHTML, "鹿榜") {
+		t.Fatal("private deer directory advertised the board")
+	}
+	for _, want := range []string{"看鹿", "鹿友", "帮鹿"} {
+		if !strings.Contains(privateDeerHTML, want) {
+			t.Fatalf("private deer directory lost %q", want)
+		}
+	}
+
+	if err := manager.HandleEvent(context.Background(), helpGroupEvent("#鹿管帮助")); err != nil {
+		t.Fatal(err)
+	}
+	groupDeerHTML := renderer.last().HTML
+	for _, want := range []string{"鹿榜", "看鹿", "鹿友", "帮鹿"} {
+		if !strings.Contains(groupDeerHTML, want) {
+			t.Fatalf("group deer directory lost %q", want)
 		}
 	}
 
@@ -202,10 +301,13 @@ func TestHelpDefaultCatalogPrivateMenuFiltersBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	groupHTML := renderer.last().HTML
-	for _, want := range []string{"鹿榜", "今日CP", "早上好", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌"} {
+	for _, want := range []string{"今日CP", "早上好", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌"} {
 		if !strings.Contains(groupHTML, want) {
-			t.Fatalf("default group catalog lost %q", want)
+			t.Fatalf("default group logier directory lost %q", want)
 		}
+	}
+	if strings.Contains(groupHTML, "鹿榜") {
+		t.Fatal("logier directory leaked the deer board")
 	}
 }
 
@@ -246,7 +348,7 @@ func TestHelpPaginatesLargeCatalogIntoBoundedCards(t *testing.T) {
 		}
 	}
 	for _, request := range renderer.snapshot() {
-		if request.Options.Height > 1500 || request.Options.Width != 825 {
+		if request.Options.Height > 1500 || request.Options.Width != 700 {
 			t.Fatalf("page viewport = %dx%d", request.Options.Width, request.Options.Height)
 		}
 	}
@@ -293,7 +395,7 @@ func TestHelpTextFallbackCarriesSameFunctionsAndLimits(t *testing.T) {
 		t.Fatalf("render attempts = %d", renderer.count())
 	}
 	text := lastOutgoingText(sender.snapshot()[0])
-	for _, want := range []string{"【音无帮助】", "今日系列", "#今日运势", "表情包", "默认构建无真实素材", "鹿", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌", "渲染提示：渲染服务不可用"} {
+	for _, want := range []string{"【鸢尾花帮助】", "今日系列", "#今日运势", "表情包", "默认构建无真实素材", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌", "返回 #音无帮助", "渲染提示：渲染服务不可用"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("fallback missing %q\n%s", want, text)
 		}
@@ -312,7 +414,7 @@ func TestHelpCardUsesImageSegmentsAndOfflineTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := renderer.last()
-	if request.Options.Width != 825 || request.Options.Height < 620 ||
+	if request.Options.Width != 700 || request.Options.Height != 960 ||
 		request.Options.WaitSelector != "#ready" || request.Options.WaitUntil != sdk.WaitDocumentStable {
 		t.Fatalf("render options = %+v", request.Options)
 	}
@@ -444,5 +546,245 @@ func TestHelpImageCacheReusesOnlyIdenticalMenu(t *testing.T) {
 	}
 	if renderer.count() != 2 {
 		t.Fatalf("changed menu reused the cached image: attempts = %d", renderer.count())
+	}
+}
+
+func TestMainHelpCardRoutesAndGeometry(t *testing.T) {
+	active := allHelpFeatures()
+	active[logier.CustomAPIPluginID] = true
+	sender := &captureSender{}
+	renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+	manager, _ := newHelpManager(t, sender, &helpActive{enabled: active}, nil, renderer)
+
+	if err := manager.HandleEvent(context.Background(), helpGroupEvent("#音无帮助")); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.snapshot()) != 1 || renderer.count() != 1 {
+		t.Fatalf("main help replies/renders = %d/%d, want 1/1", len(sender.snapshot()), renderer.count())
+	}
+	request := renderer.last()
+	if request.Options.Width != 700 || request.Options.Height != 375 {
+		t.Fatalf("main help viewport = %dx%d, want 700x375", request.Options.Width, request.Options.Height)
+	}
+	for _, want := range []string{
+		`class="plugin-entry"`, "#鸢尾花帮助", `class="plugin-count">12 条</span>`, "运势、签到、算卦、塔罗、表情包、早安晚安、老婆与CP",
+		"#鹿管帮助", `class="plugin-count">4 条</span>`, "鹿、鹿榜、鹿友与帮鹿", "#群管帮助", `class="plugin-count">2 条</span>`, "迎新与退群通知",
+		`class="page-label">1/1</span>`,
+	} {
+		if !strings.Contains(request.HTML, want) {
+			t.Fatalf("main help misses %q", want)
+		}
+	}
+	if got := strings.Count(request.HTML, `class="plugin-entry"`); got != 3 {
+		t.Fatalf("main help plugin entries = %d, want 3", got)
+	}
+	if strings.Contains(request.HTML, "#今日运势") || strings.Contains(request.HTML, "新成员入群") {
+		t.Fatal("main help includes command rows instead of three plugin entries")
+	}
+}
+
+func TestMainHelpCardUsesPluginIcons(t *testing.T) {
+	active := allHelpFeatures()
+	active[logier.CustomAPIPluginID] = true
+	renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+	manager, _ := newHelpManager(t, &captureSender{}, &helpActive{enabled: active}, nil, renderer)
+
+	if err := manager.HandleEvent(context.Background(), helpGroupEvent("#音无帮助")); err != nil {
+		t.Fatal(err)
+	}
+	html := renderer.last().HTML
+	const imageIcon = `<img class="help-icon plugin-icon" src="data:image/`
+	parts := strings.Split(html, imageIcon)
+	if len(parts) != 4 {
+		t.Fatalf("main help embedded plugin images = %d, want 3", len(parts)-1)
+	}
+	logierIcon := strings.SplitN(parts[1], `"`, 2)[0]
+	deerIcon := strings.SplitN(parts[2], `"`, 2)[0]
+	noticeIcon := strings.SplitN(parts[3], `"`, 2)[0]
+	if logierIcon == "" || logierIcon == deerIcon || logierIcon == noticeIcon || deerIcon == noticeIcon {
+		t.Fatal("all three entries must use their own distinct embedded icons")
+	}
+	if !strings.Contains(html, `data:image/svg`) || !strings.Contains(html, `xml;base64,`) {
+		t.Fatal("notice entry does not use the embedded group vector icon")
+	}
+	if strings.Contains(html, `style="background-position:`) {
+		t.Fatal("main help still borrows command sprite icons")
+	}
+}
+
+func TestPluginDirectoryCommandsUseIndependentScopes(t *testing.T) {
+	active := allHelpFeatures()
+	active[logier.CustomAPIPluginID] = true
+	sender := &captureSender{}
+	renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+	manager, _ := newHelpManager(t, sender, &helpActive{enabled: active}, nil, renderer)
+
+	if err := manager.HandleEvent(context.Background(), helpGroupEvent("#鸢尾花帮助")); err != nil {
+		t.Fatal(err)
+	}
+	logierHTML := renderer.last().HTML
+	for _, want := range []string{"鸢尾花帮助", "今日系列", "塔罗", "表情包", "#图片指令", "返回 #音无帮助"} {
+		if !strings.Contains(logierHTML, want) {
+			t.Fatalf("logier directory misses %q", want)
+		}
+	}
+	for _, forbidden := range []string{"鹿榜 / 戒鹿榜", "添加鹿友", "新成员入群", "成员退群"} {
+		if strings.Contains(logierHTML, forbidden) {
+			t.Fatalf("logier directory leaked %q", forbidden)
+		}
+	}
+	if got := strings.Count(logierHTML, `class="td"`); got != 12 {
+		t.Fatalf("logier directory rows = %d, want 12", got)
+	}
+	if got := renderer.last().Options.Height; got != 1012 {
+		t.Fatalf("logier directory height = %d, want 1012", got)
+	}
+
+	if err := manager.HandleEvent(context.Background(), helpGroupEvent("#鹿管帮助")); err != nil {
+		t.Fatal(err)
+	}
+	deerHTML := renderer.last().HTML
+	for _, want := range []string{"鹿管帮助", "鹿 / 补鹿N / 戒鹿N / 看鹿", "鹿榜 / 戒鹿榜", "添加鹿友", "帮鹿", "返回 #音无帮助"} {
+		if !strings.Contains(deerHTML, want) {
+			t.Fatalf("deer directory misses %q", want)
+		}
+	}
+	if got := strings.Count(deerHTML, `class="td"`); got != 4 {
+		t.Fatalf("deer directory rows = %d, want 4", got)
+	}
+	if got := renderer.last().Options.Height; got != 512 {
+		t.Fatalf("deer directory height = %d, want 512", got)
+	}
+
+	if err := manager.HandleEvent(context.Background(), helpGroupEvent("#群管帮助")); err != nil {
+		t.Fatal(err)
+	}
+	noticeHTML := renderer.last().HTML
+	for _, want := range []string{"群管帮助", "新成员入群", "成员退群", "返回 #音无帮助", `class="page-label">1/1</span>`} {
+		if !strings.Contains(noticeHTML, want) {
+			t.Fatalf("notice directory misses %q", want)
+		}
+	}
+	if got := strings.Count(noticeHTML, `class="td"`); got != 2 {
+		t.Fatalf("notice directory rows = %d, want 2", got)
+	}
+	if got := renderer.last().Options.Height; got != 408 {
+		t.Fatalf("notice directory height = %d, want content-sized 408", got)
+	}
+}
+
+func TestMainHelpCountsFollowActiveAndScene(t *testing.T) {
+	sender := &captureSender{}
+	renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+	manager, _ := newHelpManager(t, sender, &helpActive{enabled: allHelpFeatures()}, nil, renderer)
+
+	if err := manager.HandleEvent(context.Background(), helpGroupEvent("#音无帮助")); err != nil {
+		t.Fatal(err)
+	}
+	groupHTML := renderer.last().HTML
+	for _, want := range []string{`class="plugin-count">11 条</span>`, `class="plugin-count">4 条</span>`, `class="plugin-count">2 条</span>`} {
+		if !strings.Contains(groupHTML, want) {
+			t.Fatalf("group main help misses dynamic count %q", want)
+		}
+	}
+
+	if err := manager.HandleEvent(context.Background(), helpPrivateEvent("#音无帮助")); err != nil {
+		t.Fatal(err)
+	}
+	privateHTML := renderer.last().HTML
+	for _, want := range []string{`class="plugin-count">9 条</span>`, `class="plugin-count">3 条</span>`, `class="plugin-count">0 条</span>`} {
+		if !strings.Contains(privateHTML, want) {
+			t.Fatalf("private main help misses dynamic count %q", want)
+		}
+	}
+	if err := manager.HandleEvent(context.Background(), helpPrivateEvent("#群管帮助")); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(renderer.last().HTML, "当前没有已运行且启用的功能") {
+		t.Fatal("private notice directory lost its empty-catalog fallback")
+	}
+}
+
+type helpConflictPlugin struct {
+	pattern string
+	handled bool
+}
+
+func (p *helpConflictPlugin) Descriptor() sdk.Descriptor {
+	return sdk.Descriptor{ID: "test.help.conflict", Version: "1", Priority: 10, Events: []string{"message"}}
+}
+
+func (p *helpConflictPlugin) Register(router sdk.Router) error {
+	return router.Rule(sdk.Rule{ID: "test.help.conflict.rule", Event: "message", Pattern: p.pattern}, func(context.Context, *sdk.Context) (sdk.Result, error) {
+		p.handled = true
+		return sdk.Stop, nil
+	})
+}
+
+func (p *helpConflictPlugin) Start(context.Context) error { return nil }
+func (p *helpConflictPlugin) Stop(context.Context) error  { return nil }
+
+func TestHelpCommandsRegisterAndYieldThroughCommandArbiter(t *testing.T) {
+	registry, err := pluginconfig.New(map[string]pluginconfig.Layers{
+		logier.HelpPluginID: {Defaults: map[string]any{"enabled": true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := pluginmanager.NewWithOptions(&captureSender{}, slog.New(slog.NewTextHandler(io.Discard, nil)), pluginmanager.Options{Config: registry})
+	if err := manager.Register(system.New(system.Options{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Register(logier.NewHelp(logier.HelpOptions{Active: &helpActive{enabled: allHelpFeatures()}})); err != nil {
+		t.Fatal(err)
+	}
+	arbiter := manager.CommandArbiterFor(logier.HelpPluginID)
+	for _, command := range []string{"#音无帮助", "#鸢尾花帮助", "#鹿管帮助", "#群管帮助"} {
+		if arbiter.ClaimsText(command) {
+			t.Fatalf("%s is unexpectedly claimed by another plugin", command)
+		}
+	}
+	if !arbiter.ClaimsText("#帮助") {
+		t.Fatal("system no longer exposes the #帮助 alias for its single-direction fallback arbitration")
+	}
+
+	for _, command := range []string{"#音无帮助", "#鹿管帮助"} {
+		t.Run(command, func(t *testing.T) {
+			sender := &captureSender{}
+			renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+			registry, err := pluginconfig.New(map[string]pluginconfig.Layers{
+				logier.HelpPluginID: {Defaults: map[string]any{"enabled": true}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			manager := pluginmanager.NewWithOptions(sender, slog.New(slog.NewTextHandler(io.Discard, nil)), pluginmanager.Options{Config: registry, Render: renderer})
+			if err := manager.Register(logier.NewHelp(logier.HelpOptions{Active: &helpActive{enabled: allHelpFeatures()}})); err != nil {
+				t.Fatal(err)
+			}
+			conflict := &helpConflictPlugin{pattern: "^" + command + "$"}
+			if err := manager.Register(conflict); err != nil {
+				t.Fatal(err)
+			}
+			if err := manager.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				if err := manager.Stop(ctx); err != nil {
+					t.Errorf("Stop() error = %v", err)
+				}
+			})
+			if err := manager.HandleEvent(context.Background(), helpGroupEvent(command)); err != nil {
+				t.Fatal(err)
+			}
+			if !conflict.handled {
+				t.Fatal("higher-priority command owner did not run")
+			}
+			if len(sender.snapshot()) != 0 || renderer.count() != 0 {
+				t.Fatalf("help duplicated a reserved command: replies=%d renders=%d", len(sender.snapshot()), renderer.count())
+			}
+		})
 	}
 }

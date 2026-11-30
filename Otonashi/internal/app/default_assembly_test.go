@@ -25,6 +25,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
@@ -717,6 +718,7 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 		logier.FortunePluginID, logier.MarryPluginID, logier.PluginID, // poke exports the unqualified id
 		logier.SignPluginID, logier.SuanGuaPluginID, logier.TarotPluginID,
 		logier.WelcomePluginID,
+		memes.PluginID,
 		webpage.PluginID, webpage.GitHubPluginID, webpage.AutoPluginID,
 		stats.PluginID,
 	}
@@ -842,12 +844,12 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 	harness.setRenderFailure(false)
 	harness.setRenderPayload(assemblyOversizeRenderPNG(t))
 	want = append(want, expectedGroupTextWith(600, 33,
-		[]string{"【音无帮助】", "#今日运势", "#签到 / #打卡", "#塔罗牌 / #塔罗", "进退群通知", "· 成员退群 —— 发送纯文本退群通知；不查询已退成员，不附头像", "进退群通知仅纯文本", "渲染提示：渲染图片超过 8 MiB"},
-		[]string{"base64://"}))
+		[]string{"【鸢尾花帮助】", "#今日运势", "#签到 / #打卡", "#塔罗牌 / #塔罗", "返回 #音无帮助", "进退群通知仅纯文本", "渲染提示：渲染图片超过 8 MiB"},
+		[]string{"base64://", "· 成员退群 ——", "· 鹿榜 / 戒鹿榜 ——"}))
 	harness.step(t, application, assemblyGroupEvent(10, 600, 33, "#logier帮助"), want)
 
-	// The ordinary fully assembled help card reaches OneBot as an image. The
-	// previous over-limit result was not cached, so this issues a fresh render.
+	// The scoped logier help card reaches OneBot as one image: its twelve rows
+	// fit one page, and the deer/notice directories do not add another render.
 	harness.setRenderPayload(renderPNG)
 	want = append(want, expectedGroupImage(600, 34, renderPNG))
 	harness.step(t, application, assemblyGroupEvent(10, 600, 34, "#logier帮助"), want)

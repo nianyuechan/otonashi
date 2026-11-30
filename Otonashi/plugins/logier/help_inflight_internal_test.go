@@ -246,19 +246,17 @@ func waitHelpFlightWaiters(t *testing.T, plugin *helpPlugin, want int) {
 }
 
 // TestHelpSamePageCacheKeySeparatesDifferentMenus is the control: the cache
-// key is the finished HTML plus options, so a group where one plugin is
-// disabled must miss rather than reuse the larger menu's PNG.
+// key is the finished HTML plus options, so different same-height menus must
+// miss rather than reuse each other's PNG.
 func TestHelpSamePageCacheKeySeparatesDifferentMenus(t *testing.T) {
 	renderer := newHelpBlockingRenderer()
 	close(renderer.release)
 	sender := &helpReplyRecorder{}
+	catalog := helpInFlightCatalog()
+	catalog[0].Items = append(catalog[0].Items, HelpItem{Title: "#塔罗", Desc: "离线抽牌", PluginID: TarotPluginID, Icon: 13})
 	plugin := NewHelp(HelpOptions{
-		Active: helpGroupScopedAvailability{
-			groupID: 202,
-			enabled: helpActiveMap{SignPluginID: true, FortunePluginID: true},
-			blocked: SignPluginID,
-		},
-		Catalog: helpInFlightCatalog(),
+		Active:  helpSameSizeAvailability{},
+		Catalog: catalog,
 	})
 
 	full := helpInFlightContext(sender, renderer, 201, 21)
@@ -296,15 +294,17 @@ func TestHelpSamePageCacheKeySeparatesDifferentMenus(t *testing.T) {
 	}
 }
 
-type helpGroupScopedAvailability struct {
-	groupID int64
-	enabled helpActiveMap
-	blocked string
-}
+type helpSameSizeAvailability struct{}
 
-func (a helpGroupScopedAvailability) Active(pluginID string, _, groupID int64) bool {
-	if groupID == a.groupID && pluginID == a.blocked {
+func (helpSameSizeAvailability) Active(pluginID string, _, groupID int64) bool {
+	switch pluginID {
+	case SignPluginID:
+		return groupID == 201
+	case FortunePluginID:
+		return true
+	case TarotPluginID:
+		return groupID == 202
+	default:
 		return false
 	}
-	return a.enabled[pluginID]
 }

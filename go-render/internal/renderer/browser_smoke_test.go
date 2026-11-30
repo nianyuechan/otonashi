@@ -104,7 +104,9 @@ func TestChromedpSmoke(t *testing.T) {
 	deerPath := os.Getenv("RENDER_SMOKE_DEER_REQUESTS")
 	helpPath := os.Getenv("RENDER_SMOKE_HELP_REQUESTS")
 	accountHelpPath := os.Getenv("RENDER_SMOKE_HELP_ACCOUNT_REQUESTS")
-	if requestsPath == "" && deerPath == "" && helpPath == "" && accountHelpPath == "" {
+	pluginHelpPath := os.Getenv("RENDER_SMOKE_PLUGIN_HELP_REQUESTS")
+	remoteHelpPath := os.Getenv("RENDER_SMOKE_REMOTE_HELP_REQUESTS")
+	if requestsPath == "" && deerPath == "" && helpPath == "" && accountHelpPath == "" && pluginHelpPath == "" && remoteHelpPath == "" {
 		return
 	}
 	outputDir := os.Getenv("RENDER_SMOKE_OUTPUT")
@@ -122,6 +124,12 @@ func TestChromedpSmoke(t *testing.T) {
 	}
 	if accountHelpPath != "" {
 		renderCapturedCards(t, service, accountHelpPath, outputDir, 5, "help-account")
+	}
+	if pluginHelpPath != "" {
+		renderCapturedCards(t, service, pluginHelpPath, outputDir, 4, "plugin-help")
+	}
+	if remoteHelpPath != "" {
+		renderCapturedCards(t, service, remoteHelpPath, outputDir, 3, "remote-help")
 	}
 }
 

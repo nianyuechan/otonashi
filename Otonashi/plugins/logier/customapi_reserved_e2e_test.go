@@ -186,7 +186,8 @@ plugins:
 	if !strings.Contains(visibleHTML, "#图片指令") {
 		t.Fatalf("help hid the directory although one usable command remains")
 	}
-	// A visible entry still fits the three-column menu on one page.
+	// The scoped logier directory has twelve rows and fits one page; no deer or
+	// notice commands may produce a second render or reply.
 	harness.expectSend(t, 10*time.Second)
 	harness.expectNoSend(t, 300*time.Millisecond)
 

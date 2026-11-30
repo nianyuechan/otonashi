@@ -17,15 +17,23 @@ var signIllustrationJPEG []byte
 //go:embed assets/help-main.png
 var helpMainPNG []byte
 
-//go:embed assets/help-bg.jpg
-var helpBackgroundJPEG []byte
-
 //go:embed assets/help-icon.png
 var helpIconSpritePNG []byte
+
+//go:embed assets/help-logier-icon.png
+var helpLogierIconPNG []byte
+
+//go:embed assets/help-deer-icon.png
+var helpDeerIconPNG []byte
+
+//go:embed assets/help-notice-icon.svg
+var helpNoticeIconSVG []byte
 
 var (
 	signIllustrationDataURI = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(signIllustrationJPEG)
 	helpMainDataURI         = "data:image/png;base64," + base64.StdEncoding.EncodeToString(helpMainPNG)
-	helpBackgroundDataURI   = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(helpBackgroundJPEG)
 	helpIconSpriteDataURI   = "data:image/png;base64," + base64.StdEncoding.EncodeToString(helpIconSpritePNG)
+	helpLogierIconDataURI   = "data:image/png;base64," + base64.StdEncoding.EncodeToString(helpLogierIconPNG)
+	helpDeerIconDataURI     = "data:image/png;base64," + base64.StdEncoding.EncodeToString(helpDeerIconPNG)
+	helpNoticeIconDataURI   = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(helpNoticeIconSVG)
 )

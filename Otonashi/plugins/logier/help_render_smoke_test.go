@@ -254,7 +254,7 @@ func TestCaptureHelpRenderRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 		request := renderer.last()
-		for _, want := range []string{"今日系列", "表情包", "鹿", "塔罗", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌", "进退群通知", "默认构建无真实素材"} {
+		for _, want := range []string{"鸢尾花帮助", "今日系列", "表情包", "塔罗", "#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌", "返回 #音无帮助", "默认构建无真实素材"} {
 			if !strings.Contains(request.HTML, want) {
 				t.Fatalf("normal help card missing %q", want)
 			}
@@ -279,6 +279,9 @@ func TestCaptureHelpRenderRequests(t *testing.T) {
 		}
 		if strings.Contains(request.HTML, "默认构建不含真实表情素材") {
 			t.Fatal("library help card still claims the build has no material")
+		}
+		if strings.Contains(request.HTML, "新成员入群") || strings.Contains(request.HTML, "鹿榜 / 戒鹿榜") {
+			t.Fatal("logier help card leaked deer or notice entries")
 		}
 		appendCase("help-library-normal", request)
 	}
@@ -365,8 +368,8 @@ func TestCaptureHelpRenderRequests(t *testing.T) {
 	}
 
 	// Custom image commands: the startup library plus one usable command is the
-	// only scene that advertises "#图片指令". With three columns it still fits one
-	// bounded page, and the entry must appear exactly once.
+	// only scene that advertises "#图片指令". The scoped logier directory has
+	// twelve rows and fits one page; deer and notice entries stay out.
 	{
 		renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
 		active := allHelpFeatures()
@@ -423,4 +426,65 @@ func TestCaptureHelpRenderRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("captured %d real help render requests at %s", len(cases), output)
+}
+
+// TestCapturePluginHelpRenderRequests exports the real main card and each of
+// the three plugin directories through the ordinary message dispatcher. The
+// landscape/no-illustration variants used by the evidence harness derive only
+// from the captured main HTML, never from a second hand-written template.
+func TestCapturePluginHelpRenderRequests(t *testing.T) {
+	output := os.Getenv("PLUGIN_HELP_RENDER_SMOKE_REQUESTS")
+	if output == "" {
+		t.Skip("set PLUGIN_HELP_RENDER_SMOKE_REQUESTS to export main and plugin-directory help requests")
+	}
+	active := allHelpFeatures()
+	active[logier.CustomAPIPluginID] = true
+	cases := make([]logierRenderSmokeCase, 0, 4)
+	capture := func(name, command string, height int) {
+		t.Helper()
+		renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+		manager := newHelpCatalogManager(t, &captureSender{}, &helpActive{enabled: active}, nil, renderer, true)
+		if err := manager.HandleEvent(context.Background(), helpGroupEvent(command)); err != nil {
+			t.Fatal(err)
+		}
+		requests := renderer.snapshot()
+		if len(requests) != 1 {
+			t.Fatalf("%s produced %d pages, want one", command, len(requests))
+		}
+		request := requests[0]
+		if request.Options.Width != 700 || request.Options.Height != height {
+			t.Fatalf("%s viewport = %dx%d, want 700x%d", command, request.Options.Width, request.Options.Height, height)
+		}
+		if request.Options.WaitSelector != "#ready" || !strings.Contains(request.HTML, `id="ready"`) {
+			t.Fatalf("%s lost its ready node", command)
+		}
+		if strings.Contains(request.HTML, "http://") || strings.Contains(request.HTML, "https://") ||
+			strings.Contains(request.HTML, "url(file:") || strings.Contains(request.HTML, "url(../") || strings.Contains(request.HTML, "url(/") {
+			t.Fatalf("%s contains an external resource", command)
+		}
+		cases = append(cases, logierRenderSmokeCase{
+			Name: name,
+			Request: renderclient.Request{HTML: request.HTML, Options: renderclient.RenderOptions{
+				Width: request.Options.Width, Height: request.Options.Height,
+				DeviceScaleFactor: request.Options.DeviceScaleFactor,
+				TimeoutMS:         int(request.Options.Timeout / time.Millisecond),
+				WaitUntil:         request.Options.WaitUntil, WaitSelector: request.Options.WaitSelector,
+			}},
+		})
+	}
+	capture("plugin-main", "#音无帮助", 375)
+	capture("plugin-logier", "#鸢尾花帮助", 1012)
+	capture("plugin-deer", "#鹿管帮助", 512)
+	capture("plugin-notice", "#群管帮助", 408)
+	payload, err := json.MarshalIndent(cases, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(output, append(payload, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("captured %d main/plugin-directory render requests at %s", len(cases), output)
 }

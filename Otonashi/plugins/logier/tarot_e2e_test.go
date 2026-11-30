@@ -308,7 +308,7 @@ func TestTarotRoundTripThroughFakeOneBotAndRenderService(t *testing.T) {
 		t.Fatalf("group help segments = %+v", groupHelp.Params.Message)
 	}
 	groupHTML := lastBody()
-	for _, want := range []string{"#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌", "鹿榜", "今日CP"} {
+	for _, want := range []string{"#塔罗牌 / #塔罗", "#占卜", "#彩虹塔罗牌", "今日CP"} {
 		if !strings.Contains(groupHTML, want) {
 			t.Fatalf("group help lost %q", want)
 		}

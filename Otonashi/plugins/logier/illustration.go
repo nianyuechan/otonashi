@@ -488,6 +488,45 @@ func IllustrationJPEGBox(ctx context.Context, provider IllustrationProvider, req
 	return template.URL(image.DataURI()), height
 }
 
+// illustrationCoverDataURI crops a validated illustration to the requested
+// aspect and scales it to the exact pixel box. Horizontal cropping stays centred;
+// portrait cropping keeps the upper 8% to match the embedded hero's face focus.
+// Encoding uses the same white-flattening and bounded JPEG path as other heroes.
+func illustrationCoverDataURI(data []byte, width, height int) (string, error) {
+	if width <= 0 || height <= 0 {
+		return "", fmt.Errorf("%w: invalid cover dimensions", errIllustrationInvalid)
+	}
+	source, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("%w: decode cover", errIllustrationInvalid)
+	}
+	bounds := source.Bounds()
+	sourceWidth, sourceHeight := bounds.Dx(), bounds.Dy()
+	if sourceWidth <= 0 || sourceHeight <= 0 {
+		return "", fmt.Errorf("%w: empty cover", errIllustrationInvalid)
+	}
+	targetAspect := float64(width) / float64(height)
+	crop := bounds
+	if float64(sourceWidth)/float64(sourceHeight) > targetAspect {
+		cropWidth := max(1, int(math.Round(float64(sourceHeight)*targetAspect)))
+		left := bounds.Min.X + (sourceWidth-cropWidth)/2
+		crop = image.Rect(left, bounds.Min.Y, left+cropWidth, bounds.Max.Y)
+	} else {
+		cropHeight := max(1, int(math.Round(float64(sourceWidth)/targetAspect)))
+		top := bounds.Min.Y + int(math.Round(float64(sourceHeight-cropHeight)*0.08))
+		crop = image.Rect(bounds.Min.X, top, bounds.Max.X, top+cropHeight)
+	}
+	cropped := image.NewNRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
+	draw.Draw(cropped, cropped.Bounds(), source, crop.Min, draw.Src)
+	cover := image.NewNRGBA(image.Rect(0, 0, width, height))
+	draw.CatmullRom.Scale(cover, cover.Bounds(), cropped, cropped.Bounds(), draw.Src, nil)
+	encoded, mime, err := encodeIllustrationJPEGWithin(cover, illustrationMaxInlineBytes)
+	if err != nil {
+		return "", err
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(encoded), nil
+}
+
 // IllustrationBox is the display box for one card's illustration slot. The
 // height follows the picture's aspect ratio at the card's inner width and is
 // clamped so an unusual aspect cannot push the rest of the card out of the

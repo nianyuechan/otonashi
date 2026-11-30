@@ -102,6 +102,18 @@ func TestFortuneCardUsesMysticDarkPosterTheme(t *testing.T) {
 			t.Fatalf("fortune HTML missing %q", want)
 		}
 	}
+	if got := strings.Count(request.HTML, `class="stat-label"`); got != 1 {
+		t.Errorf("fortune stat labels = %d, want only the star caption", got)
+	}
+	if !strings.Contains(request.HTML, `<span class="stat-label">幸运星级</span>`) {
+		t.Error("fortune star caption was removed")
+	}
+	if !strings.Contains(request.HTML, `.fortune-stats .stat-card:first-child{justify-content:center}`) {
+		t.Error("single fortune result is not vertically centered")
+	}
+	if !strings.Contains(request.HTML, `.fortune-stats .stat-card:last-child{justify-content:center}`) {
+		t.Error("fortune star group is not vertically centered")
+	}
 	if strings.Contains(request.HTML, `class="poster-bg"`) {
 		t.Fatal("fortune HTML without a picture must keep the theme-gradient fallback")
 	}
