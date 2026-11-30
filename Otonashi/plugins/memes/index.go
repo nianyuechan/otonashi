@@ -213,6 +213,20 @@ func (ix *memeIndex) lookupKeyword(keyword string) *memeEntry {
 	return node.entry
 }
 
+// filter rebuilds the index with only the templates the live generator can
+// render. Keywords of missing templates disappear from matching entirely, and
+// all counts/tag buckets follow the reduced set instead of the full corpus.
+func (ix *memeIndex) filter(available map[string]bool) *memeIndex {
+	entries := make([]*memeEntry, 0, len(available))
+	for key, entry := range ix.entries {
+		if available[key] {
+			entries = append(entries, entry)
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Key < entries[j].Key })
+	return newMemeIndex(entries)
+}
+
 func loadMemeIndex() *memeIndex {
 	entries, err := decodeMemeEntries(memeCorpus)
 	if err != nil {

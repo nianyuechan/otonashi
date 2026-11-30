@@ -398,6 +398,21 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			memes.New(memes.Options{
 				Logger:  logger,
 				BaseURL: memes.BaseURLFromConfig(settings.Snapshot().View(memes.PluginID, 0, 0)),
+				BackgroundImageWithOrigin: func(ctx context.Context, request memes.BackgroundImageRequest) memes.BackgroundImage {
+					picture, err := illustration.Illustration(ctx, logier.IllustrationRequest{
+						Kind: "memes", AccountID: request.AccountID, GroupID: request.GroupID,
+						UserID: request.UserID, Store: request.Store,
+					})
+					if err != nil || len(picture.Data) == 0 {
+						return memes.BackgroundImage{}
+					}
+					original, mime := picture.OriginalImage()
+					original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
+					if err != nil {
+						return memes.BackgroundImage{URI: picture.DataURI()}
+					}
+					return memes.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
+				},
 			}),
 			// The manager-owned arbitration capability is resolved per message,
 			// after every plugin has registered, so a configured literal cannot

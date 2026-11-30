@@ -16,8 +16,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -35,6 +38,22 @@ const (
 	memeListFilterLimit = 20
 	memeListTagLimit    = 10
 )
+
+// BackgroundImageRequest identifies the event asking for a card backdrop.
+// Store lets the shared provider avoid repeating a user's previous picture.
+type BackgroundImageRequest struct {
+	AccountID int64
+	GroupID   int64
+	UserID    int64
+	Store     sdk.KVStore
+}
+
+// BackgroundImage 同时携带卡面 URI 与发送后可登记的原图字节。
+type BackgroundImage struct {
+	URI          string
+	Original     []byte
+	OriginalMIME string
+}
 
 // Options injects the network edge, cache budgets and test hooks. The zero
 // value uses the public generator, the default avatar provider and production
@@ -55,13 +74,30 @@ type Options struct {
 	Now func() time.Time
 	// Logger receives lifecycle diagnostics; nil discards them.
 	Logger *slog.Logger
+	// BackgroundImage returns a validated inline illustration URI. Nil keeps the
+	// gradient-only fallback; the browser never fetches the picture itself.
+	BackgroundImage func(context.Context, BackgroundImageRequest) string
+	// BackgroundImageWithOrigin 在保留显示 URI 的同时返回未缩放原图。
+	BackgroundImageWithOrigin func(context.Context, BackgroundImageRequest) BackgroundImage
 }
 
 type plugin struct {
-	index     *memeIndex
-	client    *memeClient
-	avatarURL func(userID int64) string
-	logger    *slog.Logger
+	indexPtr         atomic.Pointer[memeIndex]
+	client           *memeClient
+	avatarURL        func(userID int64) string
+	logger           *slog.Logger
+	server           *memeProcess
+	backgroundImage  func(context.Context, BackgroundImageRequest) string
+	backgroundOrigin func(context.Context, BackgroundImageRequest) BackgroundImage
+
+	infoMu    sync.Mutex
+	infoCache map[string]memeTemplateInfo
+}
+
+// currentIndex returns the availability-filtered index, rebuilt on Start when
+// the generator reports which templates it can actually render.
+func (p *plugin) currentIndex() *memeIndex {
+	return p.indexPtr.Load()
 }
 
 // New creates the 土块 meme plugin. The embedded corpus is parsed once here so
@@ -75,8 +111,7 @@ func New(opts Options) sdk.Plugin {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &plugin{
-		index: loadMemeIndex(),
+	p := &plugin{
 		client: newMemeClient(memeClientOptions{
 			BaseURL:       opts.BaseURL,
 			HTTPClient:    opts.HTTPClient,
@@ -84,9 +119,15 @@ func New(opts Options) sdk.Plugin {
 			CacheTTL:      opts.CacheTTL,
 			Now:           opts.Now,
 		}),
-		avatarURL: avatar,
-		logger:    logger,
+		avatarURL:        avatar,
+		logger:           logger,
+		server:           newMemeProcessFromEnv(logger),
+		backgroundImage:  opts.BackgroundImage,
+		backgroundOrigin: opts.BackgroundImageWithOrigin,
+		infoCache:        make(map[string]memeTemplateInfo),
 	}
+	p.indexPtr.Store(loadMemeIndex())
+	return p
 }
 
 // defaultMemeAvatarURL is the same qlogo endpoint the JS plugin used.
@@ -114,6 +155,7 @@ func (p *plugin) Register(router sdk.Router) error {
 	}{
 		{"memes.toggle", memeTogglePattern, "开启或关闭土块表情合成", p.handleToggle},
 		{"memes.list", memeListPattern, "本地列出土块表情模板与触发词", p.handleList},
+		{"memes.origin", pluginkit.OriginPattern, "查看引用土块列表卡片使用的背景原图", p.handleOrigin},
 	}
 	for _, rule := range rules {
 		if err := router.Rule(sdk.Rule{ID: rule.id, Event: "message", Pattern: rule.pattern, Description: rule.description}, rule.handler); err != nil {
@@ -123,9 +165,36 @@ func (p *plugin) Register(router sdk.Router) error {
 	return router.Accept(p.accept)
 }
 
-func (p *plugin) Start(context.Context) error { return nil }
+func (p *plugin) handleOrigin(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return pluginkit.HandleCardOriginCommand(ctx, c, c != nil && memeConfigEnabled(c.Config))
+}
 
-func (p *plugin) Stop(context.Context) error {
+func (p *plugin) Start(ctx context.Context) error {
+	// The supervisor is nil unless OTONASHI_MEMES_EMBED_SERVER is set; when it
+	// is present the generator shares the plugin's whole lifecycle.
+	if err := p.server.start(ctx); err != nil {
+		return err
+	}
+	// After the generator is up, keep only the templates it can really render:
+	// unsupported keywords must not trigger any reply at all.
+	p.refreshAvailableTemplates(ctx)
+	return nil
+}
+
+// refreshAvailableTemplates filters the accept index to the generator's live
+// template set. A failed lookup keeps the full corpus so startup never breaks.
+func (p *plugin) refreshAvailableTemplates(ctx context.Context) {
+	available, err := p.client.availableKeys(ctx)
+	if err != nil {
+		p.logger.Warn("meme availability lookup failed, keeping full corpus", "error", err)
+		return
+	}
+	p.indexPtr.Store(p.currentIndex().filter(available))
+	p.logger.Info("meme index filtered to available templates", "available", len(available))
+}
+
+func (p *plugin) Stop(ctx context.Context) error {
+	p.server.stop(ctx)
 	p.client.close()
 	return nil
 }
@@ -137,7 +206,7 @@ func (p *plugin) accept(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision
 		return sdk.AcceptNextPlugin, nil
 	}
 	text := memeMessageText(c.Event)
-	entry, keyword := p.index.Match(text)
+	entry, keyword := p.currentIndex().Match(text)
 	if entry == nil {
 		// This also lets the management rules (#土块表情开启/关闭/列表) run.
 		return sdk.AcceptNextPlugin, nil
@@ -174,27 +243,69 @@ func (p *plugin) accept(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision
 		targetID = at
 	}
 
-	request := memeRequest{Entry: entry, UserName: p.targetName(ctx, c, targetID)}
-	if entry.MinTexts != 0 && len(parts) > 1 {
+	// The generator's own parameters win over the bundled bq.json: the official
+	// two-person templates need one image, and an unknown key must be reported
+	// as such instead of as an image-count problem.
+	effective := entry
+	info, infoErr := p.templateInfo(ctx, entry.Key)
+	if errors.Is(infoErr, errMemeUnknownTemplate) {
+		return p.replyText(ctx, c, "该表情模板暂不可用")
+	}
+	if infoErr == nil {
+		effective = withMemeParams(entry, info)
+	}
+
+	request := memeRequest{Entry: effective, UserName: p.targetName(ctx, c, targetID)}
+	if effective.MinTexts != 0 && len(parts) > 1 {
 		request.Texts = parts[1:]
 	}
-	if entry.MinTexts == 0 && len(parts) > 1 {
+	if effective.MinTexts == 0 && len(parts) > 1 {
 		request.Arg = parts[1]
 	}
-	request.Images = p.collectImages(ctx, c, entry, targetID)
-	if entry.MinImages > 0 && len(request.Images) == 0 {
-		return p.replyText(ctx, c, memeRequirementText(entry))
+	request.Images = p.collectImages(ctx, c, effective, targetID)
+	if effective.MinImages > 0 && len(request.Images) == 0 {
+		return p.replyText(ctx, c, memeRequirementText(effective))
 	}
 
 	data, err := p.client.Generate(ctx, request)
 	if err != nil {
-		return p.handleGenerateError(ctx, c, entry, err)
+		return p.handleGenerateError(ctx, c, effective, err)
 	}
 	if ctx.Err() != nil {
 		return sdk.AcceptReturn, nil
 	}
 	_, replyErr := c.Reply(ctx, sdk.ImagePNG(data))
 	return sdk.AcceptReturn, replyErr
+}
+
+// templateInfo resolves a template's live parameter contract and caches only
+// successful answers. Unknown templates are intentionally not cached, so a
+// template registered later (like the rebuilt do) becomes usable immediately
+// without restarting the bot.
+func (p *plugin) templateInfo(ctx context.Context, key string) (memeTemplateInfo, error) {
+	p.infoMu.Lock()
+	info, ok := p.infoCache[key]
+	p.infoMu.Unlock()
+	if ok {
+		return info, nil
+	}
+	info, err := p.client.templateInfo(ctx, key)
+	if err == nil {
+		p.infoMu.Lock()
+		p.infoCache[key] = info
+		p.infoMu.Unlock()
+	}
+	return info, err
+}
+
+// withMemeParams returns a copy of entry carrying the generator's own limits.
+func withMemeParams(entry *memeEntry, info memeTemplateInfo) *memeEntry {
+	clone := *entry
+	clone.MinImages = info.MinImages
+	clone.MaxImages = info.MaxImages
+	clone.MinTexts = info.MinTexts
+	clone.MaxTexts = info.MaxTexts
+	return &clone
 }
 
 // collectImages mirrors the JS priority: for two-image templates the sender's
@@ -224,6 +335,12 @@ func (p *plugin) collectImages(ctx context.Context, c *sdk.Context, entry *memeE
 	}
 	if data != nil {
 		images = append(images, data)
+	}
+	// Two-image templates must still be generated when one avatar download
+	// fails: pad with the last successful image instead of letting the remote
+	// reject the request for an insufficient image count.
+	for len(images) > 0 && len(images) < entry.MinImages {
+		images = append(images, images[len(images)-1])
 	}
 	return images
 }
@@ -289,6 +406,8 @@ func (p *plugin) handleGenerateError(ctx context.Context, c *sdk.Context, entry 
 	}
 	var paramErr *memeParamError
 	switch {
+	case errors.Is(err, errMemeUnknownTemplate):
+		return p.replyText(ctx, c, "该表情模板暂不可用")
 	case errors.As(err, &paramErr):
 		return p.replyText(ctx, c, memeRequirementText(entry))
 	case errors.Is(err, errMemeBusy):
@@ -333,6 +452,19 @@ func (p *plugin) handleList(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	if c.Render == nil {
 		return p.replyTextResult(ctx, c, card.fallback)
 	}
+	request := BackgroundImageRequest{
+		AccountID: c.Runtime.AccountID,
+		GroupID:   c.Event.GroupID,
+		UserID:    c.Event.UserID,
+		Store:     c.Store,
+	}
+	var background BackgroundImage
+	if p.backgroundOrigin != nil {
+		background = p.backgroundOrigin(ctx, request)
+		card.BackgroundURI = background.URI
+	} else if p.backgroundImage != nil {
+		card.BackgroundURI = p.backgroundImage(ctx, request)
+	}
 	html, err := renderMemeListCard(card)
 	if err != nil {
 		return p.replyTextResult(ctx, c, card.fallback)
@@ -345,6 +477,7 @@ func (p *plugin) handleList(ctx context.Context, c *sdk.Context) (sdk.Result, er
 			DeviceScaleFactor: 2,
 			WaitUntil:         sdk.WaitDocumentStable,
 			WaitSelector:      "#ready",
+			OmitBackground:    true,
 		},
 	})
 	if outcome.Image == nil {
@@ -354,17 +487,26 @@ func (p *plugin) handleList(ctx context.Context, c *sdk.Context) (sdk.Result, er
 		}
 		return p.replyTextResult(ctx, c, text)
 	}
-	if _, err := c.Reply(ctx, sdk.ImagePNG(outcome.Image.Data)); err != nil {
+	result, err := c.Reply(ctx, sdk.ImagePNG(outcome.Image.Data))
+	if err != nil {
 		return sdk.Stop, err
+	}
+	if result.MessageID > 0 {
+		pluginkit.StoreCardOrigin(ctx, c, "memes", result.MessageID, background.Original, background.OriginalMIME, card.BackgroundURI != "")
 	}
 	return sdk.Stop, nil
 }
 
-// filterEntries returns templates whose tag equals the argument or whose
-// keywords contain it, ordered by template key for stable output.
+// filterEntries accepts a business group name, an exact raw tag, or a keyword
+// substring. Results are ordered by template key for stable output.
 func (p *plugin) filterEntries(argument string) []*memeEntry {
+	for _, group := range p.currentIndex().Groups() {
+		if group.Name == argument {
+			return append([]*memeEntry(nil), group.Entries...)
+		}
+	}
 	var matches []*memeEntry
-	for _, entry := range p.index.entries {
+	for _, entry := range p.currentIndex().entries {
 		matched := false
 		for _, tag := range entry.Tags {
 			if tag == argument {

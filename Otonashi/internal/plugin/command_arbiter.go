@@ -54,10 +54,23 @@ func (a commandArbiter) ClaimsLiteral(command string) bool {
 }
 
 func (a commandArbiter) ClaimsHigherPriority(text string) bool {
-	return a.claims(text, true)
+	return a.claimsOrdered(text, -1)
+}
+
+// ClaimsLater reports whether a plugin after the caller in dispatch order also
+// claims the text. Origin lookup uses it to support any number of card plugins.
+func (a commandArbiter) ClaimsLater(text string) bool {
+	return a.claimsOrdered(text, 1)
 }
 
 func (a commandArbiter) claims(text string, earlierOnly bool) bool {
+	if earlierOnly {
+		return a.claimsOrdered(text, -1)
+	}
+	return a.claimsOrdered(text, 0)
+}
+
+func (a commandArbiter) claimsOrdered(text string, direction int) bool {
 	if a.manager == nil || strings.TrimSpace(text) == "" {
 		return false
 	}
@@ -70,13 +83,13 @@ func (a commandArbiter) claims(text string, earlierOnly bool) bool {
 			break
 		}
 	}
-	if earlierOnly && self == nil {
+	if direction != 0 && self == nil {
 		m.mu.RUnlock()
 		return false
 	}
 	patterns := make([]*regexp.Regexp, 0, len(m.plugins))
 	for _, p := range m.plugins {
-		if p == self || (earlierOnly && !runsBefore(p, self)) {
+		if p == self || (direction < 0 && !runsBefore(p, self)) || (direction > 0 && !runsBefore(self, p)) {
 			continue
 		}
 		for _, rule := range p.rules {

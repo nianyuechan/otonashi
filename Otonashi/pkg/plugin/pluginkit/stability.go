@@ -75,6 +75,25 @@ var stabilityIndex = map[string]Stability{
 	"BrandWatermarkHTML": sdk.StabilityStable,
 	"JournalCornersHTML": sdk.StabilityStable,
 
+	// Shared original-image receipts and command arbitration.
+	"OriginCommandText":       sdk.StabilityStable,
+	"OriginPattern":           sdk.StabilityStable,
+	"OriginNoReplyText":       sdk.StabilityStable,
+	"OriginEmptyText":         sdk.StabilityStable,
+	"OriginMissingText":       sdk.StabilityStable,
+	"OriginMessageTTL":        sdk.StabilityStable,
+	"OriginImageTTL":          sdk.StabilityStable,
+	"OriginMessageRecord":     sdk.StabilityStable,
+	"OriginLookupState":       sdk.StabilityStable,
+	"OriginMissing":           sdk.StabilityStable,
+	"OriginFound":             sdk.StabilityStable,
+	"OriginEmpty":             sdk.StabilityStable,
+	"OriginMessageKey":        sdk.StabilityStable,
+	"OriginImageKey":          sdk.StabilityStable,
+	"StoreCardOrigin":         sdk.StabilityStable,
+	"LoadOrigin":              sdk.StabilityStable,
+	"HandleCardOriginCommand": sdk.StabilityStable,
+
 	// This classification surface.
 	"Stability":   sdk.StabilityStable,
 	"StabilityOf": sdk.StabilityStable,

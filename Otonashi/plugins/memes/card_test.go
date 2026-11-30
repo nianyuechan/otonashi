@@ -55,7 +55,7 @@ func TestMemeListCardSummaryHTML(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderMemeListCard: %v", err)
 	}
-	for _, want := range []string{"土块表情", "768", "1090", "米哈游", `id="ready"`, "TONASHI"} {
+	for _, want := range []string{"土块表情", "768", "1090", "动漫游戏", `id="ready"`, "TONASHI"} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("summary card HTML misses %q", want)
 		}
@@ -67,6 +67,28 @@ func TestMemeListCardSummaryHTML(t *testing.T) {
 	}
 	if card.height <= 0 {
 		t.Fatalf("summary card height = %d, want positive", card.height)
+	}
+}
+
+func TestMemeListCardGlassLayersHTML(t *testing.T) {
+	f := newMemeFixture(t)
+	html, err := renderMemeListCard(f.plugin.listCard(""))
+	if err != nil {
+		t.Fatalf("renderMemeListCard: %v", err)
+	}
+	for _, want := range []string{
+		"html,body{background:transparent}",
+		".backdrop{position:absolute;inset:24px;overflow:hidden;border-radius:22px",
+		"backdrop-filter:blur(18px)",
+		"backdrop-filter:blur(12px)",
+		"backdrop-filter:blur(6px)",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("glass card HTML misses %q", want)
+		}
+	}
+	if strings.Contains(html, "body::after") {
+		t.Fatal("glass card still paints an opaque page-level overlay outside the rounded card")
 	}
 }
 

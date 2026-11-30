@@ -55,6 +55,10 @@ type RenderOptions struct {
 	// WaitSelector waits for one CSS selector before capturing. Optional and
 	// limited to 2048 bytes by the render service.
 	WaitSelector string
+	// OmitBackground captures the page's default background as transparent.
+	// The HTML must keep the desired transparent regions unpainted; false keeps
+	// the existing default-background behavior for every other card.
+	OmitBackground bool
 }
 
 // RenderImage is one decoded PNG produced by the render service. Width and

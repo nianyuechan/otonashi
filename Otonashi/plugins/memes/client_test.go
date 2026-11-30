@@ -28,12 +28,13 @@ func testPNG(t *testing.T) []byte {
 // memeServer records calls and lets each test script the generator's answer.
 type memeServer struct {
 	*httptest.Server
-	calls     atomic.Int64
-	mu        sync.Mutex
-	lastForm  map[string][]string
-	lastFiles int
-	lastPath  string
-	release   chan struct{}
+	calls          atomic.Int64
+	mu             sync.Mutex
+	lastForm       map[string][]string
+	lastFiles      int
+	lastImageTypes []string
+	lastPath       string
+	release        chan struct{}
 }
 
 func newMemeServer(t *testing.T, body []byte, status int) *memeServer {
@@ -46,6 +47,9 @@ func newMemeServer(t *testing.T, body []byte, status int) *memeServer {
 		if err := r.ParseMultipartForm(32 << 20); err == nil && r.MultipartForm != nil {
 			srv.lastForm = r.MultipartForm.Value
 			srv.lastFiles = len(r.MultipartForm.File["images"])
+			for _, fh := range r.MultipartForm.File["images"] {
+				srv.lastImageTypes = append(srv.lastImageTypes, fh.Header.Get("Content-Type"))
+			}
 		}
 		release := srv.release
 		srv.mu.Unlock()
@@ -82,7 +86,7 @@ func TestMemeClientGeneratePostsForm(t *testing.T) {
 	client := srv.client(t, memeClientOptions{})
 	got, err := client.Generate(context.Background(), memeRequest{
 		Entry:    testEntry(),
-		Images:   [][]byte{{1, 2, 3}, {4, 5, 6}},
+		Images:   [][]byte{testPNG(t), testPNG(t)},
 		Texts:    []string{"我去", "洛天依"},
 		UserName: "小明",
 	})
@@ -99,6 +103,13 @@ func TestMemeClientGeneratePostsForm(t *testing.T) {
 	}
 	if srv.lastFiles != 2 {
 		t.Fatalf("images parts = %d, want 2", srv.lastFiles)
+	}
+	// The official generator rejects application/octet-stream uploads; every
+	// image part must carry the detected image content type.
+	for _, contentType := range srv.lastImageTypes {
+		if contentType != "image/png" {
+			t.Fatalf("image part content type = %q, want image/png", contentType)
+		}
 	}
 	texts := srv.lastForm["texts"]
 	if len(texts) != 2 || texts[0] != "我去" || texts[1] != "洛天依" {
@@ -255,6 +266,17 @@ func TestMemeClientParamError(t *testing.T) {
 	}
 	if paramErr.Status != http.StatusBadRequest {
 		t.Fatalf("param error status = %d, want 400", paramErr.Status)
+	}
+}
+
+// TestMemeClientUnknownTemplate proves 404 is classified separately from the
+// parameter-count error so users are not told to add images that cannot help.
+func TestMemeClientUnknownTemplate(t *testing.T) {
+	srv := newMemeServer(t, []byte("not found"), http.StatusNotFound)
+	client := srv.client(t, memeClientOptions{})
+	_, err := client.Generate(context.Background(), memeRequest{Entry: testEntry()})
+	if !errors.Is(err, errMemeUnknownTemplate) {
+		t.Fatalf("Generate error = %v, want errMemeUnknownTemplate", err)
 	}
 }
 

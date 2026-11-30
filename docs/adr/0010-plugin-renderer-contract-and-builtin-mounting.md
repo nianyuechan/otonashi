@@ -24,7 +24,8 @@ type Renderer interface {
 }
 ```
 
-- `RenderRequest{HTML, Options}`、`RenderOptions{Width, Height, DeviceScaleFactor, Timeout, WaitUntil, WaitSelector}`、`RenderImage{Data, Width, Height}` 只描述"要渲染什么、拿到了什么"，不含 URL、鉴权、重试或 `code`/`status` 字段；
+- `RenderRequest{HTML, Options}`、`RenderOptions{Width, Height, DeviceScaleFactor, Timeout, WaitUntil, WaitSelector, OmitBackground}`、`RenderImage{Data, Width, Height}` 只描述"要渲染什么、拿到了什么"，不含 URL、鉴权、重试或 `code`/`status` 字段；
+- `OmitBackground` 是默认关闭的增量选项；开启时对应线格式 `omit_background: true`，go-render 将 Chromium 默认背景设为透明并继续输出无损 PNG，供圆角卡片保留外圈 alpha。未开启的既有卡片仍使用原默认背景，行为不变。
 - `Render` 返回成功图片或已分类的后端错误；`RenderWithFallback` 保证"要么图片、要么可读中文文案"，把错误分类文案的重复劳动从每个插件收回核心；
 - 新增 `ErrRenderUnavailable`（核心未注入后端）与 `ErrRenderImageTooLarge`（超过单次发送上限），与既有的 `ErrNotRunning`、`ErrCapabilityRequired` 组成四个可区分状态；
 - `MaxRenderImageBytes = 8 << 20`：8 MiB 的 PNG 经 `base64://` 后约 11 MiB，是"一张卡片不独占一次发送预算"的经验上限。超限不截断、不压缩，直接降级为文本。

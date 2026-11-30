@@ -15,9 +15,11 @@ const (
 )
 
 type helpHeroEntry struct {
-	slot  int64
-	uri   string
-	ready chan struct{}
+	slot         int64
+	uri          string
+	original     []byte
+	originalMIME string
+	ready        chan struct{}
 }
 
 // helpHeroCache pins one final cover per time slot and policy scope so main and
@@ -79,27 +81,45 @@ func (c *helpHeroCache) dataURI(ctx context.Context, accountID, groupID int64) s
 	c.entries[key] = entry
 	c.mu.Unlock()
 
-	uri := c.load(ctx, accountID, groupID)
+	uri, original, originalMIME := c.load(ctx, accountID, groupID)
 	c.mu.Lock()
 	entry.uri = uri
+	entry.original = original
+	entry.originalMIME = originalMIME
 	close(entry.ready)
 	c.mu.Unlock()
 	return uri
 }
 
-func (c *helpHeroCache) load(ctx context.Context, accountID, groupID int64) string {
+func (c *helpHeroCache) load(ctx context.Context, accountID, groupID int64) (string, []byte, string) {
 	picture, err := c.provider.Illustration(ctx, IllustrationRequest{Kind: "help", AccountID: accountID, GroupID: groupID})
 	if err != nil {
 		c.logger.Warn("help hero illustration fallback", "reason", "network error")
-		return helpMainDataURI
+		return helpMainDataURI, nil, ""
 	}
 	if len(picture.Data) == 0 {
-		return helpMainDataURI
+		return helpMainDataURI, nil, ""
 	}
 	uri, err := illustrationCoverDataURI(picture.Data, 700, 200)
 	if err != nil {
 		c.logger.Warn("help hero illustration fallback", "reason", "invalid image")
-		return helpMainDataURI
+		return helpMainDataURI, nil, ""
 	}
-	return uri
+	original, originalMIME := picture.OriginalImage()
+	return uri, original, originalMIME
+}
+
+// original 找回同一缓存条目中的未缩放字节，缓存图片命中时也能登记原图。
+func (c *helpHeroCache) original(uri string) ([]byte, string) {
+	if c == nil || uri == "" {
+		return nil, ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, entry := range c.entries {
+		if entry.uri == uri {
+			return entry.original, entry.originalMIME
+		}
+	}
+	return nil, ""
 }

@@ -23,6 +23,7 @@ type memeSmokeOptions struct {
 	TimeoutMS         int     `json:"timeout_ms,omitempty"`
 	WaitUntil         string  `json:"wait_until,omitempty"`
 	WaitSelector      string  `json:"wait_selector,omitempty"`
+	OmitBackground    bool    `json:"omit_background,omitempty"`
 }
 
 type memeSmokeCase struct {
@@ -34,7 +35,7 @@ type memeSmokeCase struct {
 }
 
 // TestCaptureMemeListRenderRequests writes the summary, keyword-filtered and
-// tag-filtered cards. Enable with MEMES_RENDER_SMOKE_REQUESTS=<output.json>.
+// group-filtered cards. Enable with MEMES_RENDER_SMOKE_REQUESTS=<output.json>.
 func TestCaptureMemeListRenderRequests(t *testing.T) {
 	output := os.Getenv("MEMES_RENDER_SMOKE_REQUESTS")
 	if output == "" {
@@ -47,9 +48,9 @@ func TestCaptureMemeListRenderRequests(t *testing.T) {
 		argument string
 		contains []string
 	}{
-		{"memes-summary", "", []string{"土块表情", "768", "1090", "米哈游"}},
+		{"memes-summary", "", []string{"土块表情", "768", "1090", "动漫游戏"}},
 		{"memes-filter-keyword", "打棒球", []string{"打棒球", "play_baseball"}},
-		{"memes-filter-tag", "米哈游", []string{"米哈游"}},
+		{"memes-filter-group", "动漫游戏", []string{"动漫游戏", "bronya_holdsign"}},
 	} {
 		card := f.plugin.listCard(item.argument)
 		html, err := renderMemeListCard(card)
@@ -78,6 +79,7 @@ func TestCaptureMemeListRenderRequests(t *testing.T) {
 			TimeoutMS:         int((15 * time.Second).Milliseconds()),
 			WaitUntil:         sdk.WaitDocumentStable,
 			WaitSelector:      "#ready",
+			OmitBackground:    true,
 		}
 		cases = append(cases, testCase)
 	}

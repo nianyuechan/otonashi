@@ -399,6 +399,18 @@ try {
     if (-not [string]::IsNullOrWhiteSpace($StatusAddr)) {
         $env:OTONASHI_STATUS_ADDR = $StatusAddr
     }
+    # 土块表情生成服务：默认随音无托管启动（memes.core 拉起 Python 子进程）。
+    # 仅在本机 tools 目录存在时启用；已设置的环境变量优先，便于其他部署覆盖。
+    $memeToolsRoot = Join-Path (Split-Path -Parent $root) 'tools'
+    $memeServerScript = Join-Path $memeToolsRoot 'meme-server\official_server.py'
+    $memeServerWorkDir = Join-Path $memeToolsRoot 'meme-generator-src'
+    if ((Test-Path -LiteralPath $memeServerScript) -and (Test-Path -LiteralPath $memeServerWorkDir)) {
+        if (-not $env:OTONASHI_MEMES_EMBED_SERVER) { $env:OTONASHI_MEMES_EMBED_SERVER = '1' }
+        if (-not $env:OTONASHI_MEMES_SERVER_SCRIPT) { $env:OTONASHI_MEMES_SERVER_SCRIPT = $memeServerScript }
+        if (-not $env:OTONASHI_MEMES_SERVER_WORKDIR) { $env:OTONASHI_MEMES_SERVER_WORKDIR = $memeServerWorkDir }
+        if (-not $env:OTONASHI_MEMES_BASE_URL) { $env:OTONASHI_MEMES_BASE_URL = 'http://127.0.0.1:8000/memes/' }
+        Write-Host "土块生成服务：随音无托管启动（$memeServerWorkDir）"
+    }
     $otonashiArguments = @('-config', "`"$configPath`"")
 
     if ($Background) {

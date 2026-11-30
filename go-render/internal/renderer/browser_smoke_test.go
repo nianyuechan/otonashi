@@ -100,18 +100,47 @@ func TestChromedpSmoke(t *testing.T) {
 	}
 	t.Logf("fast PNG kept pixels: default_bytes=%d fast_bytes=%d", len(image), len(fastImage))
 
+	// Decode the request from JSON so this also proves the public wire option is
+	// preserved. A transparent page must produce transparent PNG corners, while
+	// the glass panel itself keeps a genuinely partial alpha channel.
+	var transparentRequest api.Request
+	if err := json.Unmarshal([]byte(`{"html":"<!doctype html><html><head><style>html,body{margin:0;background:transparent}.glass{position:absolute;inset:8px;border-radius:12px;background:rgba(60,70,140,.5)}</style></head><body><div class=\"glass\" id=\"ready\"></div></body></html>","options":{"width":64,"height":64,"device_scale_factor":1,"wait_selector":"#ready","omit_background":true}}`), &transparentRequest); err != nil {
+		t.Fatalf("decode transparent request: %v", err)
+	}
+	if err := transparentRequest.Validate(20 * time.Second); err != nil {
+		t.Fatalf("transparent Validate() error = %v", err)
+	}
+	transparentImage, err := service.Render(context.Background(), transparentRequest)
+	if err != nil {
+		t.Fatalf("transparent Render() error = %v", err)
+	}
+	transparentPixels, err := png.Decode(bytes.NewReader(transparentImage))
+	if err != nil {
+		t.Fatalf("decode transparent PNG: %v", err)
+	}
+	bounds := transparentPixels.Bounds()
+	for _, point := range []struct{ x, y int }{{bounds.Min.X, bounds.Min.Y}, {bounds.Max.X - 1, bounds.Min.Y}, {bounds.Min.X, bounds.Max.Y - 1}, {bounds.Max.X - 1, bounds.Max.Y - 1}} {
+		if _, _, _, alpha := transparentPixels.At(point.x, point.y).RGBA(); alpha != 0 {
+			t.Fatalf("transparent corner %v alpha = %d, want 0", point, alpha)
+		}
+	}
+	if _, _, _, alpha := transparentPixels.At((bounds.Min.X+bounds.Max.X)/2, (bounds.Min.Y+bounds.Max.Y)/2).RGBA(); alpha == 0 || alpha == 0xffff {
+		t.Fatalf("glass center alpha = %d, want a partial alpha channel", alpha)
+	}
+
 	requestsPath := os.Getenv("RENDER_SMOKE_LOGIER_REQUESTS")
 	deerPath := os.Getenv("RENDER_SMOKE_DEER_REQUESTS")
 	helpPath := os.Getenv("RENDER_SMOKE_HELP_REQUESTS")
 	accountHelpPath := os.Getenv("RENDER_SMOKE_HELP_ACCOUNT_REQUESTS")
 	pluginHelpPath := os.Getenv("RENDER_SMOKE_PLUGIN_HELP_REQUESTS")
 	remoteHelpPath := os.Getenv("RENDER_SMOKE_REMOTE_HELP_REQUESTS")
-	if requestsPath == "" && deerPath == "" && helpPath == "" && accountHelpPath == "" && pluginHelpPath == "" && remoteHelpPath == "" {
+	memesPath := os.Getenv("RENDER_SMOKE_MEMES_REQUESTS")
+	if requestsPath == "" && deerPath == "" && helpPath == "" && accountHelpPath == "" && pluginHelpPath == "" && remoteHelpPath == "" && memesPath == "" {
 		return
 	}
 	outputDir := os.Getenv("RENDER_SMOKE_OUTPUT")
 	if outputDir == "" {
-		t.Fatal("RENDER_SMOKE_OUTPUT is required with RENDER_SMOKE_LOGIER_REQUESTS, RENDER_SMOKE_DEER_REQUESTS, RENDER_SMOKE_HELP_REQUESTS or RENDER_SMOKE_HELP_ACCOUNT_REQUESTS")
+		t.Fatal("RENDER_SMOKE_OUTPUT is required with captured render requests")
 	}
 	if requestsPath != "" {
 		renderCapturedCards(t, service, requestsPath, outputDir, 24, "logier")
@@ -130,6 +159,9 @@ func TestChromedpSmoke(t *testing.T) {
 	}
 	if remoteHelpPath != "" {
 		renderCapturedCards(t, service, remoteHelpPath, outputDir, 3, "remote-help")
+	}
+	if memesPath != "" {
+		renderCapturedCards(t, service, memesPath, outputDir, 3, "memes")
 	}
 }
 
@@ -273,6 +305,26 @@ func renderCapturedCards(t *testing.T, service *Service, requestsPath, outputDir
 			if decoded.Width != wantWidth || decoded.Height != wantHeight {
 				t.Fatalf("PNG dimensions = %dx%d, want %dx%d (CSS %dx%d, scale %v)",
 					decoded.Width, decoded.Height, wantWidth, wantHeight, req.Options.Width, req.Options.Height, req.Options.DeviceScaleFactor)
+			}
+			if req.Options.OmitBackground {
+				pixels, err := png.Decode(bytes.NewReader(image))
+				if err != nil {
+					t.Fatalf("decode transparent business card: %v", err)
+				}
+				bounds := pixels.Bounds()
+				width, height := bounds.Dx(), bounds.Dy()
+				for _, point := range []struct{ x, y int }{
+					{0, 0}, {width - 1, 0}, {0, height - 1}, {width - 1, height - 1},
+					{width / 2, 0}, {0, height / 2}, {width - 1, height / 2}, {width / 2, height - 1},
+				} {
+					if _, _, _, alpha := pixels.At(point.x, point.y).RGBA(); alpha != 0 {
+						t.Fatalf("transparent margin %v alpha = %d, want 0", point, alpha)
+					}
+				}
+				if _, _, _, alpha := pixels.At(width/2, height/2).RGBA(); alpha == 0 {
+					t.Fatal("card center is transparent; the glass content was lost")
+				}
+				t.Log("transparent PNG margins and glass center verified")
 			}
 			if len(image) > 8<<20 {
 				t.Fatalf("business card exceeds the 8 MiB send budget: %d bytes", len(image))

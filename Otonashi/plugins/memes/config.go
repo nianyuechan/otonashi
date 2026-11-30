@@ -6,15 +6,20 @@ package memes
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
 // BaseURLFromConfig returns the trimmed base_url override, or "" when the
-// setting is absent or not a string. An empty result keeps the default
-// generator; an invalid URL is rejected later by the client constructor.
+// setting is absent or not a string. The OTONASHI_MEMES_BASE_URL environment
+// variable wins over the YAML value so an operator can point the plugin at a
+// local meme-generator without editing config.local.yaml.
 func BaseURLFromConfig(view sdk.ConfigView) string {
+	if override := strings.TrimSpace(os.Getenv("OTONASHI_MEMES_BASE_URL")); override != "" {
+		return override
+	}
 	if view == nil {
 		return ""
 	}

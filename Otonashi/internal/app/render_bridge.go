@@ -49,6 +49,7 @@ func toRenderRequest(request sdk.RenderRequest) renderclient.Request {
 			TimeoutMS:         timeoutMilliseconds(request.Options.Timeout),
 			WaitUntil:         request.Options.WaitUntil,
 			WaitSelector:      request.Options.WaitSelector,
+			OmitBackground:    request.Options.OmitBackground,
 		},
 	}
 }

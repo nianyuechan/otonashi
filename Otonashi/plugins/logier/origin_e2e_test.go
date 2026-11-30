@@ -289,13 +289,13 @@ func TestOriginCommandThroughManagerAndQQReplyAtFormat(t *testing.T) {
 	if err := manager.HandleEvent(context.Background(), originManagerEvent(10, 200, 20, 8005, originQuotedCommand(fortuneCardID)...)); err != nil {
 		t.Fatal(err)
 	}
-	if got := originReplyMessageText(t, sender.lastOutgoing()); got != "未找到该卡片的原图记录，可能已过期或不是运势/签到卡片。" {
+	if got := originReplyMessageText(t, sender.lastOutgoing()); got != "未找到该卡片的原图记录，可能已过期或不支持查看原图。" {
 		t.Fatalf("cross-group text = %q", got)
 	}
 	if err := manager.HandleEvent(context.Background(), originManagerEvent(11, 100, 20, 8006, originQuotedCommand(fortuneCardID)...)); err != nil {
 		t.Fatal(err)
 	}
-	if got := originReplyMessageText(t, sender.lastOutgoing()); got != "未找到该卡片的原图记录，可能已过期或不是运势/签到卡片。" {
+	if got := originReplyMessageText(t, sender.lastOutgoing()); got != "未找到该卡片的原图记录，可能已过期或不支持查看原图。" {
 		t.Fatalf("cross-account text = %q", got)
 	}
 }

@@ -144,13 +144,18 @@ type memeFixture struct {
 	query  *fakeQuerier
 	server *httptest.Server
 
-	mu          sync.Mutex
-	avatarIDs   []int64
-	formTexts   []string
-	formImages  int
-	lastArgs    string
-	status      int
-	avatarBytes []byte
+	mu            sync.Mutex
+	avatarIDs     []int64
+	formTexts     []string
+	formImages    int
+	lastArgs      string
+	status        int
+	avatarBytes   []byte
+	failAvatars   map[int64]bool
+	infoCalls     []string
+	infoUnknown   map[string]bool
+	infoParams    map[string]memeTemplateInfo
+	availableKeys []string
 }
 
 func newMemeFixture(t *testing.T) *memeFixture {
@@ -169,8 +174,45 @@ func newMemeFixture(t *testing.T) *memeFixture {
 			fmt.Sscanf(strings.TrimPrefix(r.URL.Path, "/avatar/"), "%d", &id)
 			f.mu.Lock()
 			f.avatarIDs = append(f.avatarIDs, id)
+			failed := f.failAvatars[id]
 			f.mu.Unlock()
+			if failed {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			_, _ = w.Write(f.avatarBytes)
+			return
+		}
+		if r.URL.Path == "/memes/keys" {
+			f.mu.Lock()
+			keys := f.availableKeys
+			f.mu.Unlock()
+			if keys == nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(keys)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/memes/") && strings.HasSuffix(r.URL.Path, "/info") {
+			key := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/memes/"), "/info")
+			f.mu.Lock()
+			f.infoCalls = append(f.infoCalls, key)
+			unknown := f.infoUnknown[key]
+			info, hasInfo := f.infoParams[key]
+			f.mu.Unlock()
+			if unknown {
+				w.WriteHeader(531)
+				_, _ = w.Write([]byte(`{"detail":"表情不存在"}`))
+				return
+			}
+			if !hasInfo {
+				// Default: the info endpoint is unavailable, so the plugin must
+				// fall back to the bundled bq.json parameters.
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"params_type": info})
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/memes/") {
@@ -449,8 +491,8 @@ func TestListCommandSummary(t *testing.T) {
 	if !strings.Contains(text, "768") || !strings.Contains(text, "1090") {
 		t.Fatalf("list summary = %q, want corpus counts 768/1090", text)
 	}
-	if !strings.Contains(text, "米哈游") {
-		t.Fatalf("list summary = %q, want tag groups", text)
+	if !strings.Contains(text, "动漫游戏") {
+		t.Fatalf("list summary = %q, want business groups", text)
 	}
 }
 
@@ -477,6 +519,123 @@ func TestAcceptParamErrorKeepsLegacyHint(t *testing.T) {
 	got := textOf(f.sender.last(t))
 	if !strings.Contains(got, "至少需要0张图片") || !strings.Contains(got, "2个文字描述") {
 		t.Fatalf("param error reply = %q, want the legacy requirement hint", got)
+	}
+}
+
+// TestCollectImagesPadsToMinimum proves a two-image template still goes out
+// with two images when the sender avatar download fails: the last successful
+// image is reused instead of letting the generator reject the request.
+func TestCollectImagesPadsToMinimum(t *testing.T) {
+	f := newMemeFixture(t)
+	f.failAvatars = map[int64]bool{20: true}
+	entry := &memeEntry{Key: "do", MinImages: 2}
+	images := f.plugin.collectImages(context.Background(), f.context("撅", sdk.At(30)), entry, 30)
+	if len(images) != 2 {
+		t.Fatalf("collected %d images, want 2 after padding", len(images))
+	}
+	if len(images[0]) != len(images[1]) {
+		t.Fatal("padding should reuse the successful avatar bytes")
+	}
+}
+
+// TestAcceptUnknownTemplateUsesDistinctReply proves a 404 from the generator is
+// reported as an unavailable template, not as an image-count problem.
+func TestAcceptUnknownTemplateUsesDistinctReply(t *testing.T) {
+	f := newMemeFixture(t)
+	f.status = http.StatusNotFound
+	if _, err := f.plugin.accept(context.Background(), f.context("5000兆 我去 洛天依")); err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	got := textOf(f.sender.last(t))
+	if got != "该表情模板暂不可用" {
+		t.Fatalf("unknown template reply = %q, want 该表情模板暂不可用", got)
+	}
+}
+
+// TestAcceptUsesGeneratorInfoForImageCount proves the live generator contract
+// wins over bq.json: the official two-person template needs one image, so the
+// plugin must not send two and get rejected.
+func TestAcceptUsesGeneratorInfoForImageCount(t *testing.T) {
+	f := newMemeFixture(t)
+	f.infoParams = map[string]memeTemplateInfo{
+		"always": {MinImages: 1, MaxImages: 1, MinTexts: 0, MaxTexts: 0},
+	}
+	decision, err := f.plugin.accept(context.Background(), f.context("一直", sdk.At(30)))
+	if err != nil || decision != sdk.AcceptReturn {
+		t.Fatalf("accept = (%v, %v), want AcceptReturn", decision, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.formImages != 1 {
+		t.Fatalf("generator images = %d, want 1 after info calibration", f.formImages)
+	}
+	if len(f.infoCalls) == 0 || f.infoCalls[0] != "always" {
+		t.Fatalf("info calls = %v, want the always info lookup", f.infoCalls)
+	}
+}
+
+// TestAcceptUnknownTemplateFromInfo proves a 531 from the info endpoint short-
+// circuits generation with a clear message instead of an image-count error.
+func TestAcceptUnknownTemplateFromInfo(t *testing.T) {
+	f := newMemeFixture(t)
+	f.infoUnknown = map[string]bool{"do": true}
+	decision, err := f.plugin.accept(context.Background(), f.context("撅", sdk.At(30)))
+	if err != nil || decision != sdk.AcceptReturn {
+		t.Fatalf("accept = (%v, %v), want AcceptReturn", decision, err)
+	}
+	if got := textOf(f.sender.last(t)); got != "该表情模板暂不可用" {
+		t.Fatalf("reply = %q, want 该表情模板暂不可用", got)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.formImages != 0 {
+		t.Fatal("generation was attempted for an unknown template")
+	}
+}
+
+// TestStartFiltersUnavailableTemplates proves Start keeps only the templates
+// the generator can really render: unsupported keywords stop matching and the
+// list card reports the reduced counts instead of 768.
+func TestStartFiltersUnavailableTemplates(t *testing.T) {
+	f := newMemeFixture(t)
+	f.availableKeys = []string{"petpet", "always"}
+	if err := f.plugin.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if entry, _ := f.plugin.currentIndex().Match("撅"); entry != nil {
+		t.Fatal("do should be filtered out of matching")
+	}
+	if entry, _ := f.plugin.currentIndex().Match("打棒球"); entry != nil {
+		t.Fatal("play_baseball should be filtered out of matching")
+	}
+	if entry, _ := f.plugin.currentIndex().Match("摸摸"); entry == nil {
+		t.Fatal("petpet should remain available")
+	}
+	card := f.plugin.listCard("")
+	if card.TotalEntries != 2 {
+		t.Fatalf("TotalEntries = %d, want 2 after filtering", card.TotalEntries)
+	}
+	wantKeywords := 0
+	for _, key := range f.availableKeys {
+		wantKeywords += len(f.plugin.currentIndex().entries[key].Keywords)
+	}
+	if card.TotalKeywords != wantKeywords {
+		t.Fatalf("TotalKeywords = %d, want %d after filtering", card.TotalKeywords, wantKeywords)
+	}
+}
+
+// TestStartKeepsCorpusWhenKeysUnavailable proves a failed availability lookup
+// never breaks startup or silently drops the whole corpus.
+func TestStartKeepsCorpusWhenKeysUnavailable(t *testing.T) {
+	f := newMemeFixture(t)
+	if err := f.plugin.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if entry, _ := f.plugin.currentIndex().Match("摸摸"); entry == nil {
+		t.Fatal("petpet should remain after a failed keys lookup")
+	}
+	if got := len(f.plugin.currentIndex().entries); got != 768 {
+		t.Fatalf("entries = %d, want the full corpus after a failed lookup", got)
 	}
 }
 

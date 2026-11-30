@@ -43,6 +43,7 @@ type Options struct {
 	TimeoutMS         int     `json:"timeout_ms,omitempty"`
 	WaitUntil         string  `json:"wait_until,omitempty"`
 	WaitSelector      string  `json:"wait_selector,omitempty"`
+	OmitBackground    bool    `json:"omit_background,omitempty"`
 }
 
 type Error struct {

@@ -18,12 +18,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"sync"
@@ -47,6 +49,9 @@ var (
 	errMemeBusy         = errors.New("memes: generator concurrency limit reached")
 	errMemeUnavailable  = errors.New("memes: remote generator unavailable")
 	errMemeInvalidImage = errors.New("memes: invalid generated image")
+	// errMemeUnknownTemplate marks a 404 from the generator: the template does
+	// not exist in this deployment, which is not a parameter-count problem.
+	errMemeUnknownTemplate = errors.New("memes: unknown template")
 )
 
 // memeParamError marks a 4xx answer: the legacy bot replied with the template's
@@ -57,6 +62,74 @@ type memeParamError struct {
 
 func (e *memeParamError) Error() string {
 	return fmt.Sprintf("memes: generator rejected parameters with status %d", e.Status)
+}
+
+// memeTemplateInfo is the generator's own parameter contract for a template.
+// The bundled bq.json and the live generator can disagree (the official
+// two-person templates need one image, not two), so the live value wins.
+type memeTemplateInfo struct {
+	MinImages int `json:"min_images"`
+	MaxImages int `json:"max_images"`
+	MinTexts  int `json:"min_texts"`
+	MaxTexts  int `json:"max_texts"`
+}
+
+// templateInfo fetches /memes/{key}/info and treats both 404 and the official
+// 531 "template does not exist" answer as errMemeUnknownTemplate.
+func (c *memeClient) templateInfo(ctx context.Context, key string) (memeTemplateInfo, error) {
+	endpoint := c.base.JoinPath(key, "info").String()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return memeTemplateInfo{}, fmt.Errorf("%w: build info request", errMemeUnavailable)
+	}
+	request.Header.Set("User-Agent", "Otonashi-memes/1.0")
+	response, err := c.http.Do(request)
+	if err != nil {
+		return memeTemplateInfo{}, fmt.Errorf("%w: %v", errMemeUnavailable, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound || response.StatusCode == 531 {
+		return memeTemplateInfo{}, errMemeUnknownTemplate
+	}
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return memeTemplateInfo{}, fmt.Errorf("%w: info status %d", errMemeUnavailable, response.StatusCode)
+	}
+	var payload struct {
+		ParamsType memeTemplateInfo `json:"params_type"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&payload); err != nil {
+		return memeTemplateInfo{}, fmt.Errorf("%w: decode info", errMemeUnavailable)
+	}
+	return payload.ParamsType, nil
+}
+
+// availableKeys returns the set of templates the live generator can actually
+// render. The accept index is filtered to this set so unsupported keywords never
+// trigger a reply at all.
+func (c *memeClient) availableKeys(ctx context.Context) (map[string]bool, error) {
+	endpoint := c.base.JoinPath("keys").String()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: build keys request", errMemeUnavailable)
+	}
+	request.Header.Set("User-Agent", "Otonashi-memes/1.0")
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errMemeUnavailable, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return nil, fmt.Errorf("%w: keys status %d", errMemeUnavailable, response.StatusCode)
+	}
+	var keys []string
+	if err := json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(&keys); err != nil {
+		return nil, fmt.Errorf("%w: decode keys", errMemeUnavailable)
+	}
+	available := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		available[key] = true
+	}
+	return available, nil
 }
 
 // memeRequest is one generation request. Images are already-downloaded bytes;
@@ -221,7 +294,21 @@ func (c *memeClient) generate(ctx context.Context, req memeRequest, args string)
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 	for index, imageBytes := range req.Images {
-		part, err := writer.CreateFormFile("images", fmt.Sprintf("image-%d.png", index))
+		// The official meme-generator service decodes uploads by content type:
+		// Go's CreateFormFile always sends application/octet-stream and gets
+		// rejected with "cannot identify image file". Send the real image type.
+		contentType := http.DetectContentType(imageBytes)
+		extension := ".png"
+		switch contentType {
+		case "image/jpeg":
+			extension = ".jpg"
+		case "image/gif":
+			extension = ".gif"
+		}
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="images"; filename="image-%d%s"`, index, extension))
+		header.Set("Content-Type", contentType)
+		part, err := writer.CreatePart(header)
 		if err != nil {
 			return nil, fmt.Errorf("%w: build image part", errMemeUnavailable)
 		}
@@ -257,6 +344,8 @@ func (c *memeClient) generate(ctx context.Context, req memeRequest, args string)
 	switch {
 	case response.StatusCode >= 200 && response.StatusCode <= 299:
 		// continue below
+	case response.StatusCode == http.StatusNotFound:
+		return nil, errMemeUnknownTemplate
 	case response.StatusCode >= 400 && response.StatusCode <= 499:
 		return nil, &memeParamError{Status: response.StatusCode}
 	default:

@@ -34,8 +34,18 @@ type memePageGeometry struct {
 	ViewportWidth        float64    `json:"viewportWidth"`
 	ViewportHeight       float64    `json:"viewportHeight"`
 	Container            memeRect   `json:"container"`
+	Header               memeRect   `json:"header"`
+	Title                memeRect   `json:"title"`
+	TitleContent         memeRect   `json:"titleContent"`
 	Footer               memeRect   `json:"footer"`
+	FooterContent        memeRect   `json:"footerContent"`
 	Stats                memeRect   `json:"stats"`
+	FirstStatContent     memeRect   `json:"firstStatContent"`
+	LastStatContent      memeRect   `json:"lastStatContent"`
+	Usage                memeRect   `json:"usage"`
+	UsageContent         memeRect   `json:"usageContent"`
+	FirstGroupContent    memeRect   `json:"firstGroupContent"`
+	FirstEntryContent    memeRect   `json:"firstEntryContent"`
 	Entries              []memeRect `json:"entries"`
 	Groups               []memeRect `json:"groups"`
 	UsageItems           []memeRect `json:"usageItems"`
@@ -140,6 +150,43 @@ func assertMemeGeometry(t *testing.T, geometry memePageGeometry) {
 		t.Errorf("%s: horizontal overflow, scrollWidth=%.2f viewport=%.2f",
 			geometry.Name, geometry.DocumentScrollWidth, geometry.ViewportWidth)
 	}
+	assertMemeGrid(t, geometry)
+}
+
+func assertMemeGrid(t *testing.T, geometry memePageGeometry) {
+	t.Helper()
+	firstRow := geometry.FirstGroupContent
+	if len(geometry.Groups) == 0 && len(geometry.Entries) > 0 {
+		firstRow = geometry.FirstEntryContent
+	}
+	for name, rect := range map[string]memeRect{
+		"title": geometry.TitleContent, "first row": firstRow,
+		"usage": geometry.UsageContent, "footer": geometry.FooterContent,
+	} {
+		if rect.Left != 60 || rect.Right != 640 {
+			t.Errorf("%s: %s content edges = %.2f,%.2f, want 60,640", geometry.Name, name, rect.Left, rect.Right)
+		}
+	}
+	if geometry.Stats.Width > 0 && (geometry.FirstStatContent.Left != 60 || geometry.LastStatContent.Right != 640) {
+		t.Errorf("%s: stat content edges = %.2f,%.2f, want 60,640",
+			geometry.Name, geometry.FirstStatContent.Left, geometry.LastStatContent.Right)
+	}
+	outerReference := geometry.Stats
+	if len(geometry.Groups) > 0 {
+		outerReference = geometry.Groups[0]
+	} else if len(geometry.Entries) > 0 {
+		outerReference = geometry.Entries[0]
+	}
+	for name, rect := range map[string]memeRect{"header": geometry.Header, "usage": geometry.Usage, "footer": geometry.Footer} {
+		if rect.Left != outerReference.Left || rect.Right != outerReference.Right {
+			t.Errorf("%s: %s outer edges = %.2f,%.2f, want %.2f,%.2f",
+				geometry.Name, name, rect.Left, rect.Right, outerReference.Left, outerReference.Right)
+		}
+	}
+	if geometry.Stats.Width > 0 && (geometry.Stats.Left != outerReference.Left || geometry.Stats.Right != outerReference.Right) {
+		t.Errorf("%s: stats outer edges = %.2f,%.2f, want %.2f,%.2f",
+			geometry.Name, geometry.Stats.Left, geometry.Stats.Right, outerReference.Left, outerReference.Right)
+	}
 }
 
 const memeGeometryExpression = `(() => {
@@ -148,10 +195,28 @@ const memeGeometryExpression = `(() => {
     const box = element.getBoundingClientRect();
     return {top: box.top, bottom: box.bottom, left: box.left, right: box.right, width: box.width, height: box.height};
   };
+  const contentRect = (element) => {
+    if (!element) return rect(null);
+    const box = rect(element);
+    const style = getComputedStyle(element);
+    const left = box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+    const right = box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+    return {...box, left, right, width: right - left};
+  };
   return {
     container: rect(document.querySelector('.container')),
+    header: rect(document.querySelector('.header')),
+    title: rect(document.querySelector('.title')),
+    titleContent: contentRect(document.querySelector('.title')),
     footer: rect(document.querySelector('.footer')),
+    footerContent: contentRect(document.querySelector('.footer')),
     stats: rect(document.querySelector('.stats')),
+    firstStatContent: contentRect(document.querySelector('.stat')),
+    lastStatContent: contentRect(document.querySelector('.stat:last-child')),
+    usage: rect(document.querySelector('.usage')),
+    usageContent: contentRect(document.querySelector('.usage')),
+    firstGroupContent: contentRect(document.querySelector('.group')),
+    firstEntryContent: contentRect(document.querySelector('.entry')),
     entries: Array.from(document.querySelectorAll('.entry')).map(rect),
     groups: Array.from(document.querySelectorAll('.group')).map(rect),
     usageItems: Array.from(document.querySelectorAll('.usage li')).map(rect),

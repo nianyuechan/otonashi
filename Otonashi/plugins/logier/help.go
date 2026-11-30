@@ -369,7 +369,7 @@ func (p *helpPlugin) Descriptor() sdk.Descriptor {
 		Priority:     HelpPriority,
 		Description:  "音无分组帮助菜单",
 		Events:       []string{"message"},
-		Capabilities: []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityRender},
+		Capabilities: []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityStorage, sdk.CapabilityRender},
 	}
 }
 
@@ -385,6 +385,7 @@ func (p *helpPlugin) Register(router sdk.Router) error {
 		{"logier.help.menu", `^#?(logier|鸢尾花|yuanweihua|iris|鸢尾|yuanwei)(帮助|help|指令|菜单|命令)$`, "查看鸢尾花插件目录（兼容旧指令）", p.handleLogier},
 		{"logier.help.deer", `^#?鹿管帮助$`, "查看鹿管插件目录", p.handleDeer},
 		{"logier.help.notice", `^#?群管帮助$`, "查看群管插件目录", p.handleNotice},
+		{"logier.help.origin", originPattern, "查看引用帮助卡片使用的背景原图", p.handleOrigin},
 	}
 	for _, rule := range rules {
 		if err := router.Rule(sdk.Rule{
@@ -394,6 +395,10 @@ func (p *helpPlugin) Register(router sdk.Router) error {
 		}
 	}
 	return nil
+}
+
+func (p *helpPlugin) handleOrigin(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return handleCardOriginCommand(ctx, c, c != nil && helpEnabled(c.Config))
 }
 
 func (p *helpPlugin) Start(ctx context.Context) error {
@@ -632,8 +637,15 @@ func (p *helpPlugin) renderPages(ctx context.Context, c *sdk.Context, pages []he
 		if index == 0 {
 			segments = helpReplySegments(c.Event, sdk.ImagePNG(image))
 		}
-		if _, err := c.Reply(ctx, segments...); err != nil {
+		result, err := c.Reply(ctx, segments...)
+		if err != nil {
 			return sdk.Stop, err
+		}
+		if result.MessageID > 0 {
+			original, originalMIME := p.hero.original(pages[index].HeroURI)
+			storeCardOrigin(ctx, c, "help", result.MessageID, CardPoster{
+				URL: template.URL(pages[index].HeroURI), Original: original, OriginalMIME: originalMIME,
+			})
 		}
 	}
 	return sdk.Stop, nil

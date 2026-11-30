@@ -215,6 +215,19 @@ func protocolAction[P, R any](command cdp.Command[P, R], params P) chromedp.Acti
 	})
 }
 
+func backgroundOverrideAction(omit bool) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+		params := map[string]any{}
+		if omit {
+			// cdp.RGBA.A has omitempty: using that generated type would silently
+			// drop zero and restore Chromium's default alpha=1. Keep zero explicit.
+			params["color"] = map[string]any{"r": 0, "g": 0, "b": 0, "a": 0}
+		}
+		var result cdp.Empty
+		return target.Call(ctx, emulation.CommandSetDefaultBackgroundColorOverride, params, &result)
+	})
+}
+
 type chromedpPage struct {
 	ctx         context.Context
 	browserDone <-chan struct{}
@@ -242,6 +255,9 @@ func (p *chromedpPage) Render(ctx context.Context, req api.Request) ([]byte, err
 
 	contentStart := stageStart(ctx)
 	err := chromedp.Do(renderCtx,
+		// Always set the override: an explicit alpha=0 requests transparency,
+		// while an empty payload clears it before this page is reused.
+		backgroundOverrideAction(req.Options.OmitBackground),
 		protocolAction(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
 			Width:             int64(req.Options.Width),
 			Height:            int64(req.Options.Height),
