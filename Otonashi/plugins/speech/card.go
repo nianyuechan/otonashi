@@ -72,7 +72,6 @@ func parseCards() (*cardSet, error) {
 		{"speech.report", "assets/report.html", &set.report},
 		{"speech.achievements", "assets/achievements.html", &set.achievements},
 		{"speech.global", "assets/global.html", &set.global},
-		{"speech.help", "assets/help.html", &set.help},
 	} {
 		raw, readErr := cardAssets.ReadFile(entry.file)
 		if readErr != nil {
@@ -84,6 +83,11 @@ func parseCards() (*cardSet, error) {
 		}
 		*entry.template = parsed
 	}
+	help, parseErr := sdk.ParseHTMLTemplate("speech.help", pluginkit.PosterCommandHelpHTML)
+	if parseErr != nil {
+		return nil, fmt.Errorf("speech: parse help template: %w", parseErr)
+	}
+	set.help = help
 	return set, nil
 }
 

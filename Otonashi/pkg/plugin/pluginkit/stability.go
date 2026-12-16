@@ -80,6 +80,11 @@ var stabilityIndex = map[string]Stability{
 	"SlotCache":    sdk.StabilityExperimental,
 	"NewSlotCache": sdk.StabilityExperimental,
 
+	// Shared glass help templates and validated inline backdrops.
+	"PosterBackgroundCSS":   sdk.StabilityExperimental,
+	"PosterCommandHelpHTML": sdk.StabilityExperimental,
+	"GlassHelpHTML":         sdk.StabilityExperimental,
+
 	// Shared card themes and CSS fragments.
 	"CardTheme":          sdk.StabilityStable,
 	"ThemeMediaLight":    sdk.StabilityStable,

@@ -73,7 +73,7 @@ var scGridHeights = map[int]int{
 	16: 636,
 }
 
-//go:embed assets/card.css assets/help.html assets/blackjack.html assets/bj_table.html assets/seecolor.html assets/sc_board.html
+//go:embed assets/card.css assets/blackjack.html assets/bj_table.html assets/seecolor.html assets/sc_board.html
 var cardAssets embed.FS
 
 var cardStyle, cardTemplates, cardTemplateErr = loadMinigamesCards()
@@ -84,7 +84,7 @@ func loadMinigamesCards() (string, map[string]*sdk.HTMLTemplate, error) {
 		return "", nil, fmt.Errorf("minigames: read card style: %w", err)
 	}
 	templates := map[string]*sdk.HTMLTemplate{}
-	for _, kind := range []string{"help", "blackjack", "bj_table", "seecolor", "sc_board"} {
+	for _, kind := range []string{"blackjack", "bj_table", "seecolor", "sc_board"} {
 		page, err := cardAssets.ReadFile("assets/" + kind + ".html")
 		if err != nil {
 			return string(style), nil, fmt.Errorf("minigames: read %s template: %w", kind, err)
@@ -95,6 +95,11 @@ func loadMinigamesCards() (string, map[string]*sdk.HTMLTemplate, error) {
 		}
 		templates[kind] = parsed
 	}
+	help, parseErr := sdk.ParseHTMLTemplate("minigames.help", pluginkit.GlassHelpHTML)
+	if parseErr != nil {
+		return string(style), nil, fmt.Errorf("minigames: parse help template: %w", parseErr)
+	}
+	templates["help"] = help
 	return string(style), templates, nil
 }
 

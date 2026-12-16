@@ -61,17 +61,13 @@ type helpCardData struct {
 }
 
 // PosterCSS is the shared glass-poster stylesheet; this card only adds its own
-// row spacing in assets/help.html.
+// row spacing in pluginkit.PosterCommandHelpHTML.
 func (helpCardData) PosterCSS() template.CSS { return template.CSS(pluginkit.PosterGlassCSS) }
 
-// BackgroundCSS reuses the strict inline-image whitelist, so a provider bug can
-// never inject a rule. An empty value keeps the gradient-only backdrop.
+// BackgroundCSS reuses the shared strict inline-image whitelist, so a provider
+// bug can never inject a rule. An empty value keeps the gradient-only backdrop.
 func (h helpCardData) BackgroundCSS() template.CSS {
-	uri := strings.TrimSpace(h.HeroURI)
-	if !validDataURI(uri) {
-		return "none"
-	}
-	return template.CSS("url(\"" + uri + "\")")
+	return pluginkit.PosterBackgroundCSS(h.HeroURI)
 }
 
 func helpScene(event *sdk.Event) string {

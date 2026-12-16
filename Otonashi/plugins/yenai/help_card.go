@@ -2,7 +2,6 @@ package yenai
 
 import (
 	"context"
-	"embed"
 	"fmt"
 	"html/template"
 	"log/slog"
@@ -14,16 +13,8 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
-//go:embed assets/help.html
-var helpAssets embed.FS
-
 var helpTemplate = sync.OnceValue(func() *sdk.HTMLTemplate {
-	body, err := helpAssets.ReadFile("assets/help.html")
-	if err != nil {
-		slog.Error("yenai: read help template", "asset", "assets/help.html", "error", err)
-		return nil
-	}
-	tmpl, err := sdk.ParseHTMLTemplate("yenai-help", string(body))
+	tmpl, err := sdk.ParseHTMLTemplate("yenai-help", pluginkit.PosterCommandHelpHTML)
 	if err != nil {
 		slog.Error("yenai: parse help template", "template", "yenai-help", "error", err)
 		return nil
@@ -76,17 +67,15 @@ type helpCardData struct {
 }
 
 // PosterCSS returns the shared glass-poster stylesheet as trusted CSS. The
-// card only adds its own spacing and no-icon row rules in assets/help.html.
+// card only adds its own spacing and no-icon row rules in
+// pluginkit.PosterCommandHelpHTML.
 func (helpCardData) PosterCSS() template.CSS { return template.CSS(pluginkit.PosterGlassCSS) }
 
 // BackgroundCSS keeps the shared 160° gradient layer and the validated inline
 // picture separate. An empty URI yields the same gradient-only backdrop as the
 // other help cards, so no card needs its own opaque base colour.
 func (data helpCardData) BackgroundCSS() template.CSS {
-	if data.HeroURI == "" {
-		return "none"
-	}
-	return template.CSS(`url("` + data.HeroURI + `")`)
+	return pluginkit.PosterBackgroundCSS(data.HeroURI)
 }
 
 func newHelpCardData(event *sdk.Event) helpCardData {

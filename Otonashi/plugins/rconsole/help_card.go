@@ -78,10 +78,7 @@ type helpCardData struct {
 func (helpCardData) PosterCSS() template.CSS { return template.CSS(pluginkit.PosterGlassCSS) }
 
 func (data helpCardData) BackgroundCSS() template.CSS {
-	if data.HeroURI == "" {
-		return "none"
-	}
-	return template.CSS(`url("` + data.HeroURI + `")`)
+	return pluginkit.PosterBackgroundCSS(data.HeroURI)
 }
 
 // helpCard builds the #R帮助 poster model. The copy mirrors helpText so the text

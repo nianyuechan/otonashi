@@ -6,15 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
 func TestHelpTemplateUsesSharedBackdropOnly(t *testing.T) {
-	body, err := helpAssets.ReadFile("assets/help.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	template := string(body)
+	template := pluginkit.PosterCommandHelpHTML
 	for _, forbidden := range []string{"#181d38", "#202747", "#292143", "radial-gradient", "145deg"} {
 		if strings.Contains(template, forbidden) {
 			t.Fatalf("help template still contains yenai-only backdrop %q", forbidden)

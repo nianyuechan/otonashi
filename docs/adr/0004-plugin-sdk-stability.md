@@ -48,6 +48,7 @@
 | `theme.go` | `CardTheme`、`ThemeMediaLight`、`ThemeWarmLight`、`ThemeMysticDark`、`ThemeFreshLight`、`CardThemeClass`、`CardDesignCSS`、`CardBaseCSS`、`CardComponentsCSS`、`BrandWatermarkCSS`、`CoverScrimCSS`、`BrandWatermarkHTML`、`JournalCornersHTML` | `stable` |
 | `avatar.go` | `GroupAvatarEndpoint`、`NewGroupAvatarFetcher`、`FetchGroupAvatarDataURI`、`FetchGroupAvatarDataURIWithStore`（`AvatarFetcher.KeyPrefix` 字段） | `stable` |
 | `poster.go` | `PosterGlassCSS` | `stable` |
+| `poster.go` | `PosterBackgroundCSS`、`PosterCommandHelpHTML`、`GlassHelpHTML`（2026-12-17 新增） | `experimental` |
 | `origin.go` | `OriginCommandText`、`OriginPattern`、`OriginNoReplyText`、`OriginEmptyText`、`OriginMissingText`、`OriginMessageTTL`、`OriginImageTTL`、`OriginMessageRecord`、`OriginLookupState`、`OriginMissing`、`OriginFound`、`OriginEmpty`、`OriginMessageKey`、`OriginImageKey`、`StoreCardOrigin`、`LoadOrigin`、`HandleCardOriginCommand` | `stable` |
 | `stability.go` | `Stability`（`sdk.Stability` 的别名）、`StabilityOf` | `stable` |
 | `command.go` | `CommandText`、`ReplyText`（2026-12-15 新增） | `experimental` |
@@ -90,14 +91,14 @@
 | 等级 | 含义 | 当前适用 |
 |---|---|---|
 | `stable` | 契约：删除、改名、改类型、改语义都算不兼容，必须 ADR + 迁移说明 | `sdk` 与 `pluginkit` 里绝大多数符号 |
-| `experimental` | 可以变、可以消失，插件不得当成定稿 | `pluginkit.{CommandText,ReplyText}`、`pluginkit.{SlotCache,NewSlotCache}` |
+| `experimental` | 可以变、可以消失，插件不得当成定稿 | `pluginkit.{CommandText,ReplyText}`、`pluginkit.{SlotCache,NewSlotCache}`、`pluginkit.{PosterBackgroundCSS,PosterCommandHelpHTML,GlassHelpHTML}` |
 | `reserved` | 占位，不得依赖，没有行为保证 | `Clock` |
 
 **没有 `internal` 等级**：两个公开包里导出的东西按定义就是插件能碰到的，标成 `internal` 是一句编译器无法兑现的承诺；实现细节放在 `internal/*` 包，由 Go 的编译期规则挡住。
 
 分级不是"写在注释里就算"：两个包各自的 `stability_test.go` 用 `go/ast` 扫描本包所有非测试文件，要求**每个导出顶层符号都被登记**，同时**登记表里不能有已经不存在的符号**。新增一个导出类型却忘了分级，测试直接失败——这样表不会和代码漂移。
 
-`experimental` 目前包含 2026-12-15 新增的 `pluginkit.{CommandText,ReplyText}`（Yunzai 首批扩展插件共用的纯文本命令 helpers，nil 安全契约见 §1.1）与 2026-12-17 新增的 `pluginkit.{SlotCache,NewSlotCache}`（通用时间槽单飞缓存，契约见 §1.1）；其余导出符号都已稳定，等级本身保留，等真正需要试错的接口再用。
+`experimental` 目前包含 2026-12-15 新增的 `pluginkit.{CommandText,ReplyText}`（Yunzai 首批扩展插件共用的纯文本命令 helpers，nil 安全契约见 §1.1）与 2026-12-17 新增的 `pluginkit.{SlotCache,NewSlotCache}`（通用时间槽单飞缓存）、`pluginkit.{PosterBackgroundCSS,PosterCommandHelpHTML,GlassHelpHTML}`（统一玻璃帮助模板与内联背景白名单，契约见 §1.1）；其余导出符号都已稳定，等级本身保留，等真正需要试错的接口再用。
 
 ## 6. 插件 import 边界门禁（2026-11-28）
 

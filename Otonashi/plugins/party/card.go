@@ -47,7 +47,7 @@ const (
 	storyMetaGap   = 4
 )
 
-//go:embed assets/card.css assets/help.html assets/dice.html assets/score.html assets/story.html
+//go:embed assets/card.css assets/dice.html assets/score.html assets/story.html
 var cardAssets embed.FS
 
 type cardSet struct {
@@ -61,7 +61,7 @@ func parsePartyCards() (*cardSet, error) {
 		return nil, fmt.Errorf("party: read card style: %w", err)
 	}
 	set := &cardSet{style: string(style), templates: map[string]*sdk.HTMLTemplate{}}
-	for _, kind := range []string{"help", "dice", "score", "story"} {
+	for _, kind := range []string{"dice", "score", "story"} {
 		page, err := cardAssets.ReadFile("assets/" + kind + ".html")
 		if err != nil {
 			return nil, fmt.Errorf("party: read %s template: %w", kind, err)
@@ -72,6 +72,11 @@ func parsePartyCards() (*cardSet, error) {
 		}
 		set.templates[kind] = parsed
 	}
+	help, parseErr := sdk.ParseHTMLTemplate("party.help", pluginkit.GlassHelpHTML)
+	if parseErr != nil {
+		return nil, fmt.Errorf("party: parse help template: %w", parseErr)
+	}
+	set.templates["help"] = help
 	return set, nil
 }
 

@@ -38,7 +38,7 @@ const (
 	recordNoticeHeight    = 66
 )
 
-//go:embed assets/card.css assets/help.html assets/record.html assets/board.html
+//go:embed assets/card.css assets/record.html assets/board.html
 var cardAssets embed.FS
 
 var bakeryStyle, bakeryTemplates, bakeryTemplateErr = loadBakeryCards()
@@ -49,7 +49,7 @@ func loadBakeryCards() (string, map[string]*sdk.HTMLTemplate, error) {
 		return "", nil, fmt.Errorf("bakery: read card style: %w", err)
 	}
 	templates := map[string]*sdk.HTMLTemplate{}
-	for _, kind := range []string{"help", "record", "board"} {
+	for _, kind := range []string{"record", "board"} {
 		page, err := cardAssets.ReadFile("assets/" + kind + ".html")
 		if err != nil {
 			return string(style), nil, fmt.Errorf("bakery: read %s template: %w", kind, err)
@@ -60,6 +60,11 @@ func loadBakeryCards() (string, map[string]*sdk.HTMLTemplate, error) {
 		}
 		templates[kind] = parsed
 	}
+	help, parseErr := sdk.ParseHTMLTemplate("bakery.help", pluginkit.GlassHelpHTML)
+	if parseErr != nil {
+		return string(style), nil, fmt.Errorf("bakery: parse help template: %w", parseErr)
+	}
+	templates["help"] = help
 	return string(style), templates, nil
 }
 
