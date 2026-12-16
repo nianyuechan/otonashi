@@ -18,11 +18,13 @@ func authorized(header, token string) bool {
 	if token == "" {
 		return true
 	}
-	provided, ok := strings.CutPrefix(header, bearerPrefix)
-	if !ok {
+	// RFC 6750 / RFC 9110: the auth scheme is case-insensitive ("Bearer",
+	// "bearer", "BEARER" are equivalent); only the scheme is folded, the
+	// token itself is compared byte-for-byte in constant time.
+	if len(header) <= len(bearerPrefix) || !strings.EqualFold(header[:len(bearerPrefix)], bearerPrefix) {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
+	return subtle.ConstantTimeCompare([]byte(header[len(bearerPrefix):]), []byte(token)) == 1
 }
 
 // requireAuth wraps an endpoint that must be protected when a token is set.

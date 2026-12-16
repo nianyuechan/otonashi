@@ -28,7 +28,10 @@ func TestAuthorizedBearerToken(t *testing.T) {
 		{"exact", "Bearer s3cret", "s3cret", true},
 		{"wrong token", "Bearer wrong", "s3cret", false},
 		{"missing prefix", "s3cret", "s3cret", false},
-		{"lowercase prefix", "bearer s3cret", "s3cret", false},
+		{"lowercase prefix", "bearer s3cret", "s3cret", true},
+		{"uppercase prefix", "BEARER s3cret", "s3cret", true},
+		{"mixed-case prefix", "bEaReR s3cret", "s3cret", true},
+		{"lowercase prefix wrong token", "bearer wrong", "s3cret", false},
 		{"empty credentials", "Bearer ", "s3cret", false},
 		{"trailing space changes token", "Bearer s3cret ", "s3cret", false},
 		{"prefix only", "Bearer", "s3cret", false},
@@ -59,7 +62,7 @@ func newAuthHandler(t *testing.T, token string, called *bool) http.Handler {
 func TestRenderRequiresBearerToken(t *testing.T) {
 	called := false
 	handler := newAuthHandler(t, "s3cret", &called)
-	for _, header := range []string{"", "Bearer wrong", "bearer s3cret", "s3cret"} {
+	for _, header := range []string{"", "Bearer wrong", "s3cret"} {
 		request := httptest.NewRequest(http.MethodPost, "/v1/render", bytes.NewBufferString(`{"html":"<p>ok</p>"}`))
 		if header != "" {
 			request.Header.Set("Authorization", header)
@@ -84,12 +87,15 @@ func TestRenderRequiresBearerToken(t *testing.T) {
 		t.Fatal("renderer was called without a valid token")
 	}
 
-	request := httptest.NewRequest(http.MethodPost, "/v1/render", bytes.NewBufferString(`{"html":"<p>ok</p>"}`))
-	request.Header.Set("Authorization", "Bearer s3cret")
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK || !called {
-		t.Fatalf("valid token: status = %d, called = %v", recorder.Code, called)
+	for _, header := range []string{"Bearer s3cret", "bearer s3cret", "BEARER s3cret"} {
+		called = false
+		request := httptest.NewRequest(http.MethodPost, "/v1/render", bytes.NewBufferString(`{"html":"<p>ok</p>"}`))
+		request.Header.Set("Authorization", header)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK || !called {
+			t.Fatalf("valid token %q: status = %d, called = %v", header, recorder.Code, called)
+		}
 	}
 }
 

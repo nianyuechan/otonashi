@@ -64,14 +64,26 @@ func main() {
 	// pointer that only the Inspect receiver guard can catch.
 	var webpageRenderer httpapi.WebpageRenderer
 	if cfg.AllowWebpage {
+		// Any failure below exits before the normal shutdown path runs, so
+		// the already-started main render browser has to be closed here to
+		// keep Chromium from outliving the process.
+		closeMainService := func() {
+			closeCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+			defer cancel()
+			if closeErr := service.Close(closeCtx); closeErr != nil {
+				logger.Error("renderer shutdown failed", "error", closeErr)
+			}
+		}
 		ports, err := cfg.WebpagePorts()
 		if err != nil {
 			logger.Error("invalid webpage port list", "error", err)
+			closeMainService()
 			os.Exit(2)
 		}
 		upstreamProxy, err := renderer.ParseUpstreamProxy(cfg.WebpageProxy)
 		if err != nil {
 			logger.Error("invalid webpage upstream proxy", "error", err)
+			closeMainService()
 			os.Exit(2)
 		}
 		webpageService = renderer.NewWebpageService(context.Background(), renderer.WebpageServiceConfig{
@@ -86,6 +98,7 @@ func main() {
 		if err := webpageService.Start(); err != nil {
 			logger.Error("webpage service startup failed", "error", err)
 			_ = webpageService.Close()
+			closeMainService()
 			os.Exit(1)
 		}
 		defer func() { _ = webpageService.Close() }()
@@ -106,6 +119,7 @@ func main() {
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	serverErrors := make(chan error, 1)
 	go func() { serverErrors <- server.ListenAndServe() }()

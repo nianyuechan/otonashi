@@ -478,15 +478,28 @@ func (p *ssrfProxy) dialUpstreamProxy(ctx context.Context, target string) (net.C
 	var conn net.Conn
 	var err error
 	if strings.EqualFold(proxyURL.Scheme, "https") {
-		conn, err = tls.DialWithDialer(dialer, "tcp", dialAddress, &tls.Config{
-			ServerName: proxyURL.Hostname(),
-			MinVersion: tls.VersionTLS12,
-		})
+		// tls.DialWithDialer has no context, so a canceled caller could keep
+		// this handshake alive for the full dialer timeout. tls.Dialer dials
+		// through the context-aware net.Dialer instead.
+		tlsDialer := &tls.Dialer{
+			NetDialer: dialer,
+			Config: &tls.Config{
+				ServerName: proxyURL.Hostname(),
+				MinVersion: tls.VersionTLS12,
+			},
+		}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", dialAddress)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", dialAddress)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("dial upstream proxy: %w", err)
+	}
+	// Bound the CONNECT handshake by the request context deadline so a silent
+	// upstream proxy cannot hold the request forever; the deadline is cleared
+	// once the tunnel is established.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
 	}
 
 	var request strings.Builder
@@ -522,6 +535,7 @@ func (p *ssrfProxy) dialUpstreamProxy(ctx context.Context, target string) (net.C
 		_ = conn.Close()
 		return nil, fmt.Errorf("upstream proxy CONNECT returned %d", response.StatusCode)
 	}
+	_ = conn.SetDeadline(time.Time{})
 	if reader.Buffered() > 0 {
 		return &bufferedConn{Conn: conn, reader: reader}, nil
 	}

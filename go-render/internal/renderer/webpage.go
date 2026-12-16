@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,6 +55,9 @@ type WebpageServiceConfig struct {
 	AllowedPorts         []int
 	AllowPrivateForTests bool
 	UpstreamProxy        string
+	// Logger receives panic diagnostics from the webpage workers. Nil falls
+	// back to slog.Default().
+	Logger *slog.Logger
 }
 
 type webpageJob struct {
@@ -109,6 +114,9 @@ func newWebpageService(parent context.Context, config WebpageServiceConfig, fact
 	}
 	if config.StartTimeout <= 0 {
 		config.StartTimeout = 30 * time.Second
+	}
+	if config.Logger == nil {
+		config.Logger = slog.Default()
 	}
 	allowed := make(map[int]bool, len(config.AllowedPorts))
 	for _, port := range config.AllowedPorts {
@@ -286,7 +294,7 @@ func (s *WebpageService) Inspect(ctx context.Context, request api.WebpageRequest
 		return api.WebpageResponse{}, webpageDomainBlockedError()
 	}
 	if _, err := s.policy.ValidateURL(request.URL); err != nil {
-		if errors.Is(err, errSSRFBlockedAddress) {
+		if errors.Is(err, errSSRFBlockedAddress) || errors.Is(err, errSSRFBlockedPort) {
 			return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageBlocked, Message: "webpage target is blocked by the SSRF policy"}
 		}
 		return api.WebpageResponse{}, &api.Error{Code: api.CodeInvalidArgument, Message: "webpage target is invalid"}
@@ -338,7 +346,7 @@ func (s *WebpageService) worker() {
 			jobCtx, cancelJob := context.WithCancel(job.ctx)
 			stopOnServiceClose := context.AfterFunc(s.ctx, cancelJob)
 			runCtx, cancel := context.WithTimeout(jobCtx, timeout)
-			response, err := browser.Inspect(runCtx, job.req)
+			response, err := inspectWebpageSafe(s.config.Logger, browser, runCtx, job.req)
 			cancel()
 			stopOnServiceClose()
 			cancelJob()
@@ -356,6 +364,23 @@ func (s *WebpageService) worker() {
 			job.done <- webpageResult{response: response, err: err}
 		}
 	}
+}
+
+// inspectWebpageSafe runs one browser inspection with a recover guard: a
+// panic inside the shared executor must fail that single request instead of
+// tearing down the whole go-render process. The log carries the stack; the
+// returned api.Error stays generic for the HTTP layer to log and sanitize.
+func inspectWebpageSafe(logger *slog.Logger, browser WebpageExecutor, ctx context.Context, req api.WebpageRequest) (response api.WebpageResponse, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if logger != nil {
+				logger.Error("webpage inspection panicked", "panic", r, "stack", string(debug.Stack()))
+			}
+			response = api.WebpageResponse{}
+			err = &api.Error{Code: api.CodeInternal, Message: fmt.Sprintf("webpage inspection panicked: %v", r)}
+		}
+	}()
+	return browser.Inspect(ctx, req)
 }
 
 // CloseContext stops accepting work, cancels in-flight inspections and waits

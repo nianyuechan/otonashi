@@ -215,6 +215,10 @@ func (h *handler) webpageInspect(w http.ResponseWriter, r *http.Request) {
 		if !errors.As(err, &apiErr) {
 			h.logger.Error("webpage inspection failed", "error", err)
 			apiErr = &api.Error{Code: api.CodeUnavailable, Message: "webpage inspection failed"}
+		} else if apiErr.Code == api.CodeInternal {
+			// The client only gets the sanitized message below; the real
+			// internal cause stays in the server log.
+			h.logger.Error("webpage inspection failed", "error", apiErr.Message)
 		}
 		writeWebpageError(w, apiErr)
 		return
@@ -224,8 +228,14 @@ func (h *handler) webpageInspect(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeWebpageError(w http.ResponseWriter, err *api.Error) {
+	// writeError maps CodeInternal to the /v1/render wording, so the webpage
+	// endpoint answers its own sanitized message before delegating the rest.
 	if err.Code == api.CodeInternal {
-		err = &api.Error{Code: api.CodeInternal, Message: "webpage inspection failed"}
+		writeJSON(w, http.StatusInternalServerError, api.ErrorResponse{Error: &api.Error{
+			Code:    api.CodeInternal,
+			Message: "webpage inspection failed",
+		}})
+		return
 	}
 	writeError(w, err)
 }

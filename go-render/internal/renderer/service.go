@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -104,7 +105,7 @@ func NewService(factory BrowserFactory, cfg Config, logger *slog.Logger, metrics
 		forceCtx: forceCtx,
 		force:    force,
 	}
-	service.manager = &browserManager{factory: factory, metrics: metrics, startTimeout: cfg.BrowserStartTimeout}
+	service.manager = &browserManager{factory: factory, metrics: metrics, startTimeout: cfg.BrowserStartTimeout, baseCtx: forceCtx}
 	return service
 }
 
@@ -231,7 +232,7 @@ func (s *Service) handleJob(slot *pageSlot, job renderJob) {
 
 	s.metrics.active.Inc()
 	renderStart := time.Now()
-	data, renderErr := renderOnPage(slot.page, withStageWorker(job.ctx, slot.index), job.req)
+	data, renderErr := renderOnPage(slot.page, withStageWorker(job.ctx, slot.index), job.req, s.logger)
 	s.metrics.active.Dec()
 	stageJobDone(slot.index, len(job.req.HTML), len(data), queueWait, time.Since(renderStart), renderErr)
 	if renderErr != nil {
@@ -254,9 +255,12 @@ func (s *Service) handleJob(slot *pageSlot, job renderJob) {
 	job.result <- renderResult{data: data, err: renderErr}
 }
 
-func renderOnPage(page Page, ctx context.Context, req api.Request) (data []byte, err error) {
+func renderOnPage(page Page, ctx context.Context, req api.Request, logger *slog.Logger) (data []byte, err error) {
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			if logger != nil {
+				logger.Error("render page panicked", "panic", r, "stack", string(debug.Stack()))
+			}
 			err = ErrPageCrashed
 		}
 	}()
@@ -378,6 +382,12 @@ type browserManager struct {
 	metrics      *Metrics
 	startTimeout time.Duration
 
+	// baseCtx bounds how long the shared browser may take to start. It is the
+	// service lifetime context, not any single caller's context: a caller that
+	// times out or cancels while the browser is starting must not abort the
+	// start that the whole pool shares. Nil falls back to context.Background().
+	baseCtx context.Context
+
 	mu         sync.Mutex
 	startMu    sync.Mutex
 	browser    Browser
@@ -405,10 +415,14 @@ func (m *browserManager) newPage(ctx context.Context) (pageSlot, error) {
 	}
 	m.mu.Unlock()
 
-	startCtx, cancel := context.WithTimeout(ctx, m.startTimeout)
-	defer cancel()
 	if browser == nil {
-		started, err := m.factory(startCtx)
+		baseCtx := m.baseCtx
+		if baseCtx == nil {
+			baseCtx = context.Background()
+		}
+		browserStartCtx, cancelStart := context.WithTimeout(baseCtx, m.startTimeout)
+		started, err := m.factory(browserStartCtx)
+		cancelStart()
 		if err != nil {
 			return pageSlot{}, fmt.Errorf("start browser: %w", err)
 		}
@@ -425,14 +439,25 @@ func (m *browserManager) newPage(ctx context.Context) (pageSlot, error) {
 		m.metrics.browserStarts.Inc()
 		browser = started
 	}
-	page, err := browser.NewPage(startCtx)
+	if err := ctx.Err(); err != nil {
+		// The shared browser is up, but this caller already gave up waiting.
+		// Keep the browser for later requests and report its own cancellation.
+		return pageSlot{}, err
+	}
+	pageCtx, cancelPage := context.WithTimeout(ctx, m.startTimeout)
+	defer cancelPage()
+	page, err := browser.NewPage(pageCtx)
 	if err != nil {
-		m.mu.Lock()
-		if m.browser == browser {
-			_ = browser.Close()
-			m.browser = nil
+		if ctx.Err() == nil {
+			// Only a real browser failure invalidates the shared browser; a
+			// caller cancellation or short timeout must not tear down the pool.
+			m.mu.Lock()
+			if m.browser == browser {
+				_ = browser.Close()
+				m.browser = nil
+			}
+			m.mu.Unlock()
 		}
-		m.mu.Unlock()
 		return pageSlot{}, fmt.Errorf("create page: %w", err)
 	}
 	return pageSlot{page: page, generation: generation}, nil
