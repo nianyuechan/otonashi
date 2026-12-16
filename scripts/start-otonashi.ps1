@@ -265,6 +265,152 @@ function Join-ProcessArguments {
     return ($quoted -join ' ')
 }
 
+# Ensure-BreakawayInterop 编译一次 CreateProcessW 启动器：用
+# CREATE_BREAKAWAY_FROM_JOB 拉起子进程，使其脱离宿主（例如桌面应用）的
+# Job Object，宿主退出或自动更新时不会被级联终止。仅当宿主 Job 禁止
+# breakaway 时 CreateProcessW 才返回 ERROR_ACCESS_DENIED，调用方再回退到
+# 原有 Start-Process 路径。
+function Ensure-BreakawayInterop {
+    if ('OtonashiBreakawayLauncher' -as [type]) {
+        return
+    }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+public static class OtonashiBreakawayLauncher
+{
+    private const uint CREATE_BREAKAWAY_FROM_JOB = 0x01000000;
+    private const uint CREATE_NEW_PROCESS_GROUP = 0x00000200;
+    private const uint CREATE_NO_WINDOW = 0x08000000;
+    private const uint STARTF_USESTDHANDLES = 0x00000100;
+    private const uint GENERIC_WRITE = 0x40000000;
+    private const uint GENERIC_READ = 0x80000000;
+    private const uint FILE_SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004;
+    private const uint CREATE_ALWAYS = 2;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_ATTRIBUTE_NORMAL = 0x80;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SECURITY_ATTRIBUTES
+    {
+        public int nLength;
+        public IntPtr lpSecurityDescriptor;
+        public bool bInheritHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct STARTUPINFO
+    {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CreateProcessW(
+        string lpApplicationName,
+        StringBuilder lpCommandLine,
+        IntPtr lpProcessAttributes,
+        IntPtr lpThreadAttributes,
+        bool bInheritHandles,
+        uint dwCreationFlags,
+        IntPtr lpEnvironment,
+        string lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo,
+        out PROCESS_INFORMATION lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName,
+        uint dwDesiredAccess,
+        uint dwShareMode,
+        ref SECURITY_ATTRIBUTES lpSecurityAttributes,
+        uint dwCreationDisposition,
+        uint dwFlagsAndAttributes,
+        IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    // Start 返回 Win32 错误码（0 表示成功）。日志句柄以 ReadWrite|Delete 共享
+    // 模式打开，避免锁死日志读取与轮转；using 块在 CreateProcessW 返回后
+    // 立即关闭父进程持有的句柄副本。
+    public static int Start(string applicationName, string commandLine, string workingDirectory, string stdoutPath, string stderrPath, out int processId)
+    {
+        processId = 0;
+        SECURITY_ATTRIBUTES security;
+        security.nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES));
+        security.lpSecurityDescriptor = IntPtr.Zero;
+        security.bInheritHandle = true;
+        using (SafeFileHandle standardOutput = CreateFileW(stdoutPath, GENERIC_WRITE, FILE_SHARE_ALL, ref security, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, IntPtr.Zero))
+        using (SafeFileHandle standardError = CreateFileW(stderrPath, GENERIC_WRITE, FILE_SHARE_ALL, ref security, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, IntPtr.Zero))
+        using (SafeFileHandle standardInput = CreateFileW("NUL", GENERIC_READ, FILE_SHARE_ALL, ref security, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, IntPtr.Zero))
+        {
+            if (standardOutput.IsInvalid || standardError.IsInvalid || standardInput.IsInvalid)
+            {
+                int openError = Marshal.GetLastWin32Error();
+                return openError == 0 ? -1 : openError;
+            }
+            STARTUPINFO startup = new STARTUPINFO();
+            startup.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+            startup.dwFlags = (int)STARTF_USESTDHANDLES;
+            startup.hStdInput = standardInput.DangerousGetHandle();
+            startup.hStdOutput = standardOutput.DangerousGetHandle();
+            startup.hStdError = standardError.DangerousGetHandle();
+            PROCESS_INFORMATION info;
+            bool ok = CreateProcessW(
+                applicationName,
+                new StringBuilder(commandLine),
+                IntPtr.Zero,
+                IntPtr.Zero,
+                true,
+                CREATE_BREAKAWAY_FROM_JOB | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                IntPtr.Zero,
+                workingDirectory,
+                ref startup,
+                out info);
+            if (!ok)
+            {
+                int launchError = Marshal.GetLastWin32Error();
+                return launchError == 0 ? -1 : launchError;
+            }
+            processId = info.dwProcessId;
+            CloseHandle(info.hThread);
+            CloseHandle(info.hProcess);
+            return 0;
+        }
+    }
+}
+'@
+}
+
 function Start-LoggedProcess {
     param(
         [string]$FilePath,
@@ -276,6 +422,27 @@ function Start-LoggedProcess {
     # relies on its implicit join and embedded-quote handling, which is exactly
     # where a Chromium path containing spaces can lose its quoting boundary.
     $argumentLine = Join-ProcessArguments -ArgumentList $Arguments
+
+    # 优先走 CreateProcessW + CREATE_BREAKAWAY_FROM_JOB：服务进程脱离父 Job
+    # Object，宿主应用退出/自动更新时不会被级联终止。
+    Ensure-BreakawayInterop
+    $resolvedFilePath = [System.IO.Path]::GetFullPath($FilePath)
+    $commandLine = '"' + $resolvedFilePath + '"'
+    if (-not [string]::IsNullOrEmpty($argumentLine)) {
+        $commandLine = $commandLine + ' ' + $argumentLine
+    }
+    $launchedProcessId = 0
+    $launchError = [OtonashiBreakawayLauncher]::Start(
+        $resolvedFilePath, $commandLine, $root, $StdoutPath, $StderrPath, [ref]$launchedProcessId)
+    if ($launchError -eq 0) {
+        return [System.Diagnostics.Process]::GetProcessById($launchedProcessId)
+    }
+    if ($launchError -ne 5) {
+        throw "CreateProcessW 启动 $resolvedFilePath 失败，Win32 错误码 $launchError。"
+    }
+    # ERROR_ACCESS_DENIED：当前宿主 Job Object 禁止 breakaway（或其它权限
+    # 限制），回退到原来的 Start-Process 路径，保证任何宿主环境下都能启动。
+    Write-Warning "CreateProcessW 脱离 Job Object 被拒绝（Win32 5），回退到 Start-Process：$FilePath"
     return Start-Process -FilePath $FilePath -ArgumentList $argumentLine `
         -WorkingDirectory $root `
         -RedirectStandardOutput $StdoutPath -RedirectStandardError $StderrPath `
@@ -581,7 +748,11 @@ try {
             -StdoutPath $otonashiStdout -StderrPath $otonashiStderr
         Start-Sleep -Milliseconds 1000
         if ($otonashiProc.HasExited) {
-            throw "otonashi 启动后立即退出，退出码 $($otonashiProc.ExitCode)。日志：$otonashiStdout / $otonashiStderr"
+            # GetProcessById 得到的 Process 在 .NET/PowerShell 上 ExitCode 可能为空；
+            # 此处只影响报错文案，启动判定仍以 HasExited 为准。
+            $earlyExitCode = $otonashiProc.ExitCode
+            if ($null -eq $earlyExitCode) { $earlyExitCode = '未知' }
+            throw "otonashi 启动后立即退出，退出码 $earlyExitCode。日志：$otonashiStdout / $otonashiStderr"
         }
         if ($statusEndpoint) {
             if (-not (Wait-Http200 -URL "$($statusEndpoint.URL)/status" -TimeoutSeconds 30 -Process $otonashiProc -Label 'Otonashi /status')) {

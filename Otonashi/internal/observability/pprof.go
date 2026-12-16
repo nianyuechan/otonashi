@@ -12,6 +12,7 @@ import (
 	"net/http/pprof"
 	"os"
 	"runtime"
+	"sync"
 	"time"
 )
 
@@ -44,30 +45,32 @@ func StartPprof(addr string) (stop func(), err error) {
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 
+	listener, err := net.ListenTCP("tcp", tcpAddr)
+	if err != nil {
+		return func() {}, fmt.Errorf("pprof listen %s: %w", addr, err)
+	}
 	// block：每 10µs 阻塞时间采样一次；mutex：1/100 采样。监听成功后才开启，
 	// 失败路径不留下全局采样开销。
 	runtime.SetBlockProfileRate(10_000)
 	runtime.SetMutexProfileFraction(100)
-
-	listener, err := net.ListenTCP("tcp", tcpAddr)
-	if err != nil {
-		runtime.SetBlockProfileRate(0)
-		runtime.SetMutexProfileFraction(0)
-		return func() {}, fmt.Errorf("pprof listen %s: %w", addr, err)
-	}
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	go func() { _ = server.Serve(listener) }()
+	var once sync.Once
 	return func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = server.Shutdown(shutdownCtx)
-		_ = listener.Close()
-		// 端点关闭后继续采样只会留下运行时开销；若调用方需要其他采样配置，
-		// 应在 stop 之后自行重新设置。
-		runtime.SetBlockProfileRate(0)
-		runtime.SetMutexProfileFraction(0)
+		once.Do(func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = server.Shutdown(shutdownCtx)
+			_ = listener.Close()
+			// 端点关闭后继续采样只会留下运行时开销；若调用方需要其他采样配置，
+			// 应在 stop 之后自行重新设置。
+			runtime.SetBlockProfileRate(0)
+			runtime.SetMutexProfileFraction(0)
+		})
 	}, nil
 }

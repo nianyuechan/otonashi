@@ -143,6 +143,8 @@ func StartStatus(addr string, provider StatusProvider) (*StatusServer, error) {
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	go func() { _ = server.Serve(listener) }()
 
