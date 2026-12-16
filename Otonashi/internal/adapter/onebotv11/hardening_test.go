@@ -439,3 +439,40 @@ func TestJitteredDelayStaysWithinBounds(t *testing.T) {
 		t.Fatalf("tiny delay = %v, want unchanged", got)
 	}
 }
+
+// A plain socket write failure (closed peer) must keep the wrapped write error
+// instead of being misreported as a context cancellation: writeCtx.Err() has
+// to be sampled before writeCancel() runs.
+func TestWriteFailureOnClosedSocketKeepsWriteError(t *testing.T) {
+	fake := newFakeOneBotServer(t, "write-error-token")
+	client := newTestClient(t, fake.url(), "write-error-token", noopDispatcher{})
+
+	dialCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(dialCtx, fake.url(), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer write-error-token"}},
+	})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	conn.CloseNow()
+
+	client.mu.Lock()
+	client.conn = conn
+	client.mu.Unlock()
+
+	_, err = client.SendMessage(context.Background(), message.Outgoing{
+		MessageType: "private",
+		UserID:      1001,
+		Message:     []message.Segment{message.Text("closed")},
+	})
+	if err == nil {
+		t.Fatal("SendMessage() on a closed socket succeeded")
+	}
+	if !strings.Contains(err.Error(), "write ") {
+		t.Fatalf("error = %v, want wrapped write error", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, plain write failure must not be reported as context.Canceled", err)
+	}
+}

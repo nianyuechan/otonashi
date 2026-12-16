@@ -94,6 +94,7 @@ func main() {
 			StartTimeout:  cfg.BrowserStartTimeout,
 			AllowedPorts:  ports,
 			UpstreamProxy: cfg.WebpageProxy,
+			Logger:        logger,
 		})
 		if err := webpageService.Start(); err != nil {
 			logger.Error("webpage service startup failed", "error", err)

@@ -724,16 +724,20 @@ func (c *Client) call(ctx context.Context, action string, params any) (json.RawM
 	// is still honored while waiting for the echo below.
 	writeCtx, writeCancel := context.WithTimeout(baseCtx, c.opts.RequestTimeout)
 	err = conn.Write(writeCtx, websocket.MessageText, payload)
+	// Sample the write context before canceling it: writeCancel() sets Err to
+	// context.Canceled, so reading it afterwards would misreport every plain
+	// socket write failure as a cancellation.
+	writeErr := writeCtx.Err()
 	writeCancel()
 	if err != nil {
 		c.removePending(echo, ch)
 		conn.CloseNow()
-		if writeCtx.Err() != nil {
+		if writeErr != nil {
 			// The write deadline expired or the connection context ended, and
 			// coder/websocket has already torn the socket down. Report the
 			// context error instead of the derived "use of closed network
 			// connection".
-			return nil, time.Time{}, writeCtx.Err()
+			return nil, time.Time{}, writeErr
 		}
 		return nil, time.Time{}, fmt.Errorf("write %s: %w", action, err)
 	}

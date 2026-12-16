@@ -495,11 +495,23 @@ func (p *ssrfProxy) dialUpstreamProxy(ctx context.Context, target string) (net.C
 	if err != nil {
 		return nil, fmt.Errorf("dial upstream proxy: %w", err)
 	}
-	// Bound the CONNECT handshake by the request context deadline so a silent
-	// upstream proxy cannot hold the request forever; the deadline is cleared
+	// Bound the CONNECT handshake: use the request deadline when present and a
+	// fixed fallback otherwise, and interrupt the blocking read/write promptly
+	// when the context is canceled without a deadline. The deadline is cleared
 	// once the tunnel is established.
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	handshakeFailed := func(err error) (net.Conn, error) {
+		if !stopCancel() && ctx.Err() != nil {
+			_ = conn.Close()
+			return nil, ctx.Err()
+		}
+		_ = conn.Close()
+		return nil, err
 	}
 
 	var request strings.Builder
@@ -518,23 +530,23 @@ func (p *ssrfProxy) dialUpstreamProxy(ctx context.Context, target string) (net.C
 	}
 	request.WriteString("\r\n")
 	if _, err := conn.Write([]byte(request.String())); err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("write upstream CONNECT: %w", err)
+		return handshakeFailed(fmt.Errorf("write upstream CONNECT: %w", err))
 	}
 
 	reader := bufio.NewReader(conn)
 	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect, Host: target})
 	if err != nil {
-		_ = conn.Close()
-		return nil, fmt.Errorf("read upstream CONNECT response: %w", err)
+		return handshakeFailed(fmt.Errorf("read upstream CONNECT response: %w", err))
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
+		stopCancel()
 		if response.Body != nil {
 			_ = response.Body.Close()
 		}
 		_ = conn.Close()
 		return nil, fmt.Errorf("upstream proxy CONNECT returned %d", response.StatusCode)
 	}
+	stopCancel()
 	_ = conn.SetDeadline(time.Time{})
 	if reader.Buffered() > 0 {
 		return &bufferedConn{Conn: conn, reader: reader}, nil

@@ -285,3 +285,59 @@ func TestDialUpstreamProxyHonorsContextDeadline(t *testing.T) {
 		})
 	}
 }
+
+// A canceled context without a deadline must interrupt the CONNECT handshake
+// immediately instead of blocking until the fallback deadline.
+func TestDialUpstreamProxyHonorsContextCancellation(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+	proxyURL, err := url.Parse("http://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &ssrfProxy{policy: NetworkPolicy{UpstreamProxy: proxyURL}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := proxy.dialUpstreamProxy(ctx, "example.com:443")
+		if err == nil {
+			_ = conn.Close()
+		}
+		done <- err
+	}()
+	select {
+	case c := <-accepted:
+		t.Cleanup(func() { _ = c.Close() })
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream proxy never accepted the connection")
+	}
+	// Let the CONNECT request be written and the read block on the silent peer.
+	time.Sleep(50 * time.Millisecond)
+	start := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("dialUpstreamProxy() succeeded against a silent upstream proxy")
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("dialUpstreamProxy() error = %v, want context.Canceled", err)
+		}
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("dialUpstreamProxy() blocked %v after cancellation", elapsed)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("dialUpstreamProxy() did not return promptly after context cancellation")
+	}
+}
