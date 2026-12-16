@@ -25,14 +25,8 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/internal/storage"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/builtin"
-	"github.com/nianyuechan/otonashi/Otonashi/plugins/deer"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
-	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
-	miaoprofile "github.com/nianyuechan/otonashi/Otonashi/plugins/miao/profile"
-	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
-	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/system"
-	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
 )
 
 type App struct {
@@ -424,224 +418,29 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 	}, logier.IllustrationConfigSchema())
 	// 在 Run 接收协议流量之前完成插件注册。
 	if !opts.DisableBuiltinDebug && cfg.Debug.Enabled {
-		if err := application.registerPlugin(builtin.NewDebugPlugin(cfg.Debug.Reply)); err != nil {
-			renderer.Close()
-			_ = store.Close()
+		if err := application.registerPlugins([]sdk.Plugin{builtin.NewDebugPlugin(cfg.Debug.Reply)}); err != nil {
 			return nil, err
 		}
 	}
 	if !opts.DisableBuiltinPlugins {
-		pokeOptions := logier.Options{}
-		emojiHubOptions := logier.EmojiHubOptions{}
-		customAPIOptions := logier.CustomAPIOptions{}
-		// Arbitration is a manager-owned, read-only capability. It is evaluated
-		// per message after every plugin is registered, so registration order
-		// does not matter and a dynamic load/unload is visible on the next
-		// message. No command-specific closure is injected here.
-		availability := helpAvailability{
-			running: plugins, settings: settings,
-			customAPIArbiter: plugins.CommandArbiterFor(logier.CustomAPIPluginID),
-		}
-		autoHelp := autoHelpProvider{availability: availability, rules: plugins}
-		helpOptions := logier.HelpOptions{Active: availability, Logger: logger}
-		if emojiTable.mapped {
-			// A configured account table is the only selector source. Its answer is
-			// authoritative, including "no material", so the legacy Emoji injection
-			// stays empty and the poke placeholder is unreachable.
-			pokeOptions.EmojiForAccount = emojiTable.provider
-			emojiHubOptions.EmojiForAccount = emojiTable.provider
-			customAPIOptions.EmojiForAccount = emojiTable.provider
-			// Help resolves the same table per event: the notice, the emoji
-			// descriptions and the custom-command visibility all follow the asking
-			// account instead of one build-wide answer.
-			helpOptions.EmojiMaterialForAccount = emojiTable.hasMaterial
-			availability.customAPIForAccount = emojiTable.provider
-			helpOptions.Active = availability
-		} else if emojiTable.defaultProvider != nil {
-			// Legacy single-root wiring: one snapshot for every account, and no
-			// selector at all; a configured root keeps the legacy help wiring and
-			// the existing help copy byte-for-byte.
-			pokeOptions.Emoji = emojiTable.defaultProvider
-			emojiHubOptions.Emoji = emojiTable.defaultProvider
-			// One snapshot feeds every consumer; the custom command slice never
-			// loads or re-reads a library of its own.
-			customAPIOptions.Emoji = emojiTable.defaultProvider
-			helpOptions.EmojiLibrary = true
-			availability.customAPI = emojiTable.defaultProvider
-			helpOptions.Active = availability
-		} else {
-			// No real emoji library is configured. Production answers with the
-			// built-in text replies instead of the 96x96 development placeholder,
-			// and the placeholder provider stays unreachable even if an explicit
-			// emoji/auto mode is selected later.
-			pokeOptions.DefaultReplyMode = "text"
-			pokeOptions.EmojiForAccount = func(int64) logier.EmojiProvider { return nil }
-		}
-		// One shared illustration provider serves every card that needs a
-		// picture. It resolves the `logier.illustration` settings block per
-		// account and group, so account A's sources never apply to account B,
-		// and it stays fully offline unless a remote source is configured and
-		// explicitly enabled.
-		illustration := logier.NewIllustrationProvider(logier.IllustrationOptions{
-			ConfigFor: func(accountID, groupID int64) sdk.ConfigView {
-				return settings.Snapshot().View(logier.IllustrationConfigID, accountID, groupID)
-			},
-			Logger: logger,
-		})
-		application.illustration = illustration
-		if closer, ok := illustration.(interface{ Close() error }); ok {
-			application.illustrationStop = closer.Close
-		}
-		helpOptions.Illustration = illustration
-		helpPlugin := logier.NewHelp(helpOptions)
-		if renderer, ok := helpPlugin.(logier.HelpCardRenderer); ok {
-			application.helpCard = renderer
-		}
-		signOptions := logier.SignOptions{Illustration: illustration, Logger: logger}
-		if avatars, ok := illustration.(logier.AvatarProvider); ok {
-			signOptions.Avatar = avatars
-		}
-		for _, plugin := range []sdk.Plugin{
-			system.New(system.Options{Status: application.systemStatus, Help: autoHelp, Reload: application.reloadPluginSettings, ControlLogin: application.controlLogin}),
-			logier.New(pokeOptions),
-			logier.NewFortune(logier.FortuneOptions{Illustration: illustration}),
-			logier.NewSign(signOptions),
-			logier.NewMarry(logier.MarryOptions{}),
-			logier.NewSuanGua(logier.SuanGuaOptions{}),
-			logier.NewEmojiHub(emojiHubOptions),
-			logier.NewHello(logier.HelloOptions{}),
-			logier.NewCPMaker(logier.CPMakerOptions{}),
-			logier.NewTarot(logier.TarotOptions{}),
-			helpPlugin,
-			logier.NewWelcome(logier.WelcomeOptions{}),
-			logier.NewExit(logier.ExitOptions{}),
-			// 土块表情合成：独立领域包，词库内嵌，远程生成走带缓存与并发上限的客户端。
-			memes.New(memes.Options{
-				Logger:  logger,
-				BaseURL: memes.BaseURLFromConfig(settings.Snapshot().View(memes.PluginID, 0, 0)),
-				BackgroundImageWithOrigin: func(ctx context.Context, request memes.BackgroundImageRequest) memes.BackgroundImage {
-					picture, err := illustration.Illustration(ctx, logier.IllustrationRequest{
-						Kind: "memes", AccountID: request.AccountID, GroupID: request.GroupID,
-						UserID: request.UserID, Store: request.Store,
-					})
-					if err != nil || len(picture.Data) == 0 {
-						return memes.BackgroundImage{}
-					}
-					original, mime := picture.OriginalImage()
-					original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-					if err != nil {
-						return memes.BackgroundImage{URI: picture.DataURI()}
-					}
-					return memes.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
-				},
-			}),
-			// 喵喵面板迁移切片：与 memes 的环境自举一致，只有操作者设置
-			// OTONASHI_MIAO_RESOURCE_ROOT（原 TRSS 运行时根，只读）才启用；
-			// 未设置时插件休眠，不改变既有指令与装配行为。
-			miaoprofile.New(miaoprofile.Options{
-				Logger: logger,
-				BackgroundImageWithOrigin: func(ctx context.Context, request miaoprofile.BackgroundImageRequest) miaoprofile.BackgroundImage {
-					picture, err := illustration.Illustration(ctx, logier.IllustrationRequest{
-						Kind: miaoprofile.PluginID, AccountID: request.AccountID, GroupID: request.GroupID,
-						UserID: request.UserID, Store: request.Store,
-					})
-					if err != nil || len(picture.Data) == 0 {
-						return miaoprofile.BackgroundImage{}
-					}
-					original, mime := picture.OriginalImage()
-					original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-					if err != nil {
-						return miaoprofile.BackgroundImage{URI: picture.DataURI()}
-					}
-					return miaoprofile.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
-				},
-			}),
-			// The manager-owned arbitration capability is resolved per message,
-			// after every plugin has registered, so a configured literal cannot
-			// duplicate a registered command regardless of registration order.
-			// No plugin-specific reservation closure is injected here.
-			logier.NewCustomAPI(customAPIOptions),
-			// R插件 MVP sits after the established logier slices so a capability
-			// policy regression still points at the same first failing plugin.
-			rconsole.New(rconsole.Options{
-				Logger: logger,
-				BackgroundImageWithOrigin: func(ctx context.Context, request rconsole.BackgroundImageRequest) rconsole.BackgroundImage {
-					picture, err := illustration.Illustration(ctx, logier.IllustrationRequest{
-						Kind: "rconsole", AccountID: request.AccountID, GroupID: request.GroupID,
-						UserID: request.UserID, Store: request.Store,
-					})
-					if err != nil || len(picture.Data) == 0 {
-						return rconsole.BackgroundImage{}
-					}
-					original, mime := picture.OriginalImage()
-					original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-					if err != nil {
-						return rconsole.BackgroundImage{URI: picture.DataURI()}
-					}
-					return rconsole.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
-				},
-			}),
-			deer.New(deer.Options{
-				BackgroundImageWithOrigin: func(ctx context.Context, request deer.BackgroundImageRequest) deer.BackgroundImage {
-					picture, err := illustration.Illustration(ctx, logier.IllustrationRequest{
-						Kind: deer.PluginID, AccountID: request.AccountID, GroupID: request.GroupID,
-						UserID: request.UserID, Store: request.Store,
-					})
-					if err != nil || len(picture.Data) == 0 {
-						return deer.BackgroundImage{}
-					}
-					original, mime := picture.OriginalImage()
-					original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-					if err != nil {
-						return deer.BackgroundImage{URI: picture.DataURI()}
-					}
-					return deer.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
-				},
-			}),
-			webpage.New(webpage.Options{}),
-			webpage.NewGitHub(webpage.Options{}),
-			webpage.NewAuto(webpage.Options{}),
-			// The statistics slice only reads the core collector; it declares no
-			// storage capability and never writes plugin state of its own.
-			stats.New(stats.Options{Provider: statsProvider{app: application}}),
-		} {
-			if err := application.registerPlugin(plugin); err != nil {
-				if application.illustrationStop != nil {
-					_ = application.illustrationStop()
-				}
-				renderer.Close()
-				_ = store.Close()
-				return nil, err
-			}
-		}
-	}
-	for _, plugin := range opts.ExtraPlugins {
-		if err := application.registerPlugin(plugin); err != nil {
-			if application.illustrationStop != nil {
-				_ = application.illustrationStop()
-			}
-			renderer.Close()
-			_ = store.Close()
+		if err := application.registerBuiltinPlugins(emojiTable); err != nil {
 			return nil, err
 		}
+	}
+	if err := application.registerPlugins(opts.ExtraPlugins); err != nil {
+		return nil, err
 	}
 	if opts.ExtraPluginsWithDeps != nil {
 		// The deps struct is built once, after the built-in branch, so the
 		// illustration provider is observed exactly as assembled. With
 		// DisableBuiltinPlugins the field stays nil.
-		for _, plugin := range opts.ExtraPluginsWithDeps(ExtraPluginDeps{
+		extras := opts.ExtraPluginsWithDeps(ExtraPluginDeps{
 			Illustration: application.illustration,
 			Status:       application.statusSnapshot,
 			Host:         func() observability.HostSnapshot { return *application.hostSampler.Snapshot() },
-		}) {
-			if err := application.registerPlugin(plugin); err != nil {
-				if application.illustrationStop != nil {
-					_ = application.illustrationStop()
-				}
-				renderer.Close()
-				_ = store.Close()
-				return nil, err
-			}
+		})
+		if err := application.registerPlugins(extras); err != nil {
+			return nil, err
 		}
 	}
 	var handler event.Handler = plugins
@@ -650,6 +449,27 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 	}
 	dispatcher.Register(handler)
 	return application, nil
+}
+
+// registerPlugins registers one assembly batch in order. The first failure
+// rolls back the resources NewWith owns: the assembled illustration provider
+// (when present), the renderer and the storage backend.
+func (a *App) registerPlugins(plugins []sdk.Plugin) error {
+	for _, plugin := range plugins {
+		if err := a.registerPlugin(plugin); err != nil {
+			a.rollbackPluginRegistration()
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) rollbackPluginRegistration() {
+	if a.illustrationStop != nil {
+		_ = a.illustrationStop()
+	}
+	a.renderer.Close()
+	_ = a.store.Close()
 }
 
 // openStorage resolves the backend through the same normalization used by

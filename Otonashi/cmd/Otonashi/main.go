@@ -84,20 +84,8 @@ func run() error {
 				yenai.NewAssistantWithOptions(yenai.AssistantOptions{
 					RecallAvatar: yenaiRecallAvatar,
 					BackgroundImageWithOrigin: func(ctx context.Context, request yenai.BackgroundImageRequest) yenai.BackgroundImage {
-						if deps.Illustration == nil {
-							return yenai.BackgroundImage{}
-						}
-						picture, err := deps.Illustration.Illustration(ctx, logier.IllustrationRequest{
-							Kind:      yenai.AssistantID,
-							AccountID: request.AccountID,
-							GroupID:   request.GroupID,
-							UserID:    request.UserID,
-							Store:     request.Store,
-						})
-						if err != nil || len(picture.Data) == 0 {
-							return yenai.BackgroundImage{}
-						}
-						return yenaiCardBackground(picture)
+						background := app.ResolveCardBackground(ctx, deps.Illustration, yenai.AssistantID, request.AccountID, request.GroupID, request.UserID, request.Store)
+						return yenai.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 					},
 				}),
 				yenai.NewStateWithOptions(yenai.StateOptions{
@@ -105,20 +93,8 @@ func run() error {
 						return yenaiStateStatus(deps)
 					},
 					BackgroundImageWithOrigin: func(ctx context.Context, request yenai.BackgroundImageRequest) yenai.BackgroundImage {
-						if deps.Illustration == nil {
-							return yenai.BackgroundImage{}
-						}
-						picture, err := deps.Illustration.Illustration(ctx, logier.IllustrationRequest{
-							Kind:      yenai.StateID,
-							AccountID: request.AccountID,
-							GroupID:   request.GroupID,
-							UserID:    request.UserID,
-							Store:     request.Store,
-						})
-						if err != nil || len(picture.Data) == 0 {
-							return yenai.BackgroundImage{}
-						}
-						return yenaiCardBackground(picture)
+						background := app.ResolveCardBackground(ctx, deps.Illustration, yenai.StateID, request.AccountID, request.GroupID, request.UserID, request.Store)
+						return yenai.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 					},
 				}),
 				yenai.NewNSFW(),
@@ -238,189 +214,46 @@ func decodeRecallAvatarDataURI(uri string) []byte {
 	return data
 }
 
-// yenaiCardBackground converts the shared illustration into the plugin's
-// backdrop value: the inline data URI for the card plus the unscaled bytes the
-// shared #查看原图 receipt needs. A normalization failure keeps the card picture
-// and simply omits the original, which is the documented "picture shown, no
-// original retained" state rather than an empty card.
-func yenaiCardBackground(picture logier.Illustration) yenai.BackgroundImage {
-	background := yenai.BackgroundImage{URI: picture.DataURI()}
-	original, mime := picture.OriginalImage()
-	original, mime, err := logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-	if err != nil || len(original) == 0 {
-		return background
-	}
-	background.Original = original
-	background.OriginalMIME = mime
-	return background
-}
-
-// speechCardBackground converts the shared illustration into the speech card
-// backdrop: the inline data URI plus the unscaled bytes the shared #查看原图
-// receipt needs. A missing provider or a normalization failure keeps the
-// gradient card instead of an empty picture.
+// speechCardBackground adapts the shared illustration bridge to the speech card
+// backdrop.
 func speechCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request speech.BackgroundImageRequest) speech.BackgroundImage {
-	if deps.Illustration == nil {
-		return speech.BackgroundImage{}
-	}
-	picture, err := deps.Illustration.Illustration(ctx, logier.IllustrationRequest{
-		Kind:      speech.PluginID,
-		AccountID: request.AccountID,
-		GroupID:   request.GroupID,
-		UserID:    request.UserID,
-		Store:     request.Store,
-	})
-	if err != nil || len(picture.Data) == 0 {
-		return speech.BackgroundImage{}
-	}
-	background := speech.BackgroundImage{URI: picture.DataURI()}
-	original, mime := picture.OriginalImage()
-	original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-	if err != nil || len(original) == 0 {
-		return background
-	}
-	background.Original, background.OriginalMIME = original, mime
-	return background
+	background := app.ResolveCardBackground(ctx, deps.Illustration, speech.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return speech.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 }
 
-// animeCardBackground converts the shared illustration into the anime card
-// backdrop: the inline data URI plus the unscaled bytes the shared #查看原图
-// receipt needs. A missing provider or a normalization failure keeps the
-// gradient card.
+// animeCardBackground adapts the shared illustration bridge to the anime card
+// backdrop.
 func animeCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request anime.BackgroundImageRequest) anime.BackgroundImage {
-	if deps.Illustration == nil {
-		return anime.BackgroundImage{}
-	}
-	picture, err := deps.Illustration.Illustration(ctx, logier.IllustrationRequest{
-		Kind:      anime.PluginID,
-		AccountID: request.AccountID,
-		GroupID:   request.GroupID,
-		UserID:    request.UserID,
-		Store:     request.Store,
-	})
-	if err != nil || len(picture.Data) == 0 {
-		return anime.BackgroundImage{}
-	}
-	background := anime.BackgroundImage{URI: picture.DataURI()}
-	original, mime := picture.OriginalImage()
-	original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-	if err != nil || len(original) == 0 {
-		return background
-	}
-	background.Original, background.OriginalMIME = original, mime
-	return background
+	background := app.ResolveCardBackground(ctx, deps.Illustration, anime.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return anime.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 }
 
-// partyCardBackground converts the shared illustration into the party card
-// backdrop: the inline data URI plus the unscaled bytes the shared #查看原图
-// receipt needs. A missing provider or a normalization failure keeps the
-// gradient card.
+// partyCardBackground adapts the shared illustration bridge to the party card
+// backdrop.
 func partyCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request party.BackgroundImageRequest) party.BackgroundImage {
-	if deps.Illustration == nil {
-		return party.BackgroundImage{}
-	}
-	picture, err := deps.Illustration.Illustration(ctx, logier.IllustrationRequest{
-		Kind:      party.PluginID,
-		AccountID: request.AccountID,
-		GroupID:   request.GroupID,
-		UserID:    request.UserID,
-		Store:     request.Store,
-	})
-	if err != nil || len(picture.Data) == 0 {
-		return party.BackgroundImage{}
-	}
-	background := party.BackgroundImage{URI: picture.DataURI()}
-	original, mime := picture.OriginalImage()
-	original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-	if err != nil || len(original) == 0 {
-		return background
-	}
-	background.Original, background.OriginalMIME = original, mime
-	return background
+	background := app.ResolveCardBackground(ctx, deps.Illustration, party.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return party.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 }
 
-// rhythmsignCardBackground converts the shared illustration into the rhythm
-// sign card backdrop: the inline data URI plus the unscaled bytes the shared
-// #查看原图 receipt needs. A missing provider or a normalization failure keeps
-// the gradient card.
+// rhythmsignCardBackground adapts the shared illustration bridge to the rhythm
+// sign card backdrop.
 func rhythmsignCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request rhythmsign.BackgroundImageRequest) rhythmsign.BackgroundImage {
-	if deps.Illustration == nil {
-		return rhythmsign.BackgroundImage{}
-	}
-	picture, err := deps.Illustration.Illustration(ctx, logier.IllustrationRequest{
-		Kind:      rhythmsign.PluginID,
-		AccountID: request.AccountID,
-		GroupID:   request.GroupID,
-		UserID:    request.UserID,
-		Store:     request.Store,
-	})
-	if err != nil || len(picture.Data) == 0 {
-		return rhythmsign.BackgroundImage{}
-	}
-	background := rhythmsign.BackgroundImage{URI: picture.DataURI()}
-	original, mime := picture.OriginalImage()
-	original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-	if err != nil || len(original) == 0 {
-		return background
-	}
-	background.Original, background.OriginalMIME = original, mime
-	return background
+	background := app.ResolveCardBackground(ctx, deps.Illustration, rhythmsign.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return rhythmsign.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 }
 
-// bakeryCardBackground converts the shared illustration into the bakery card
-// backdrop: the inline data URI plus the unscaled bytes the shared #查看原图
-// receipt needs. A missing provider or a normalization failure keeps the
-// gradient card.
+// bakeryCardBackground adapts the shared illustration bridge to the bakery card
+// backdrop.
 func bakeryCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request bakery.BackgroundImageRequest) bakery.BackgroundImage {
-	if deps.Illustration == nil {
-		return bakery.BackgroundImage{}
-	}
-	picture, err := deps.Illustration.Illustration(ctx, logier.IllustrationRequest{
-		Kind:      bakery.PluginID,
-		AccountID: request.AccountID,
-		GroupID:   request.GroupID,
-		UserID:    request.UserID,
-		Store:     request.Store,
-	})
-	if err != nil || len(picture.Data) == 0 {
-		return bakery.BackgroundImage{}
-	}
-	background := bakery.BackgroundImage{URI: picture.DataURI()}
-	original, mime := picture.OriginalImage()
-	original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-	if err != nil || len(original) == 0 {
-		return background
-	}
-	background.Original, background.OriginalMIME = original, mime
-	return background
+	background := app.ResolveCardBackground(ctx, deps.Illustration, bakery.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return bakery.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 }
 
-// minigamesCardBackground converts the shared illustration into the minigames
-// card backdrop: the inline data URI plus the unscaled bytes the shared
-// #查看原图 receipt needs. A missing provider or a normalization failure keeps
-// the gradient card.
+// minigamesCardBackground adapts the shared illustration bridge to the
+// minigames card backdrop.
 func minigamesCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request minigames.BackgroundImageRequest) minigames.BackgroundImage {
-	if deps.Illustration == nil {
-		return minigames.BackgroundImage{}
-	}
-	picture, err := deps.Illustration.Illustration(ctx, logier.IllustrationRequest{
-		Kind:      minigames.PluginID,
-		AccountID: request.AccountID,
-		GroupID:   request.GroupID,
-		UserID:    request.UserID,
-		Store:     request.Store,
-	})
-	if err != nil || len(picture.Data) == 0 {
-		return minigames.BackgroundImage{}
-	}
-	background := minigames.BackgroundImage{URI: picture.DataURI()}
-	original, mime := picture.OriginalImage()
-	original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
-	if err != nil || len(original) == 0 {
-		return background
-	}
-	background.Original, background.OriginalMIME = original, mime
-	return background
+	background := app.ResolveCardBackground(ctx, deps.Illustration, minigames.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return minigames.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 }
 
 // speechMemberAvatar resolves one member avatar through the shared provider.
