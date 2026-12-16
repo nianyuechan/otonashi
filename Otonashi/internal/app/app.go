@@ -459,8 +459,8 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			helpOptions.Active = availability
 		} else if emojiTable.defaultProvider != nil {
 			// Legacy single-root wiring: one snapshot for every account, and no
-			// selector at all, so a build with no library keeps the poke placeholder
-			// and the existing help copy byte-for-byte.
+			// selector at all; a configured root keeps the legacy help wiring and
+			// the existing help copy byte-for-byte.
 			pokeOptions.Emoji = emojiTable.defaultProvider
 			emojiHubOptions.Emoji = emojiTable.defaultProvider
 			// One snapshot feeds every consumer; the custom command slice never
@@ -469,6 +469,13 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			helpOptions.EmojiLibrary = true
 			availability.customAPI = emojiTable.defaultProvider
 			helpOptions.Active = availability
+		} else {
+			// No real emoji library is configured. Production answers with the
+			// built-in text replies instead of the 96x96 development placeholder,
+			// and the placeholder provider stays unreachable even if an explicit
+			// emoji/auto mode is selected later.
+			pokeOptions.DefaultReplyMode = "text"
+			pokeOptions.EmojiForAccount = func(int64) logier.EmojiProvider { return nil }
 		}
 		// One shared illustration provider serves every card that needs a
 		// picture. It resolves the `logier.illustration` settings block per

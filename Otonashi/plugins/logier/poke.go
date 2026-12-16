@@ -33,7 +33,25 @@ const (
 	// material of its own. It must never reuse FallbackText, which claims a
 	// temporary failure, and it must not mention a path or another account.
 	pokeAccountNoMaterialText = "[logier] 当前账号没有可用的表情素材"
+
+	replyModeAuto     = "auto"
+	replyModeText     = "text"
+	replyModePokeBack = "poke_back"
+	replyModeEmoji    = "emoji"
 )
+
+// defaultPokeReplies are the built-in no-library replies. They are deliberately
+// short and natural so a poke works out of the box without an emoji library.
+var defaultPokeReplies = []string{
+	"怎么啦？",
+	"在呢，有什么事吗？",
+	"轻点戳，我在听。",
+	"嗯？叫我吗？",
+	"别戳啦，有话直说。",
+	"我在这里，需要帮忙吗？",
+	"再戳就要收费啦。",
+	"你好呀，找我有事？",
+}
 
 // EmojiProvider returns one image segment for a configured category. A
 // provider must not block forever and must return an error instead of a
@@ -74,6 +92,11 @@ type Options struct {
 	// untouched; when it is set, its answer (including nil) is authoritative.
 	EmojiForAccount EmojiProviderForAccount
 	Text            TextProvider
+	// DefaultReplyMode optionally selects the mode used when reply_mode is
+	// absent or "auto". The composition root sets this to "text" when no real
+	// emoji library exists so production never sends the development
+	// placeholder; the zero value keeps the legacy auto behaviour.
+	DefaultReplyMode string
 }
 
 // New creates the poke plugin.
@@ -86,18 +109,24 @@ func New(opts Options) sdk.Plugin {
 	if emoji == nil {
 		emoji = defaultEmojiProvider{}
 	}
+	defaultReplyMode := normalizeReplyMode(opts.DefaultReplyMode)
+	if defaultReplyMode == replyModeAuto {
+		defaultReplyMode = ""
+	}
 	return &Plugin{
-		random: random,
-		emoji:  emojiSelection{selector: opts.EmojiForAccount, legacy: emoji},
-		text:   opts.Text,
+		random:           random,
+		emoji:            emojiSelection{selector: opts.EmojiForAccount, legacy: emoji},
+		text:             opts.Text,
+		defaultReplyMode: defaultReplyMode,
 	}
 }
 
 // Plugin reacts to a poke whose target is the bot account.
 type Plugin struct {
-	random func() float64
-	emoji  emojiSelection
-	text   TextProvider
+	random           func() float64
+	emoji            emojiSelection
+	text             TextProvider
+	defaultReplyMode string
 }
 
 // Descriptor identifies the poke plugin and limits it to poke notices.
@@ -127,9 +156,11 @@ func (p *Plugin) Start(context.Context) error { return nil }
 func (p *Plugin) Stop(context.Context) error { return nil }
 
 type pokeSettings struct {
-	enabled  bool
-	rate     float64
-	category string
+	enabled   bool
+	rate      float64
+	category  string
+	replyMode string
+	replies   []string
 }
 
 func (p *Plugin) handlePoke(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
@@ -150,6 +181,42 @@ func (p *Plugin) handlePoke(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	if !settings.enabled {
 		return sdk.Next, nil
 	}
+	switch p.effectiveReplyMode(settings) {
+	case replyModeText:
+		return p.replyTextMode(ctx, c, evt, settings)
+	case replyModePokeBack:
+		return p.replyPokeBack(ctx, c, evt, settings)
+	case replyModeEmoji:
+		return p.replyEmojiMode(ctx, c, evt, settings)
+	default:
+		return p.replyAuto(ctx, c, evt, settings)
+	}
+}
+
+func normalizeReplyMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case replyModeText:
+		return replyModeText
+	case replyModePokeBack:
+		return replyModePokeBack
+	case replyModeEmoji:
+		return replyModeEmoji
+	default:
+		return replyModeAuto
+	}
+}
+
+func (p *Plugin) effectiveReplyMode(settings pokeSettings) string {
+	if settings.replyMode == replyModeAuto && p.defaultReplyMode != "" {
+		return p.defaultReplyMode
+	}
+	return settings.replyMode
+}
+
+// replyAuto is the legacy mixed text/emoji behaviour. It stays intact for
+// builds with a real library or injected providers; the composition root
+// selects a concrete DefaultReplyMode when no emoji library is configured.
+func (p *Plugin) replyAuto(ctx context.Context, c *sdk.Context, evt *sdk.Event, settings pokeSettings) (sdk.Result, error) {
 	// One selection per accepted event: the local provider below serves this
 	// event only, so two accounts can never cross libraries and the plugin
 	// fields are never rewritten.
@@ -164,6 +231,15 @@ func (p *Plugin) handlePoke(ctx context.Context, c *sdk.Context) (sdk.Result, er
 		}
 		// Provider failure or empty text degrades to the image branch.
 	}
+	return p.replyEmoji(ctx, c, provider, hasMaterial, settings)
+}
+
+func (p *Plugin) replyEmojiMode(ctx context.Context, c *sdk.Context, evt *sdk.Event, settings pokeSettings) (sdk.Result, error) {
+	provider, hasMaterial := p.emoji.selectForAccount(evt.SelfID)
+	return p.replyEmoji(ctx, c, provider, hasMaterial, settings)
+}
+
+func (p *Plugin) replyEmoji(ctx context.Context, c *sdk.Context, provider EmojiProvider, hasMaterial bool, settings pokeSettings) (sdk.Result, error) {
 	if !hasMaterial {
 		_, err := c.Reply(ctx, sdk.Text(pokeAccountNoMaterialText))
 		return sdk.Stop, err
@@ -173,6 +249,54 @@ func (p *Plugin) handlePoke(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	}
 	_, err := c.Reply(ctx, sdk.Text(FallbackText))
 	return sdk.Stop, err
+}
+
+func (p *Plugin) replyTextMode(ctx context.Context, c *sdk.Context, evt *sdk.Event, settings pokeSettings) (sdk.Result, error) {
+	if p.text != nil {
+		text, err := p.text.Text(ctx, evt)
+		if err == nil && strings.TrimSpace(text) != "" {
+			_, replyErr := c.Reply(ctx, sdk.Text(text))
+			return sdk.Stop, replyErr
+		}
+	}
+	_, err := c.Reply(ctx, sdk.Text(p.pickReply(settings.replies)))
+	return sdk.Stop, err
+}
+
+func (p *Plugin) replyPokeBack(ctx context.Context, c *sdk.Context, evt *sdk.Event, settings pokeSettings) (sdk.Result, error) {
+	if evt.UserID > 0 {
+		if sender, ok := c.Sender.(sdk.PokeSender); ok {
+			err := sender.SendPoke(ctx, sdk.Poke{
+				UserID: evt.UserID, GroupID: evt.GroupID, AccountID: evt.SelfID,
+			})
+			if err == nil {
+				return sdk.Stop, nil
+			}
+		}
+	}
+	return p.replyTextMode(ctx, c, evt, settings)
+}
+
+func (p *Plugin) pickReply(custom []string) string {
+	replies := custom
+	if len(replies) == 0 {
+		replies = defaultPokeReplies
+	}
+	roll := rand.Float64()
+	if p.random != nil {
+		roll = p.random()
+	}
+	if roll != roll || roll <= 0 {
+		return replies[0]
+	}
+	if roll >= 1 {
+		return replies[len(replies)-1]
+	}
+	index := int(roll * float64(len(replies)))
+	if index >= len(replies) {
+		index = len(replies) - 1
+	}
+	return replies[index]
 }
 
 func (p *Plugin) sendEmoji(ctx context.Context, c *sdk.Context, provider EmojiProvider, category string) error {
@@ -201,7 +325,7 @@ func (p *Plugin) sendEmoji(ctx context.Context, c *sdk.Context, provider EmojiPr
 // out-of-range emoji_rate is clamped to [0, 1] instead of silently disabling
 // or always selecting the image branch.
 func readSettings(view sdk.ConfigView) pokeSettings {
-	settings := pokeSettings{enabled: true, rate: defaultEmojiRate, category: defaultCategory}
+	settings := pokeSettings{enabled: true, rate: defaultEmojiRate, category: defaultCategory, replyMode: replyModeAuto}
 	if view == nil {
 		return settings
 	}
@@ -229,6 +353,22 @@ func readSettings(view sdk.ConfigView) pokeSettings {
 		if err := json.Unmarshal(raw, &category); err == nil {
 			if trimmed := strings.TrimSpace(category); trimmed != "" {
 				settings.category = trimmed
+			}
+		}
+	}
+	if raw, ok := view.Get("reply_mode"); ok {
+		var mode string
+		if err := json.Unmarshal(raw, &mode); err == nil {
+			settings.replyMode = normalizeReplyMode(mode)
+		}
+	}
+	if raw, ok := view.Get("replies"); ok {
+		var replies []string
+		if err := json.Unmarshal(raw, &replies); err == nil {
+			for _, reply := range replies {
+				if trimmed := strings.TrimSpace(reply); trimmed != "" {
+					settings.replies = append(settings.replies, trimmed)
+				}
 			}
 		}
 	}

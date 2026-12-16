@@ -30,6 +30,11 @@ func (p *Plugin) ConfigSchema() sdk.ConfigSchema {
 		Fields: []sdk.ConfigField{
 			{Key: "enabled", Kind: sdk.ConfigFieldBool, Default: true, Title: "启用"},
 			{
+				Key: "reply_mode", Kind: sdk.ConfigFieldString, Default: replyModeAuto,
+				Title:       "回复模式",
+				Description: "auto=有真实图库或自定义提供者时沿用原逻辑、无图库时用内置文案；text=文字；poke_back=反戳（失败回退文字）；emoji=表情",
+			},
+			{
 				Key: "emoji_rate", Kind: sdk.ConfigFieldFloat, Default: defaultEmojiRate,
 				Min: floatBound(0), Max: floatBound(1), Title: "表情概率",
 				Description: "0 表示只发文字，1 表示只发表情",

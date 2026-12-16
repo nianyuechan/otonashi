@@ -143,17 +143,17 @@ func TestPokeRoundTripThroughFakeOneBot(t *testing.T) {
 		}
 		return payload
 	}
-	assertImage := func(action actionEnvelope, messageType string, userID, groupID int64) {
+	assertText := func(action actionEnvelope, messageType string, userID, groupID int64) {
 		t.Helper()
 		if action.Params.MessageType != messageType || action.Params.UserID != userID || action.Params.GroupID != groupID {
 			t.Fatalf("poke reply target = %+v", action.Params)
 		}
-		if len(action.Params.Message) != 1 || action.Params.Message[0].Type != "image" {
+		if len(action.Params.Message) != 1 || action.Params.Message[0].Type != "text" {
 			t.Fatalf("poke reply message = %+v", action.Params.Message)
 		}
-		file, _ := action.Params.Message[0].Data["file"].(string)
-		if !strings.HasPrefix(file, "base64://") {
-			t.Fatalf("poke reply image file = %q", file)
+		text, _ := action.Params.Message[0].Data["text"].(string)
+		if strings.TrimSpace(text) == "" || strings.HasPrefix(text, "[logier]") {
+			t.Fatalf("poke reply text = %q, want a built-in reply", text)
 		}
 	}
 
@@ -165,13 +165,15 @@ func TestPokeRoundTripThroughFakeOneBot(t *testing.T) {
 	case <-time.After(500 * time.Millisecond):
 	}
 
-	// Group poke aimed at the bot: reply in the group.
+	// Group poke aimed at the bot: with no emoji library configured, answer
+	// with a built-in text reply in the group instead of the development
+	// placeholder image.
 	send(poke(20, 100, 10))
-	assertImage(expectAction("send_msg", 5*time.Second), "group", 0, 100)
+	assertText(expectAction("send_msg", 5*time.Second), "group", 0, 100)
 
 	// Private poke aimed at the bot: reply in the private conversation.
 	send(poke(20, 0, 10))
-	assertImage(expectAction("send_msg", 5*time.Second), "private", 20, 0)
+	assertText(expectAction("send_msg", 5*time.Second), "private", 20, 0)
 
 	cancel()
 	select {

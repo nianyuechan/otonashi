@@ -100,7 +100,7 @@ func (f *fakeText) count() int {
 	return f.calls
 }
 
-func newPokeManager(t *testing.T, sender *captureSender, opts logier.Options, defaults map[string]any) (*pluginmanager.Manager, *pluginconfig.Registry) {
+func newPokeManager(t *testing.T, sender message.Sender, opts logier.Options, defaults map[string]any) (*pluginmanager.Manager, *pluginconfig.Registry) {
 	t.Helper()
 	registry, err := pluginconfig.New(map[string]pluginconfig.Layers{
 		logier.PluginID: {Defaults: defaults},
@@ -349,6 +349,320 @@ func TestPokeHotConfigCanDisableAndReenable(t *testing.T) {
 	}
 	if outgoing := sender.snapshot(); len(outgoing) != 2 {
 		t.Fatalf("re-enabled plugin did not reply: %+v", outgoing)
+	}
+}
+
+type pokeCaptureRecord struct {
+	accountID int64
+	poke      message.Poke
+}
+
+type pokeCaptureSender struct {
+	*captureSender
+	mu    sync.Mutex
+	pokes []pokeCaptureRecord
+	err   error
+}
+
+func (s *pokeCaptureSender) SendPoke(ctx context.Context, poke message.Poke) error {
+	return s.SendPokeForAccount(ctx, 0, poke)
+}
+
+func (s *pokeCaptureSender) SendPokeForAccount(_ context.Context, accountID int64, poke message.Poke) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pokes = append(s.pokes, pokeCaptureRecord{accountID: accountID, poke: poke})
+	return s.err
+}
+
+func (s *pokeCaptureSender) records() []pokeCaptureRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]pokeCaptureRecord(nil), s.pokes...)
+}
+
+func pokeOutgoingText(t *testing.T, outgoing message.Outgoing) string {
+	t.Helper()
+	segment := segmentOf(outgoing, 0)
+	if segment.Type != "text" {
+		t.Fatalf("segment = %+v, want text", segment)
+	}
+	text, _ := segment.Data["text"].(string)
+	if strings.TrimSpace(text) == "" {
+		t.Fatal("text segment is empty")
+	}
+	return text
+}
+
+func TestPokeTextModeUsesBuiltInReplies(t *testing.T) {
+	sender := &captureSender{}
+	emoji := &fakeEmoji{}
+	rolls := []float64{0.0, 0.999}
+	index := 0
+	manager, _ := newPokeManager(t, sender, logier.Options{
+		Rand: func() float64 {
+			value := rolls[index]
+			index++
+			return value
+		},
+		Emoji: emoji,
+	}, map[string]any{"reply_mode": "text"})
+
+	for i := 0; i < 2; i++ {
+		if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outgoing := sender.snapshot()
+	if len(outgoing) != 2 {
+		t.Fatalf("outgoing = %d, want 2", len(outgoing))
+	}
+	first := pokeOutgoingText(t, outgoing[0])
+	second := pokeOutgoingText(t, outgoing[1])
+	if first == second {
+		t.Fatalf("built-in replies did not vary with the RNG: %q == %q", first, second)
+	}
+	if strings.HasPrefix(first, "[logier]") || strings.HasPrefix(second, "[logier]") {
+		t.Fatalf("text mode leaked fallback text: %q / %q", first, second)
+	}
+	if emoji.count() != 0 || index != 2 {
+		t.Fatalf("emoji calls = %d random calls = %d, want 0/2", emoji.count(), index)
+	}
+}
+
+func TestPokeTextModeUsesCustomReplies(t *testing.T) {
+	sender := &captureSender{}
+	manager, _ := newPokeManager(t, sender, logier.Options{
+		Rand: func() float64 { return 0.75 },
+	}, map[string]any{
+		"reply_mode": "text",
+		"replies":    []string{"第一条", "", " 第二条 "},
+	})
+	if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+		t.Fatal(err)
+	}
+	outgoing := sender.snapshot()
+	if len(outgoing) != 1 {
+		t.Fatalf("outgoing = %d, want 1", len(outgoing))
+	}
+	if got := pokeOutgoingText(t, outgoing[0]); got != "第二条" {
+		t.Fatalf("custom reply = %q, want 第二条", got)
+	}
+}
+
+func TestPokeTextModePrefersTextProviderAndFallsBackToReplies(t *testing.T) {
+	t.Run("provider wins", func(t *testing.T) {
+		sender := &captureSender{}
+		text := &fakeText{text: "来自文字提供者"}
+		randomCalls := 0
+		manager, _ := newPokeManager(t, sender, logier.Options{
+			Rand: func() float64 { randomCalls++; return 0.5 },
+			Text: text,
+		}, map[string]any{"reply_mode": "text", "replies": []string{"自定义"}})
+		if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+			t.Fatal(err)
+		}
+		outgoing := sender.snapshot()
+		if len(outgoing) != 1 {
+			t.Fatalf("outgoing = %d, want 1", len(outgoing))
+		}
+		if got := pokeOutgoingText(t, outgoing[0]); got != "来自文字提供者" {
+			t.Fatalf("provider reply = %q", got)
+		}
+		if text.count() != 1 || randomCalls != 0 {
+			t.Fatalf("provider calls = %d random calls = %d, want 1/0", text.count(), randomCalls)
+		}
+	})
+
+	t.Run("provider failure falls back to replies", func(t *testing.T) {
+		sender := &captureSender{}
+		text := &fakeText{err: errors.New("text provider down")}
+		manager, _ := newPokeManager(t, sender, logier.Options{
+			Rand: func() float64 { return 0.0 },
+			Text: text,
+		}, map[string]any{"reply_mode": "text", "replies": []string{"备用一", "备用二"}})
+		if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+			t.Fatal(err)
+		}
+		outgoing := sender.snapshot()
+		if len(outgoing) != 1 {
+			t.Fatalf("outgoing = %d, want 1", len(outgoing))
+		}
+		if got := pokeOutgoingText(t, outgoing[0]); got != "备用一" {
+			t.Fatalf("fallback reply = %q, want 备用一", got)
+		}
+		if text.count() != 1 {
+			t.Fatalf("provider calls = %d, want 1", text.count())
+		}
+	})
+}
+
+func TestPokeBackModePokesSenderSuccessfully(t *testing.T) {
+	capture := &captureSender{}
+	sender := &pokeCaptureSender{captureSender: capture}
+	emoji := &fakeEmoji{}
+	text := &fakeText{text: "should not be used"}
+	manager, _ := newPokeManager(t, sender, logier.Options{Emoji: emoji, Text: text}, map[string]any{
+		"reply_mode": "poke_back",
+	})
+	if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if outgoing := capture.snapshot(); len(outgoing) != 0 {
+		t.Fatalf("successful poke_back also replied: %+v", outgoing)
+	}
+	records := sender.records()
+	if len(records) != 1 {
+		t.Fatalf("poke calls = %d, want 1", len(records))
+	}
+	record := records[0]
+	if record.accountID != 10 || record.poke.UserID != 20 || record.poke.GroupID != 100 {
+		t.Fatalf("poke target = %+v, want account 10 user 20 group 100", record)
+	}
+	if emoji.count() != 0 || text.count() != 0 {
+		t.Fatalf("emoji/text calls = %d/%d, want 0/0", emoji.count(), text.count())
+	}
+}
+
+func TestPokeBackModeDegradesToText(t *testing.T) {
+	t.Run("sender without poke support", func(t *testing.T) {
+		sender := &captureSender{}
+		text := &fakeText{text: "戳不到你，先回一句"}
+		manager, _ := newPokeManager(t, sender, logier.Options{Text: text}, map[string]any{
+			"reply_mode": "poke_back",
+		})
+		if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+			t.Fatal(err)
+		}
+		outgoing := sender.snapshot()
+		if len(outgoing) != 1 {
+			t.Fatalf("outgoing = %d, want 1", len(outgoing))
+		}
+		if got := pokeOutgoingText(t, outgoing[0]); got != "戳不到你，先回一句" {
+			t.Fatalf("fallback reply = %q", got)
+		}
+		if text.count() != 1 {
+			t.Fatalf("text provider calls = %d, want 1", text.count())
+		}
+	})
+
+	t.Run("poke send error", func(t *testing.T) {
+		capture := &captureSender{}
+		sender := &pokeCaptureSender{captureSender: capture, err: errors.New("poke rejected")}
+		manager, _ := newPokeManager(t, sender, logier.Options{
+			Rand: func() float64 { return 0.0 },
+		}, map[string]any{"reply_mode": "poke_back"})
+		if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+			t.Fatal(err)
+		}
+		if records := sender.records(); len(records) != 1 {
+			t.Fatalf("poke attempts = %d, want 1", len(records))
+		}
+		outgoing := capture.snapshot()
+		if len(outgoing) != 1 {
+			t.Fatalf("outgoing = %d, want 1", len(outgoing))
+		}
+		got := pokeOutgoingText(t, outgoing[0])
+		if strings.HasPrefix(got, "[logier]") {
+			t.Fatalf("poke_back failure fell into an error fallback: %q", got)
+		}
+	})
+}
+
+func TestPokeEmojiModeForcesEmojiWithoutRandom(t *testing.T) {
+	sender := &captureSender{}
+	emoji := &fakeEmoji{}
+	text := &fakeText{text: "should not be used"}
+	randomCalls := 0
+	manager, _ := newPokeManager(t, sender, logier.Options{
+		Rand:  func() float64 { randomCalls++; return 0.99 },
+		Emoji: emoji,
+		Text:  text,
+	}, map[string]any{
+		"reply_mode": "emoji",
+		"emoji_rate": 0.0,
+		"category":   "cats",
+	})
+	if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+		t.Fatal(err)
+	}
+	outgoing := sender.snapshot()
+	if len(outgoing) != 1 || segmentOf(outgoing[0], 0).Type != "image" {
+		t.Fatalf("emoji mode reply = %+v, want one image", outgoing)
+	}
+	if emoji.count() != 1 || len(emoji.categories) != 1 || emoji.categories[0] != "cats" {
+		t.Fatalf("emoji calls = %d categories = %v", emoji.count(), emoji.categories)
+	}
+	if text.count() != 0 || randomCalls != 0 {
+		t.Fatalf("text calls = %d random calls = %d, want 0/0", text.count(), randomCalls)
+	}
+}
+
+func TestPokeReplyModeHotReloads(t *testing.T) {
+	sender := &captureSender{}
+	emoji := &fakeEmoji{}
+	text := &fakeText{text: "文字模式回复"}
+	manager, registry := newPokeManager(t, sender, logier.Options{
+		Rand:  func() float64 { return 0.0 },
+		Emoji: emoji,
+		Text:  text,
+	}, map[string]any{"reply_mode": "text"})
+
+	if err := manager.HandleEvent(context.Background(), pokeEvent(10, 20, 100, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Replace(map[string]pluginconfig.Layers{
+		logier.PluginID: {Defaults: map[string]any{"reply_mode": "emoji"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.HandleEvent(context.Background(), pokeEvent(10, 21, 100, 10)); err != nil {
+		t.Fatal(err)
+	}
+	outgoing := sender.snapshot()
+	if len(outgoing) != 2 {
+		t.Fatalf("outgoing = %d, want 2", len(outgoing))
+	}
+	if got := pokeOutgoingText(t, outgoing[0]); got != "文字模式回复" {
+		t.Fatalf("first reply = %q", got)
+	}
+	if segmentOf(outgoing[1], 0).Type != "image" {
+		t.Fatalf("hot-reloaded emoji reply = %+v", outgoing[1])
+	}
+	if text.count() != 1 || emoji.count() != 1 {
+		t.Fatalf("text/emoji calls = %d/%d, want 1/1", text.count(), emoji.count())
+	}
+}
+
+func TestPokeConfigSchemaDeclaresReplyModes(t *testing.T) {
+	provider, ok := logier.New(logier.Options{}).(sdk.ConfigSchemaProvider)
+	if !ok {
+		t.Fatal("poke plugin does not implement ConfigSchemaProvider")
+	}
+	schema := provider.ConfigSchema()
+	if err := schema.Validate(); err != nil {
+		t.Fatalf("poke schema invalid: %v", err)
+	}
+	fields := map[string]sdk.ConfigField{}
+	for _, field := range schema.Fields {
+		fields[field.Key] = field
+	}
+	for _, key := range []string{"enabled", "reply_mode", "emoji_rate", "category"} {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("poke schema missing %q", key)
+		}
+	}
+	mode := fields["reply_mode"]
+	if mode.Kind != sdk.ConfigFieldString || mode.Default != "auto" {
+		t.Fatalf("reply_mode field = %+v, want string default auto", mode)
+	}
+	for _, want := range []string{"auto", "text", "poke_back", "emoji"} {
+		if !strings.Contains(mode.Description, want) {
+			t.Fatalf("reply_mode description %q does not mention %q", mode.Description, want)
+		}
+	}
+	if fields["enabled"].Kind != sdk.ConfigFieldBool || fields["emoji_rate"].Kind != sdk.ConfigFieldFloat || fields["category"].Kind != sdk.ConfigFieldString {
+		t.Fatalf("unexpected field kinds: %+v", fields)
 	}
 }
 
