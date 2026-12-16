@@ -24,8 +24,9 @@ type scrimLiveCase struct {
 	data      any
 	height    int
 	waitUntil string
-	// scale is the device scale factor; 0 keeps the 1x default. budgetMS bounds
-	// the median render time; 0 keeps the 1x budget.
+	// scale is the device scale factor; 0 keeps the 1x default. width 0 keeps
+	// the legacy 700 px scrim viewport.
+	width    int
 	scale    float64
 	budgetMS int
 }
@@ -45,10 +46,10 @@ func TestScrimBilibiliLiveRenderScenarios(t *testing.T) {
 	noCover := scrimBiliData("", "无封面也能保持干净的奶霜纸底排版", "千问APP", "", false)
 
 	cases := []scrimLiveCase{
-		{name: "bili-glass-16x9-desc", template: parsed, data: withDesc, height: biliCardHeight(withDesc), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
-		{name: "bili-glass-16x9-no-desc", template: parsed, data: withoutDesc, height: biliCardHeight(withoutDesc), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
-		{name: "bili-glass-bright-long", template: parsed, data: brightLong, height: biliCardHeight(brightLong), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
-		{name: "bili-glass-no-cover", template: parsed, data: noCover, height: biliCardHeight(noCover), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "bili-glass-16x9-desc", template: parsed, data: withDesc, height: biliCardHeight(withDesc), width: biliCardWidth, scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "bili-glass-16x9-no-desc", template: parsed, data: withoutDesc, height: biliCardHeight(withoutDesc), width: biliCardWidth, scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "bili-glass-bright-long", template: parsed, data: brightLong, height: biliCardHeight(brightLong), width: biliCardWidth, scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "bili-glass-no-cover", template: parsed, data: noCover, height: biliCardHeight(noCover), width: biliCardWidth, scale: 2, budgetMS: douyinGlassRenderBudgetMS},
 	}
 	for _, testCase := range cases {
 		runScrimLiveCase(t, baseURL, testCase)
@@ -102,10 +103,14 @@ func runScrimLiveCase(t *testing.T, baseURL string, testCase scrimLiveCase) {
 	if budget <= 0 {
 		budget = 200
 	}
+	width := testCase.width
+	if width <= 0 {
+		width = 700
+	}
 	request := renderclient.Request{
 		HTML: html,
 		Options: renderclient.RenderOptions{
-			Width: 700, Height: testCase.height, DeviceScaleFactor: scale,
+			Width: width, Height: testCase.height, DeviceScaleFactor: scale,
 			WaitUntil: waitUntil, WaitSelector: "#ready",
 		},
 	}
@@ -127,7 +132,7 @@ func runScrimLiveCase(t *testing.T, baseURL string, testCase scrimLiveCase) {
 	}
 	sort.Ints(samples)
 	median := samples[len(samples)/2]
-	wantWidth := int(float64(700) * scale)
+	wantWidth := int(float64(width) * scale)
 	wantHeight := int(float64(testCase.height) * scale)
 	if rendered.Width != wantWidth || rendered.Height != wantHeight {
 		t.Fatalf("%s size = %dx%d, want %dx%d", testCase.name, rendered.Width, rendered.Height, wantWidth, wantHeight)

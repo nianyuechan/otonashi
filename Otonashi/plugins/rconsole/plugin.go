@@ -355,10 +355,10 @@ type biliCardStat struct {
 	Label string
 }
 
-// cardData feeds the Bilibili glass poster template: the cover becomes a
-// bounded band above the header, the meta line becomes the header subtitle,
-// the six counters become a 3x2 stat grid and the description becomes the
-// usage block.
+// cardData feeds the Bilibili crystal-glass video card. The old
+// Title/Subtitle/Desc/Stats/Cover fields stay populated for compatibility,
+// while the structured fields drive the redesigned hierarchy: cover badges,
+// author/meta row, description card, dynamic stats strip and footer.
 type cardData struct {
 	Title       string
 	Subtitle    string
@@ -368,10 +368,29 @@ type cardData struct {
 	Cover       template.URL
 	CoverHeight int
 	HasCover    bool
+
+	Platform      string
+	Author        string
+	BVID          string
+	PubDate       string
+	WebOnline     string
+	PageLabel     string
+	DurationLabel string
+	WatchingText  string
+	HasWatching   bool
 }
 
 func (cardData) PosterCSS() template.CSS {
 	return template.CSS(pluginkit.PosterGlassCSS)
+}
+
+// PlatformName keeps the footer and platform badge on BILIBILI even when a
+// caller renders a hand-built cardData without setting Platform.
+func (data cardData) PlatformName() string {
+	if name := strings.TrimSpace(data.Platform); name != "" {
+		return name
+	}
+	return "BILIBILI"
 }
 
 type xhhCardData struct {
@@ -1818,9 +1837,6 @@ func buildCardData(meta videoMeta) cardData {
 	}
 	desc := strings.TrimSpace(meta.Desc)
 	hasDesc := desc != ""
-	if hasDesc && utf8.RuneCountInString(desc) > 120 {
-		desc = string([]rune(desc)[:120]) + "…"
-	}
 	published := "日期未公开"
 	if meta.PubDate > 0 {
 		published = time.Unix(meta.PubDate, 0).Format("2006.01.02")
@@ -1833,43 +1849,76 @@ func buildCardData(meta videoMeta) cardData {
 		}
 		parts = append(parts, online)
 	}
+
+	author := strings.TrimSpace(meta.Owner)
+	videoID := strings.TrimSpace(meta.BVID)
+	if videoID == "" && meta.AID > 0 {
+		videoID = "av" + strconv.FormatInt(meta.AID, 10)
+	}
+	publishDate := ""
+	if meta.PubDate > 0 {
+		publishDate = biliPublishedLabel(time.Unix(meta.PubDate, 0).Format("2006.01.02"))
+	}
+	cardPage := ""
+	if meta.Page > 0 {
+		cardPage = "P" + strconv.Itoa(meta.Page)
+	}
+	cardDuration := ""
+	if meta.Duration > 0 {
+		cardDuration = formatDuration(meta.Duration)
+	}
+	webOnline := ""
+	watchingText := ""
+	hasWatching := false
+	if meta.Online != nil {
+		hasWatching = true
+		watchingText = formatCount(meta.Online.Total) + " 人在看"
+		if meta.Online.Count > 0 {
+			webOnline = "网页端 " + formatCount(meta.Online.Count) + " 人"
+		}
+	}
 	return cardData{
-		Title:    meta.Title,
-		Subtitle: strings.Join(parts, " · "),
-		Desc:     desc,
-		HasDesc:  hasDesc,
-		Stats: []biliCardStat{
-			{Value: formatCount(meta.Stats.View), Label: "播放"},
-			{Value: formatCount(meta.Stats.Like), Label: "点赞"},
-			{Value: formatCount(meta.Stats.Coin), Label: "投币"},
-			{Value: formatCount(meta.Stats.Favorite), Label: "收藏"},
-			{Value: formatCount(meta.Stats.Share), Label: "分享"},
-			{Value: formatCount(meta.Stats.Reply), Label: "评论"},
-		},
-		Cover:    template.URL(meta.Cover),
-		HasCover: strings.TrimSpace(meta.Cover) != "",
+		Title:         meta.Title,
+		Subtitle:      strings.Join(parts, " · "),
+		Desc:          desc,
+		HasDesc:       hasDesc,
+		Stats:         biliCardStats(meta.Stats),
+		Cover:         template.URL(meta.Cover),
+		HasCover:      strings.TrimSpace(meta.Cover) != "",
+		Platform:      "BILIBILI",
+		Author:        author,
+		BVID:          videoID,
+		PubDate:       publishDate,
+		WebOnline:     webOnline,
+		PageLabel:     cardPage,
+		DurationLabel: cardDuration,
+		WatchingText:  watchingText,
+		HasWatching:   hasWatching,
 	}
 }
 
-// biliCardHeight measures the glass poster viewport: body and container
-// padding, the cover band, the header block, the 3x2 stat grid, the optional
-// description block and the footer.
-func biliCardHeight(data cardData) int {
-	layout := glassLayout{
-		TitleLines:  glassTitleLines(data.Title),
-		HasSubtitle: data.Subtitle != "",
-		StatRows:    2,
+// biliCardStats keeps only metrics that actually carry a value, so both the
+// column count and the block's presence follow the data.
+func biliCardStats(stats videoStat) []biliCardStat {
+	candidates := []struct {
+		value int64
+		label string
+	}{
+		{stats.View, "播放"},
+		{stats.Like, "点赞"},
+		{stats.Coin, "投币"},
+		{stats.Favorite, "收藏"},
+		{stats.Share, "分享"},
+		{stats.Reply, "评论"},
 	}
-	if data.HasCover {
-		layout.CoverBand = data.CoverHeight
-		if layout.CoverBand <= 0 {
-			layout.CoverBand = int(glassCoverBandDefault)
+	result := make([]biliCardStat, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.value <= 0 {
+			continue
 		}
+		result = append(result, biliCardStat{Value: formatCount(candidate.value), Label: candidate.label})
 	}
-	if data.HasDesc {
-		layout.DescLines = glassDescLines(data.Desc)
-	}
-	return layout.Height()
+	return result
 }
 
 func buildXhhCardData(meta xhhMeta) xhhCardData {

@@ -824,6 +824,7 @@ func TestRConsoleCardEmbedsRealCoverInsteadOfPlaceholder(t *testing.T) {
 	meta := videoMeta{
 		BVID: "BV1ftaJ6qE7X", Title: "封面测试", Owner: "UP", Desc: "简介", Page: 1,
 		Cover: coverServer.URL + "/cover.png", URL: canonicalVideoURL("BV1ftaJ6qE7X"),
+		Stats: videoStat{View: 1234, Like: 56, Coin: 78, Favorite: 9, Share: 10, Reply: 11},
 	}
 	result := plugin.renderCard(context.Background(), store, renderer, 10001, meta, "fallback")
 	if !result.Image {
@@ -833,13 +834,13 @@ func TestRConsoleCardEmbedsRealCoverInsteadOfPlaceholder(t *testing.T) {
 	if !strings.Contains(html, `src="data:image/jpeg;base64,`) {
 		t.Fatal("real cover data URI missing from card HTML")
 	}
-	if !strings.Contains(html, `class="cover-band"`) || !strings.Contains(html, `grid-template-columns:repeat(3,minmax(0,1fr))`) {
-		t.Fatal("real cover card did not use the cover band and 3x2 stat grid")
+	if !strings.Contains(html, `class="cover-wrap"`) || !strings.Contains(html, `class="cover-frame"`) || !strings.Contains(html, `grid-template-columns:repeat(6,minmax(0,1fr))`) {
+		t.Fatal("real cover card did not use the cover frame and dynamic six-column stats strip")
 	}
 	if strings.Contains(html, `<div class="placeholder">`) || strings.Contains(html, `url("data:image/`) {
 		t.Fatal("card still rendered the fallback placeholder or a cover backdrop")
 	}
-	if !strings.Contains(html, `<span class="index">BILIBILI · VIDEO</span>`) {
+	if !strings.Contains(html, `<span>BILIBILI · VIDEO</span>`) {
 		t.Fatal("real cover card missing balanced footer note")
 	}
 	cacheKey := biliCardCacheKey(10001, meta)
@@ -867,11 +868,11 @@ func TestRConsoleCoverFailureIsNotCached(t *testing.T) {
 		if !result.Image {
 			t.Fatalf("attempt %d returned text fallback: %v", attempt, result.Err)
 		}
-		if !strings.Contains(renderer.html(), `class="backdrop"`) {
-			t.Fatalf("attempt %d did not render the gradient backdrop", attempt)
+		if !strings.Contains(renderer.html(), `class="oto-glass-wash"`) {
+			t.Fatalf("attempt %d did not render the crystal-glass wash", attempt)
 		}
-		if strings.Contains(renderer.html(), `class="cover-band"`) || strings.Contains(renderer.html(), `<img`) {
-			t.Fatalf("attempt %d rendered a broken cover band", attempt)
+		if strings.Contains(renderer.html(), `class="cover-wrap"`) || strings.Contains(renderer.html(), `<img`) {
+			t.Fatalf("attempt %d rendered a broken cover frame", attempt)
 		}
 	}
 	cacheKey := biliCardCacheKey(10001, meta)

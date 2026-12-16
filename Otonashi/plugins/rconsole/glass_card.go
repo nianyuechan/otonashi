@@ -6,10 +6,11 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 )
 
-// glass_card.go holds the geometry shared by the media cards that render as
-// Otonashi glass posters (Bilibili and Douyin). Every constant mirrors one
-// declaration in pluginkit.PosterGlassCSS, so a card height computed here is
-// the height Chromium actually lays out:
+// glass_card.go holds the geometry of the Douyin media card that still renders
+// as an Otonashi dark glass poster. The Bilibili card moved to the standalone
+// crystal-glass layout measured in bili_card.go. Every constant here mirrors
+// one declaration in pluginkit.PosterGlassCSS, so a card height computed here
+// is the height Chromium actually lays out:
 //
 //	body padding 24 + container padding 20 vertical / 24 horizontal + cover
 //	band (2 px border + image) + header + stats + optional description + footer
