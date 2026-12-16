@@ -348,7 +348,7 @@ func TestHelpPaginatesLargeCatalogIntoBoundedCards(t *testing.T) {
 		}
 	}
 	for _, request := range renderer.snapshot() {
-		if request.Options.Height > 1500 || request.Options.Width != 700 {
+		if request.Options.Height > 1500 || request.Options.Width != 760 {
 			t.Fatalf("page viewport = %dx%d", request.Options.Width, request.Options.Height)
 		}
 	}
@@ -414,7 +414,7 @@ func TestHelpCardUsesImageSegmentsAndOfflineTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := renderer.last()
-	if request.Options.Width != 700 || request.Options.Height != 1093 ||
+	if request.Options.Width != 760 || request.Options.Height != 1093 ||
 		request.Options.WaitSelector != "#ready" || request.Options.WaitUntil != sdk.WaitDocumentStable ||
 		!request.Options.OmitBackground {
 		t.Fatalf("render options = %+v", request.Options)
@@ -564,8 +564,8 @@ func TestMainHelpCardRoutesAndGeometry(t *testing.T) {
 		t.Fatalf("main help replies/renders = %d/%d, want 1/1", len(sender.snapshot()), renderer.count())
 	}
 	request := renderer.last()
-	if request.Options.Width != 700 || request.Options.Height != 611 {
-		t.Fatalf("main help viewport = %dx%d, want 700x611", request.Options.Width, request.Options.Height)
+	if request.Options.Width != 760 || request.Options.Height != 611 {
+		t.Fatalf("main help viewport = %dx%d, want 760x611", request.Options.Width, request.Options.Height)
 	}
 	for _, want := range []string{
 		`class="row main-row"`, "#鸢尾花帮助", `class="meta">12 条</span>`, "运势、签到、算卦、塔罗、表情包、早安晚安、老婆与CP",
@@ -851,7 +851,7 @@ func TestHelpCommandsRegisterAndYieldThroughCommandArbiter(t *testing.T) {
 }
 
 func extensionHelpIDs() []string {
-	return []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party"}
+	return []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520"}
 }
 
 // TestHelpExtensionDirectoriesFollowLiveAvailability pins the dynamic
@@ -899,14 +899,14 @@ func TestHelpExtensionDirectoriesFollowLiveAvailability(t *testing.T) {
 	if got := height(t, all, "#音无帮助"); got != 1027 {
 		t.Fatalf("mounted main help height = %d, want 1027", got)
 	}
-	for _, want := range []string{`<span class="pill">#游艺帮助</span>`, `<span class="pill">#工具帮助</span>`, `class="meta">6 条</span>`, `class="meta">3 条</span>`, "游艺与工具扩展见 #游艺帮助 / #工具帮助"} {
+	for _, want := range []string{`<span class="pill">#游艺帮助</span>`, `<span class="pill">#工具帮助</span>`, `class="meta">7 条</span>`, `class="meta">3 条</span>`, "游艺与工具扩展见 #游艺帮助 / #工具帮助"} {
 		if !strings.Contains(mainHTML, want) {
 			t.Fatalf("mounted main help misses %q", want)
 		}
 	}
 
 	gamesHTML := capture(t, all, "#游艺帮助")
-	for _, want := range []string{"游艺帮助", "群聊游艺目录", "群聊游艺", "#五子棋", "#猜成语", "#猜拳", "#买面包", "#pgr今日人品", "#派对帮助", "返回 #音无帮助"} {
+	for _, want := range []string{"游艺帮助", "群聊游艺目录", "群聊游艺", "#五子棋", "#猜成语", "#猜拳", "#买面包", "#pgr今日人品", "#派对帮助", "520卡池", "咱俩试试", "返回 #音无帮助"} {
 		if !strings.Contains(gamesHTML, want) {
 			t.Fatalf("games directory misses %q", want)
 		}
@@ -916,11 +916,11 @@ func TestHelpExtensionDirectoriesFollowLiveAvailability(t *testing.T) {
 			t.Fatalf("games directory leaked %q", forbidden)
 		}
 	}
-	if got := strings.Count(gamesHTML, `class="row command-row"`); got != 6 {
-		t.Fatalf("games directory rows = %d, want 6", got)
+	if got := strings.Count(gamesHTML, `class="row command-row"`); got != 7 {
+		t.Fatalf("games directory rows = %d, want 7", got)
 	}
-	if got := height(t, all, "#游艺帮助"); got != 745 {
-		t.Fatalf("games directory height = %d, want 745", got)
+	if got := height(t, all, "#游艺帮助"); got != 797 {
+		t.Fatalf("games directory height = %d, want 797", got)
 	}
 
 	// A regular group member does not see the master-only #md entry.
@@ -945,7 +945,7 @@ func TestHelpExtensionDirectoriesFollowLiveAvailability(t *testing.T) {
 
 	// Disabling only the games group keeps the tools row and removes 游艺.
 	noGames := baseActive()
-	for _, id := range []string{"gomoku", "idiom", "minigames", "bakery", "rhythmsign", "party"} {
+	for _, id := range []string{"gomoku", "idiom", "minigames", "bakery", "rhythmsign", "party", "p520"} {
 		noGames[id] = false
 	}
 	noGames["texttools"], noGames["reminder"], noGames["anime"], noGames["notecard"] = true, true, true, true

@@ -75,7 +75,7 @@ func TestMemesCommandsThroughDefaultAssembly(t *testing.T) {
 			t.Fatalf("render %d lost the full-card illustration background", index)
 		}
 	}
-	for _, want := range []string{".backdrop{", "background-size:cover", "backdrop-filter:blur(9px)"} {
+	for _, want := range []string{".backdrop{", "background-size:cover", "backdrop-filter:blur(2px) saturate(1.12)"} {
 		if !strings.Contains(renders[0], want) {
 			t.Fatalf("summary card misses full-card background layer %q", want)
 		}

@@ -214,12 +214,12 @@ plugins:
 
 - **业务插件**：`builtin.system`、`builtin.debug`（`debug.enabled: true` 时加载）、`logier.*`、`deer.core`、`speech`。
 - **领域插件**：`memes.core`、`miao.profile`、`rconsole`、`webpage` / `webpage.github` / `webpage.auto`、`stats`、`yenai.assistant` / `yenai.state` / `yenai.nsfw`。
-- **扩展插件（10 个）**：`gomoku`、`texttools`、`reminder`、`idiom`、`minigames`、`rhythmsign`、`anime`、`notecard`、`bakery`、`party`。
+- **扩展插件（11 个）**：`gomoku`、`texttools`、`reminder`、`idiom`、`minigames`、`rhythmsign`、`anime`、`notecard`、`bakery`、`party`、`p520`。
 
 完整明细见下方折叠表。
 
 <details>
-<summary>内置插件明细表（业务插件、领域插件与 10 个扩展插件）</summary>
+<summary>内置插件明细表（业务插件、领域插件与 11 个扩展插件）</summary>
 
 默认装配加载以下业务插件（`builtin.debug` 仅在 `debug.enabled: true` 时加载）：
 
@@ -253,7 +253,7 @@ plugins:
 | `stats` | 插件与指令触发统计的只读展示面：`#指令排行`、`#全局指令统计`、`#指令统计 <关键词>` |
 | `yenai.assistant` / `yenai.state` / `yenai.nsfw` | 椰奶插件组：事件通知、助手发送、申请登记、只读成员查询、引用式 `#撤回` 分级与 `#椰奶帮助`；`#椰奶状态` 状态卡；默认关闭的 NSFW 子组（白名单 + 显式开启双门禁） |
 
-### 扩展插件（10 个）
+### 扩展插件（11 个）
 
 由 `cmd/Otonashi/main.go` 的 `extensionPluginsWith` 装配，只依赖 `pkg/plugin/sdk`、`pkg/plugin/pluginkit` 与标准库；各自用 `ConfigSchema()` 声明 `enabled`（默认 `true`），控制面可按账号/群单独关闭，关闭后指令即时静默、帮助目录即时消失。
 
@@ -269,6 +269,7 @@ plugins:
 | `notecard` | `#md <正文>` 离线 Markdown 排版卡（仅核心主人） |
 | `bakery` | `#面包帮助`、`#面包商店`、`#买面包`、`#啃面包`、`#面包记录`、`#面包排行` |
 | `party` | `#派对帮助`、`#大话骰`、`#你说我猜`、`#一站到底`、`#故事接龙` |
+| `p520` | 年度 520 卡池：`520卡池`、`咱俩试试？` |
 
 </details>
 

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	memeCardWidth = 700
+	memeCardWidth = pluginkit.PosterGlassWidth
 
 	// Height model calibrated against the real Edge geometry harness
 	// (browser_memes_geometry_test.go): a .entry row measures 53.5 px and the
@@ -203,7 +203,7 @@ var memeListTemplate = template.Must(template.New("meme-list").Parse(`<!DOCTYPE 
 <meta charset="utf-8">
 <style>
 {{.PosterCSS}}
-.backdrop{background-image:linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.14) 55%,rgba(47,52,100,.08) 100%),{{.BackgroundCSS}}}
+.backdrop{background-image:linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%),{{.BackgroundCSS}},linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)}
 .group{display:flex;align-items:center;gap:10px;padding:7px calc(var(--grid-pad) - 1px);border:1px solid var(--glass-edge);border-radius:10px;background:rgba(18,22,46,.11);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
 .group .name{min-width:132px;font-size:14px;line-height:18px;font-weight:700;color:#F3E9FF}
 .group .count{font-size:12px;color:#FFE3F3;background:rgba(235,185,219,.20);border:1px solid rgba(235,185,219,.36);border-radius:999px;padding:2px 8px;white-space:nowrap;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}

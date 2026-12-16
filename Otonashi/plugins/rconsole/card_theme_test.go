@@ -33,7 +33,7 @@ func TestRConsoleCardUsesGlassPoster(t *testing.T) {
 		`class="cover-band"`, `class="stats"`, `class="stat"`, `class="usage desc"`, `class="footer"`, `id="ready"`,
 		`OTONASHI · 音无`, `BILIBILI · VIDEO`, `src="data:image/`,
 		`grid-template-columns:repeat(3,minmax(0,1fr))`,
-		`linear-gradient(155deg,#202747 0%,#171C36 56%,#292143 100%)`,
+		`linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)`,
 		`UP 主 测试UP`, `BV1xx411c7mD`, `P1`, `1:01:01`, `2026.11.20 发布`,
 		`当前 73 人在看`, `网页端 29 人`, `测试简介`,
 	} {

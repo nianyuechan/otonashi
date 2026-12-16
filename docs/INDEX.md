@@ -29,7 +29,7 @@
 | `docs/adr/0007-open-loop-pacing-and-result-schema-v2.md` | 压测结果为什么升到 schema v2：默认开环调度、计划时刻起算延迟、反压丢弃与滑移指标（M7 批次 2） |
 | `docs/adr/0008-plugin-sender-recall-and-segment-constructors.md` | `Sender` 为什么直接新增 `DeleteMessage`：段构造器、撤回动作、插件代次与能力门控的取舍（M7 批次 3） |
 | `docs/adr/0009-plugin-querier-and-safe-template-binding.md` | 只读查询为什么独立成 `Querier`（不碰 `Sender`）、`scopedQuerier` 的代次/能力/后端门控、`html/template` 安全绑定范例（阶段七 Batch 3） |
-| `docs/adr/0010-plugin-renderer-contract-and-builtin-mounting.md` | 公开 `sdk.Renderer` 与 `scopedRenderer` 三层门控、`MaxRenderImageBytes`、内置业务插件默认装配与 `DisableBuiltinPlugins` 的 bench 纯净约定（M4 B2 前置批次）；§5 补遗：10 个扩展插件经 `extensionPluginsWith(deps)` 装配、能力清单、优先级带 40–49、玻璃卡契约（≤256 KiB / 零内联 style / 原图回执 / 全链路纯文本降级 / 单一受控任务），以及 2026-12-15 契约收口补遗（`party.timers` / `minigames.timers` 状态与通知预算分离、通知失败回滚不吞局、`minigames` 裸数字提示按索引自愈重建；内联 `style` 分级见 `docs/plugin-development.md` §7）；2026-12-16 补遗：`party`/`minigames` 超时通知回滚加固（全量状态守卫、定时器条目 `failures` 有界重试上限 3、per-item 20s 总预算与 10s 主预算/4s 纯文本兜底/4s 回滚预留、超时 `finished` 记录 TTL 25s、多人牌桌通知全失败回滚与战绩后置方案、注入时钟预算断言与 dispatch/rconsole 确定性证据） |
+| `docs/adr/0010-plugin-renderer-contract-and-builtin-mounting.md` | 公开 `sdk.Renderer` 与 `scopedRenderer` 三层门控、`MaxRenderImageBytes`、内置业务插件默认装配与 `DisableBuiltinPlugins` 的 bench 纯净约定（M4 B2 前置批次）；§5 补遗：11 个扩展插件经 `extensionPluginsWith(deps)` 装配（2026-12-16 新增 `p520` 纯文本年度 520 卡池，`Priority 49` 与 `party` 同末位，`#游艺帮助` 增至 7 行 `797 px`）、能力清单、优先级带 40–49、玻璃卡契约（≤256 KiB / 零内联 style / 原图回执 / 全链路纯文本降级 / 单一受控任务），以及 2026-12-15 契约收口补遗（`party.timers` / `minigames.timers` 状态与通知预算分离、通知失败回滚不吞局、`minigames` 裸数字提示按索引自愈重建；内联 `style` 分级见 `docs/plugin-development.md` §7）；2026-12-16 补遗：`party`/`minigames` 超时通知回滚加固（全量状态守卫、定时器条目 `failures` 有界重试上限 3、per-item 20s 总预算与 10s 主预算/4s 纯文本兜底/4s 回滚预留、超时 `finished` 记录 TTL 25s、多人牌桌通知全失败回滚与战绩后置方案、注入时钟预算断言与 dispatch/rconsole 确定性证据） |
 | `docs/adr/0011-optional-group-member-list-query.md` | 群成员列表为什么作为可选 `GroupMemberLister` 而不是给稳定 `Querier` 加方法；门控顺序、空数组/损坏响应与切片隔离（M4 B3 前置） |
 | `docs/adr/0012-reverse-websocket-forward-and-poke.md` | OneBot v11 反向 WS 服务端、账号路由、合并转发与主动戳一戳的线格式和稳定边界（1.0 收口） |
 | `docs/adr/0013-webpage-inspection-and-ssrf-isolation.md` | 通用网页截图/正文解析为什么走独立 `POST /v1/webpage`、独立浏览器池与进程级 SSRF 代理，以及阻断集合、SDK 扩展边界、`webpage.auto` 裸链接自动切片、`webpage.github` GitHub 预览切片（路线 1）与 QQ JSON 分享卡片的有界提取/`Accept` 仲裁（2026-11-29 §4.1） |
@@ -66,6 +66,19 @@
 | `docs/logier-help-render-scheduling-2026-11-18.md` | 帮助渲染公平调度候选测量：5 策略（sequential/overlap/lowprio/reserve/pause）× 2 轮 × 7 run 的固定混合负载矩阵；两页全冷 overlap/lowprio/pause 减 23～31%，但签到/运势 +300ms 场景回退 +110%～+155%，reserve 无帮助收益；门槛 `any_landing=false`，保留逐页准备、候选不进版本库，只提交夹具（`OTONASHI_PERF_MIXED_COMMANDS`、`sign_first`/`fortune_first`）与本文档 |
 | `docs/perf-review-2026-11-15.md` | 性能评审：测量可信度（open-loop）、存储档位、json/v2 与 PGO 对照及加速优先级排序 |
 | `docs/contract-replay-m0.md` | M0 离线契约回放第一切片：三份清单/profile、严格 schema、执行语义、CLI、产品薄测试、未覆盖边界 |
+
+### 2026-12-16 760 px 清亮冰晶玻璃海报统一（媒体/帮助/菜单卡）
+
+- `docs/adr/0010-plugin-renderer-contract-and-builtin-mounting.md` §5 补遗：`pluginkit.PosterGlassCSS` 升级为 760 px 清亮冰晶玻璃体系并新增稳定导出 `pluginkit.PosterGlassWidth = 760`；`.backdrop` 改为 24 px 透明外衬内 22 px 圆角的晴夜琉璃靛渐变（`#242e64 → #2f3c7d → #3b4b96` + 右上雾紫光晕）+ 模板 `BackgroundCSS` 插画层 + 渐层回退，`.container` 低模糊 `blur(2px) saturate(1.12)` 半透明玻璃，标题/统计/行/提示/页脚统一冰白与淡紫玻璃层；横向画布 700 → 760，纵向 padding/行高/高度模型不变。
+- `docs/adr/0004-plugin-sdk-stability.md`：`pluginkit/card.go` 稳定导出登记 `PosterGlassWidth`；`stabilityIndex` 同步。
+- 实现：B 站 `rconsole/card.html`、抖音 `douyin_card.html` 与 deer/logier/rconsole/speech/yenai 帮助卡、memes 土块表情卡、miao.profile 原生卡片/帮助卡全部迁移到 760 px 水晶玻璃；渲染宽度统一 `pluginkit.PosterGlassWidth`；缓存键 B 站 `rconsole:card:v20`、抖音 `rconsole:douyin:card:v12`；封面仍为顶部独立横带。
+- 测试：更新 `rconsole`、`deer`、`logier`、`memes`、`miao/profile`、`speech`、`yenai`、`internal/app` 与 `pkg/plugin/pluginkit` 的宽度/样式/缓存键断言；真实 Chromium 样卡见 `verification-logs/crystal-glass-760-20261216/`。
+
+### 2026-12-16 新增 `plugins/p520` 年度 520 限定卡池（TRSS-Yunzai `example/520卡池.js` 窄切片）
+
+- `docs/adr/0010-plugin-renderer-contract-and-builtin-mounting.md` §5 补遗：新增第 11 个扩展插件 `p520`（`PluginID="p520"`、`Version="1.0.0"`、`Priority=49`、能力 `{messages}`），按上海固定 UTC+8 每年 5 月 20 日开放，保留上游 14 项抽取结果与原始权重（总权重 101），`520卡池` / `咱俩试试？` 兼容裸口令与 `#`/`/` 前缀，概率由同一抽取池实时按权重/总权重计算（剔除上游公告中不在池内的“？？？”3% 幽灵项），`NewWithOptions(Options{Now, Rand})` 支持注入时钟/确定性随机源，纯文本、零存储/渲染/网络/模板。
+- 实现：`Otonashi/plugins/p520/plugin.go`（权重池、年度窗口、加权映射、规则与 `enabled` Schema）；`Otonashi/cmd/Otonashi/main.go` 的 `extensionPluginsWith(deps)` 挂载 `p520.New()`；`Otonashi/plugins/logier/help.go` 的“群聊游艺”组新增“520卡池 / 咱俩试试？”一行；`docs/README-Otonashi.md` 同步。
+- 测试：`Otonashi/plugins/p520/plugin_test.go`（权重合计 101/概率表/窗口边界/加权边界映射/规则匹配/关闭与高优先级让行）；`plugins/logier` 帮助目录与封面覆盖断言（7 行 797 px、主目录 11 行 1027 px）；`cmd/Otonashi/{extensions_test,main_test}.go` 与 `internal/app/extensions_e2e_test.go` 扩展到 11 插件。
 
 ### 2026-12-15 `minigames` 找色差 256 块上限、抗压缩色差、裸数字 `Accept` 作答与超时通知修复
 

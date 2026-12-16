@@ -179,7 +179,7 @@ func helpCardGroups() []helpCardGroup {
 
 func helpRenderOptions(data helpCardData) sdk.RenderOptions {
 	return sdk.RenderOptions{
-		Width:             700,
+		Width:             pluginkit.PosterGlassWidth,
 		Height:            data.Height,
 		DeviceScaleFactor: 2,
 		WaitUntil:         sdk.WaitDocumentStable,

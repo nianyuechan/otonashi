@@ -26,6 +26,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/minigames"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/notecard"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/p520"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/party"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/reminder"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rhythmsign"
@@ -139,14 +140,14 @@ func run() error {
 
 // extensionPlugins lists the built-in extension plugins with zero-dependency
 // defaults. It stays the canonical list for tests and offline callers; run()
-// mounts the same ten plugins once through extensionPluginsWith so anime,
+// mounts the same eleven plugins once through extensionPluginsWith so anime,
 // party, rhythmsign, bakery and minigames can receive the shared illustration
 // provider.
 func extensionPlugins() []sdk.Plugin {
 	return extensionPluginsWith(app.ExtraPluginDeps{})
 }
 
-// extensionPluginsWith mounts the same ten extension plugins once, wiring
+// extensionPluginsWith mounts the same eleven extension plugins once, wiring
 // anime, party, rhythmsign, bakery and minigames' optional shared illustration
 // providers when the built-in assembly supplied one. Each plugin reads its own plugins.settings.<id> switches and
 // declares a control-plane ConfigSchema; they are grouped in #游艺帮助 /
@@ -185,6 +186,7 @@ func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 		notecard.New(),
 		bakery.NewWithOptions(bakeryOptions),
 		party.NewWithOptions(partyOptions),
+		p520.New(),
 	}
 }
 

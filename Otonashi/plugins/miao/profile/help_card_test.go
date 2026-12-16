@@ -48,7 +48,7 @@ func TestProfileHelpAliasesRenderNativeGlassMenu(t *testing.T) {
 					}
 				}
 				options := request.Options
-				if options.Width != 700 || options.Height <= 0 || options.DeviceScaleFactor != 2 || !options.OmitBackground || options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" || options.ImageFormat != "png" {
+				if options.Width != 760 || options.Height <= 0 || options.DeviceScaleFactor != 2 || !options.OmitBackground || options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" || options.ImageFormat != "png" {
 					t.Fatalf("help render options = %+v", options)
 				}
 				firstImage = append([]byte(nil), sdkImageBytes(t, sender.outgoing[0].Message[0])...)
@@ -145,7 +145,7 @@ func TestProfileHelpUsesInjectedIllustration(t *testing.T) {
 		t.Fatalf("help renders = %d", len(renderer.requests))
 	}
 	document := renderer.requests[0].HTML
-	for _, want := range []string{`linear-gradient(160deg,rgba(27,31,59,.24)`, `url("data:image/png;base64,AA==")`, `.footer{margin-top:14px}`} {
+	for _, want := range []string{`linear-gradient(160deg,rgba(22,28,64,.14)`, `url("data:image/png;base64,AA==")`, `.footer{margin-top:14px}`} {
 		if !strings.Contains(document, want) {
 			t.Errorf("help HTML misses %q", want)
 		}

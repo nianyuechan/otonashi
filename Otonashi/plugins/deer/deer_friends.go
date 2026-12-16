@@ -286,7 +286,7 @@ func (p *deerPlugin) replyFriendList(ctx context.Context, c *sdk.Context, data d
 	outcome := c.Render.RenderWithFallback(ctx, sdk.RenderRequest{
 		HTML: html,
 		Options: sdk.RenderOptions{
-			Width:             700,
+			Width:             pluginkit.PosterGlassWidth,
 			Height:            data.Height,
 			DeviceScaleFactor: 2,
 			WaitUntil:         sdk.WaitDocumentStable,

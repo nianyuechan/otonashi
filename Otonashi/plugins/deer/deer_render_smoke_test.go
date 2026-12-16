@@ -48,7 +48,7 @@ func TestCaptureDeerRenderRequests(t *testing.T) {
 		if strings.TrimSpace(request.HTML) == "" {
 			t.Fatalf("%s produced empty HTML", name)
 		}
-		if request.Options.Width != 700 || request.Options.DeviceScaleFactor != 2 ||
+		if request.Options.Width != 760 || request.Options.DeviceScaleFactor != 2 ||
 			request.Options.WaitUntil != sdk.WaitDocumentStable || request.Options.WaitSelector != "#ready" ||
 			!request.Options.OmitBackground {
 			t.Fatalf("%s render options = %+v", name, request.Options)

@@ -48,7 +48,7 @@ const (
 	douyinVideoBytes      = 50 << 20
 	douyinGalleryMax      = 9
 	douyinGalleryWorkers  = 3
-	douyinCardWidth       = pluginkit.DefaultCardWidth
+	douyinCardWidth       = pluginkit.PosterGlassWidth
 )
 
 const douyinReferer = "https://www.douyin.com/"
@@ -918,7 +918,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
-	key := fmt.Sprintf("rconsole:douyin:card:v11:%d:%s", account, meta.AwemeID)
+	key := fmt.Sprintf("rconsole:douyin:card:v12:%d:%s", account, meta.AwemeID)
 	coverFailed := false
 	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {

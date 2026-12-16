@@ -37,6 +37,7 @@ var stabilityIndex = map[string]Stability{
 	// Card rendering and bounded image payloads.
 	"MaxCardBytes":                sdk.StabilityStable,
 	"DefaultCardWidth":            sdk.StabilityStable,
+	"PosterGlassWidth":            sdk.StabilityStable,
 	"DefaultCardHeight":           sdk.StabilityStable,
 	"CardOptions":                 sdk.StabilityStable,
 	"CardRenderer":                sdk.StabilityStable,

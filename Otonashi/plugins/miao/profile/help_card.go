@@ -97,7 +97,7 @@ const profileHelpText = `#面板帮助
 var profileHelpTemplateText = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><style>
 {{.PosterCSS}}
-.backdrop{background-image:linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.16) 55%,rgba(47,52,100,.10) 100%),{{.BackgroundCSS}};background-size:cover}
+.backdrop{background-image:linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%),{{.BackgroundCSS}},linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%);background-size:cover}
 .command-rows{display:flex;flex-direction:column;gap:6px}
 .command-row{min-height:52px}
 .usage{margin-top:14px}
@@ -143,7 +143,7 @@ func (p *plugin) handleHelp(ctx context.Context, c *sdk.Context) (sdk.Result, er
 		return p.replyProfileHelpText(ctx, c)
 	}
 	outcome := c.Render.RenderWithFallback(ctx, sdk.RenderRequest{HTML: document, Options: sdk.RenderOptions{
-		Width: 700, Height: profileHelpHeight, DeviceScaleFactor: 2, Timeout: 20 * time.Second,
+		Width: pluginkit.PosterGlassWidth, Height: profileHelpHeight, DeviceScaleFactor: 2, Timeout: 20 * time.Second,
 		WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready", OmitBackground: true, ImageFormat: "png",
 	}})
 	if outcome.Image == nil {

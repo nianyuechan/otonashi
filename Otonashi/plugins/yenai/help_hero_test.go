@@ -21,7 +21,7 @@ func TestHelpTemplateUsesSharedBackdropOnly(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.14) 55%,rgba(47,52,100,.08) 100%)",
+		"linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%)",
 		"{{.BackgroundCSS}}",
 	} {
 		if !strings.Contains(template, want) {
@@ -72,7 +72,7 @@ func TestAssistantHelpRendersWithoutHero(t *testing.T) {
 				t.Fatalf("help result=%v outgoing=%d requests=%d", result, len(sender.outgoing), len(renderer.requests))
 			}
 			html := renderer.requests[0].HTML
-			if !strings.Contains(html, "100%),none}") {
+			if !strings.Contains(html, ",none,linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)}") {
 				t.Fatalf("no-hero card did not keep the gradient-only backdrop:\n%s", html)
 			}
 			if strings.Contains(html, `url("`) {

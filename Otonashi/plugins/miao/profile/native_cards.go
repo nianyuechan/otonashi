@@ -18,15 +18,15 @@ const maxNativeCardHTMLBytes = 3_500_000
 
 func nativeCardRenderOptions(height int) sdk.RenderOptions {
 	return sdk.RenderOptions{
-		Width: 700, Height: height, DeviceScaleFactor: 2, Timeout: 20 * time.Second,
+		Width: pluginkit.PosterGlassWidth, Height: height, DeviceScaleFactor: 2, Timeout: 20 * time.Second,
 		WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready", OmitBackground: true, ImageFormat: "png",
 	}
 }
 
 const nativeGlassCSS = `
 body{text-shadow:0 1px 3px rgba(0,0,0,.82),0 0 8px rgba(0,0,0,.46)}
-.backdrop{background-color:#181D38;background-image:linear-gradient(180deg,rgba(10,14,34,.20) 0%,rgba(10,14,34,.38) 52%,rgba(10,14,34,.58) 100%),radial-gradient(circle at 82% 8%,rgba(156,140,255,.26),transparent 40%),linear-gradient(155deg,#202747 0%,#171C36 56%,#292143 100%);background-position:center top}
-.container{background:rgba(16,20,44,.16);backdrop-filter:blur(4px) saturate(1.08);-webkit-backdrop-filter:blur(4px) saturate(1.08)}
+.backdrop{background-color:#242e64;background-image:radial-gradient(circle at 82% 8%,rgba(156,140,255,.24),transparent 40%),linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%);background-position:center top}
+.container{background:linear-gradient(168deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,.06) 46%,rgba(24,32,70,.10) 100%);backdrop-filter:blur(2px) saturate(1.12);-webkit-backdrop-filter:blur(2px) saturate(1.12)}
 .header,.stat,.weapon-strip,.attr-tile,.talent-item,.artifact-summary-box,.artifact-mini,.artifact-card,.character-card,.uid-row,.empty-binding{background:rgba(16,20,44,.16);border-color:rgba(199,195,255,.36)}
 .native-card .header,.native-card .stat,.native-card .weapon-strip,.native-card .attr-tile,.native-card .talent-item,.native-card .artifact-summary-box,.native-card .artifact-mini,.native-card .artifact-card{background:rgba(16,20,44,.22)}
 .section-title{color:#E1DBFA}
@@ -513,13 +513,13 @@ var nativeProfileTemplateText = `<!DOCTYPE html><html lang="zh-CN"><head><meta c
 {{end}}
 </div></body></html>`
 
-var nativeProfileListTemplateText = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>{{.PosterCSS}}.backdrop{background-color:rgba(27,31,59,.06);background-image:linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.16) 55%,rgba(47,52,100,.10) 100%),{{.BackgroundCSS}};background-size:cover}</style></head><body><div class="backdrop" aria-hidden="true"></div><div class="container">
+var nativeProfileListTemplateText = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>{{.PosterCSS}}.backdrop{background-color:#242e64;background-image:linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%),{{.BackgroundCSS}},linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%);background-size:cover}</style></head><body><div class="backdrop" aria-hidden="true"></div><div class="container">
 <div class="header"><div class="title">#面板列表</div><div class="subtitle">UID {{.UID}} · {{.ServiceName}} · {{.GameName}}</div></div>
 <div class="stats"><div class="stat"><b>{{.Total}}</b><span>总角色数</span></div><div class="stat"><b>{{.Updated}}</b><span>本次更新数</span></div><div class="stat"><b>{{.GameName}}</b><span>游戏分区</span></div></div>
 <div class="native-section">已收录角色</div><div class="character-grid">{{range .Characters}}<div class="character-card {{.StarClass}}">{{if .IsNew}}<span class="character-new">NEW</span>{{end}}{{if .FaceURI}}<img class="character-face" src="{{.FaceURI}}" alt="">{{end}}<div class="character-name">{{.Name}}</div><div class="character-meta">Lv.{{.Level}} · {{.Cons}}{{if eq $.Game "sr"}}魂{{else}}命{{end}}</div></div>{{else}}<div class="empty-binding">暂无角色，请先发送 #更新面板</div>{{end}}</div>
 <div class="usage"><p>#&lt;角色&gt;面板：属性与配装简评</p><p>#&lt;角色&gt;伤害：完整伤害计算</p><p>#&lt;角色&gt;圣遗物：逐件评分（星铁可用“遗器”）</p></div><div class="footer" id="ready"><span>OTONASHI · 音无</span><span class="index">PROFILE LIST</span></div></div></body></html>`
 
-var nativeUIDListTemplateText = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>{{.PosterCSS}}.backdrop{background-color:rgba(27,31,59,.06);background-image:linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.16) 55%,rgba(47,52,100,.10) 100%),{{.BackgroundCSS}};background-size:cover}</style></head><body><div class="backdrop" aria-hidden="true"></div><div class="container">
+var nativeUIDListTemplateText = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><style>{{.PosterCSS}}.backdrop{background-color:#242e64;background-image:linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%),{{.BackgroundCSS}},linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%);background-size:cover}</style></head><body><div class="backdrop" aria-hidden="true"></div><div class="container">
 <div class="header"><div class="title">#uid 绑定列表</div><div class="subtitle">GENSHIN / STAR RAIL · 当前账号 UID 管理</div></div>
 <div class="stats"><div class="stat"><b>{{.GSCount}}</b><span>原神已绑数</span></div><div class="stat"><b>{{.SRCount}}</b><span>星铁已绑数</span></div><div class="stat"><b>{{.Total}}</b><span>总绑定数</span></div></div>
 {{range .Games}}<div class="native-section uid-section">{{.Name}}</div><div class="uid-rows">{{range .Entries}}<div class="uid-row">{{if .FaceURI}}<img class="uid-face" src="{{.FaceURI}}" alt="">{{end}}<div class="uid-copy"><div class="uid-name">{{if .Name}}{{.Name}}{{else}}未刷新玩家信息{{end}}</div><div class="uid-meta">UID {{.UID}} · Lv.{{.Level}}</div></div>{{if .Current}}<span class="pill">当前使用</span>{{end}}</div>{{else}}<div class="empty-binding">{{$.EmptyText .Key}}</div>{{end}}</div>{{end}}

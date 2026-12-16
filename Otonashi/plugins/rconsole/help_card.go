@@ -16,7 +16,7 @@ import (
 const (
 	rconsoleOriginRuleID = "rconsole.origin"
 
-	rconsoleHelpWidth  = 700
+	rconsoleHelpWidth  = pluginkit.PosterGlassWidth
 	rconsoleHelpHeight = 893
 
 	// rconsoleHelpCardVersion must be bumped whenever the help template or
@@ -135,7 +135,7 @@ var helpTemplateText = `<!DOCTYPE html>
 <meta charset="utf-8">
 <style>
 {{.PosterCSS}}
-.backdrop{background-image:linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.14) 55%,rgba(47,52,100,.08) 100%),{{.BackgroundCSS}}}
+.backdrop{background-image:linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%),{{.BackgroundCSS}},linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)}
 .usage{margin-top:14px}
 .usage p{font-size:12px;line-height:22px;color:#DBE1F5;word-break:break-all}
 .footer .index{display:inline-flex;align-items:center;gap:8px}

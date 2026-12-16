@@ -1,6 +1,6 @@
 package speech
 
-// help_card.go renders #水群帮助 as the same 700 px glass poster the other
+// help_card.go renders #水群帮助 as the same 760 px glass poster the other
 // plugins use. The template has no .card root: .backdrop paints the whole page,
 // so the render request must not pass CaptureSelector.
 
@@ -21,7 +21,7 @@ const (
 	helpFooter      = "OTONASHI · 音无"
 	helpFooterIndex = "SPEECH · 水群索引"
 
-	// Measured on real Chromium at 700 px / DPR 2: the static chrome (body and
+	// Measured on real Chromium at 760 px / DPR 2: the static chrome (body and
 	// container padding, header, stat strip, the three-line usage strip and the
 	// footer) is 389 px, every command row is 52 px and every group heading is
 	// 44 px. The .backdrop layer is inset 24 px, so a capture of the page is
@@ -195,7 +195,7 @@ func (p *speechPlugin) renderHelpCard(ctx context.Context, c *sdk.Context, cfg s
 	outcome := c.Render.RenderWithFallback(ctx, sdk.RenderRequest{
 		HTML: html,
 		Options: sdk.RenderOptions{
-			Width:             700,
+			Width:             pluginkit.PosterGlassWidth,
 			Height:            data.Height,
 			DeviceScaleFactor: 2,
 			WaitUntil:         sdk.WaitDocumentStable,

@@ -244,6 +244,7 @@ var helpFeatures = []helpGroup{
 			{Title: "#买面包 / #啃面包 / #面包记录 / #面包排行", Desc: "群里面包领取、食用与排行", PluginID: "bakery", Icon: 7, GroupOnly: true},
 			{Title: "#pgr今日人品 / /phi jrrp", Desc: "每日节奏练习分数与一宜一忌", PluginID: "rhythmsign", Icon: 7},
 			{Title: "#派对帮助 / #大话骰 / #你说我猜 / #一站到底 / #故事接龙", Desc: "群聊派对：大话骰、你说我猜、一站到底与故事接龙", PluginID: "party", Icon: 7, GroupOnly: true},
+			{Title: "520卡池 / 咱俩试试？", Desc: "每年 5 月 20 日开放，按真实权重公示概率并抽取", PluginID: "p520", Icon: 7},
 		},
 	},
 	{
@@ -833,7 +834,7 @@ func helpEventText(evt *sdk.Event) string {
 
 func helpRenderOptions(data helpCardData) sdk.RenderOptions {
 	return sdk.RenderOptions{
-		Width:             700,
+		Width:             pluginkit.PosterGlassWidth,
 		Height:            data.Height,
 		DeviceScaleFactor: 2,
 		WaitUntil:         sdk.WaitDocumentStable,
@@ -1249,7 +1250,7 @@ const helpTemplate = `<!DOCTYPE html>
 <meta charset="utf-8">
 <style>
 {{.PosterCSS}}
-.backdrop{background-image:linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.14) 55%,rgba(47,52,100,.08) 100%),{{.BackgroundCSS}}}
+.backdrop{background-image:linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%),{{.BackgroundCSS}},linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)}
 .usage{margin-top:14px}
 .usage p{font-size:12px;line-height:22px;color:#DBE1F5;word-break:break-all}
 .usage p.back{color:#C9D0EC}

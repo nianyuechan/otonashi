@@ -99,7 +99,7 @@ func TestCaptureRConsoleHelpRenderRequests(t *testing.T) {
 		}
 		want := `url("` + background + `")`
 		if testCase.background == "" {
-			want = "linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.14) 55%,rgba(47,52,100,.08) 100%),none"
+			want = "linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%),none,linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)"
 		}
 		if !strings.Contains(request.HTML, want) {
 			t.Fatalf("%s backdrop = %q missing", testCase.name, want)
@@ -189,7 +189,7 @@ func TestCaptureNeteaseRenderRequests(t *testing.T) {
 			t.Fatalf("%s produced empty HTML or no #ready root", testCase.name)
 		}
 		options := request.Options
-		if options.Width != 700 || options.DeviceScaleFactor != 2 ||
+		if options.Width != 760 || options.DeviceScaleFactor != 2 ||
 			options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" || !options.OmitBackground {
 			t.Fatalf("%s render options = %+v", testCase.name, options)
 		}

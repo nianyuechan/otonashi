@@ -80,8 +80,8 @@ func TestMemeListCardGlassLayersHTML(t *testing.T) {
 		"html,body{background:transparent}",
 		".backdrop{position:absolute;inset:24px;overflow:hidden;border-radius:22px",
 		"backdrop-filter:blur(2px)",
-		"backdrop-filter:blur(9px)",
-		"backdrop-filter:blur(7px)",
+		"backdrop-filter:blur(2px) saturate(1.12)",
+		"backdrop-filter:blur(2px) saturate(1.08)",
 		"backdrop-filter:blur(3px)",
 	} {
 		if !strings.Contains(html, want) {
@@ -100,8 +100,8 @@ func TestMemeListCardStatsStackVertically(t *testing.T) {
 		t.Fatalf("renderMemeListCard: %v", err)
 	}
 	for _, want := range []string{
-		".stat b{display:block;font-size:24px;line-height:30px;color:#FFE3F3}",
-		".stat span{display:block;font-size:12px;line-height:17px;color:#DDE2F6}",
+		".stat b{display:block;font-size:24px;line-height:30px;color:#F5F7FF;text-shadow:0 0 2px rgba(8,12,34,.7)}",
+		".stat span{display:block;font-size:12px;line-height:17px;color:#DCE5FF}",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("stat value and label must stack vertically; HTML misses %q", want)
@@ -154,8 +154,8 @@ func TestListCommandRendersImage(t *testing.T) {
 		t.Fatal("render request HTML lost the corpus summary or ready node")
 	}
 	options := request.Options
-	if options.Width != 700 || options.DeviceScaleFactor != 2 {
-		t.Fatalf("render options = %+v, want width 700 and DSF 2", options)
+	if options.Width != 760 || options.DeviceScaleFactor != 2 {
+		t.Fatalf("render options = %+v, want width 760 and DSF 2", options)
 	}
 	if options.WaitSelector != "#ready" || options.WaitUntil != sdk.WaitDocumentStable {
 		t.Fatalf("wait options = %q/%q, want #ready/document_stable", options.WaitSelector, options.WaitUntil)

@@ -386,10 +386,10 @@ func TestHelpCoverPluginIDCoverage(t *testing.T) {
 			t.Fatalf("direct plugin %q sprite icon = %d, want 1..100", direct.PluginID, direct.Icon)
 		}
 	}
-	if len(ids) != 29 {
-		t.Fatalf("cover plugin ids = %d, want 29: %v", len(ids), ids)
+	if len(ids) != 30 {
+		t.Fatalf("cover plugin ids = %d, want 30: %v", len(ids), ids)
 	}
-	for _, id := range []string{"rconsole", "memes.core", "miao.profile", "stats", "webpage", "speech", "gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "deer.core"} {
+	for _, id := range []string{"rconsole", "memes.core", "miao.profile", "stats", "webpage", "speech", "gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520", "deer.core"} {
 		if !ids[id] {
 			t.Fatalf("cover plugin id %q missing", id)
 		}
@@ -420,8 +420,8 @@ func TestHelpCardPagesCarryEveryCoverPluginID(t *testing.T) {
 	for _, direct := range helpDirectEntries {
 		seen[direct.PluginID] = true
 	}
-	if len(seen) != 29 {
-		t.Fatalf("card page plugin ids = %d, want 29: %v", len(seen), seen)
+	if len(seen) != 30 {
+		t.Fatalf("card page plugin ids = %d, want 30: %v", len(seen), seen)
 	}
 }
 

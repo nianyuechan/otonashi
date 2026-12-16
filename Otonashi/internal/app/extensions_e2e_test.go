@@ -1,6 +1,6 @@
 package app
 
-// extensions_e2e_test.go mounts the ten extension plugins exactly like
+// extensions_e2e_test.go mounts the eleven extension plugins exactly like
 // cmd/Otonashi/main.go (Options.ExtraPlugins), then drives real messages through
 // the dispatcher, plugin manager, SQLite store and fake OneBot. It proves that
 // the control-plane catalogue exposes a valid ConfigSchema for every extension
@@ -34,6 +34,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/idiom"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/minigames"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/notecard"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/p520"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/party"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/reminder"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rhythmsign"
@@ -75,6 +76,7 @@ func extensionE2EPlugins() []sdk.Plugin {
 		notecard.New(),
 		bakery.New(),
 		party.New(),
+		p520.New(),
 	}
 }
 
@@ -130,7 +132,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 	go func() { done <- application.Run(ctx) }()
 	for _, id := range []string{
 		"logier.help", "gomoku", "texttools", "reminder", "idiom",
-		"minigames", "rhythmsign", "anime", "notecard", "bakery", "party",
+		"minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520",
 	} {
 		waitForRunningPlugin(t, application, id)
 	}
@@ -138,7 +140,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 
 	// 1. Every extension exposes a valid control-plane ConfigSchema and runs in
 	// the explicit extension priority band 40-49.
-	extensionIDs := []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party"}
+	extensionIDs := []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520"}
 	for _, id := range extensionIDs {
 		schema, ok := application.controlCatalog.Schema(id)
 		if !ok {
@@ -289,7 +291,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 	expectReply(700, 4242, "#找色差", "需要开启图片卡片且渲染服务可用")
 
 	gamesText := strings.Join(reply(700, 4242, "#游艺帮助"), "\n")
-	for _, want := range []string{"游艺帮助", "群聊游艺", "#五子棋", "#猜成语", "#猜拳", "#买面包", "#pgr今日人品", "#派对帮助"} {
+	for _, want := range []string{"游艺帮助", "群聊游艺", "#五子棋", "#猜成语", "#猜拳", "#买面包", "#pgr今日人品", "#派对帮助", "520卡池", "咱俩试试"} {
 		if !strings.Contains(gamesText, want) {
 			t.Fatalf("#游艺帮助 misses %q: %s", want, gamesText)
 		}
@@ -354,7 +356,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 		t.Fatalf("#游艺帮助 lost remaining games after party disable: %s", withoutParty)
 	}
 
-	// 5. Disabling all ten extensions in group 700 silences every command, empties
+	// 5. Disabling all eleven extensions in group 700 silences every command, empties
 	// both directories and removes the 游艺/工具 rows from #音无帮助.
 	for _, id := range extensionIDs {
 		save(id, pluginconfig.Layers{Groups: map[string]map[string]any{"10001:700": {"enabled": false}}})

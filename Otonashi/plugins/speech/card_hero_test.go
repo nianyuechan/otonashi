@@ -65,8 +65,8 @@ func TestEveryCardFlowInjectsTheIllustration(t *testing.T) {
 			if !strings.Contains(request.HTML, `class="backdrop"`) {
 				t.Fatalf("help: poster has no backdrop layer")
 			}
-			if request.Options.Width != 700 || request.Options.CaptureSelector != "" {
-				t.Fatalf("help: viewport = %dx%d selector=%q, want 700 wide and no capture selector",
+			if request.Options.Width != 760 || request.Options.CaptureSelector != "" {
+				t.Fatalf("help: viewport = %dx%d selector=%q, want 760 wide and no capture selector",
 					request.Options.Width, request.Options.Height, request.Options.CaptureSelector)
 			}
 		} else if !strings.Contains(request.HTML, `class="card has-hero" id="card"`) {

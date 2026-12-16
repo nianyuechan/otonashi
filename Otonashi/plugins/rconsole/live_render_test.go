@@ -18,7 +18,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 )
 
-// TestRConsoleCardLiveRender is opt-in: it posts the real 700 px card to the
+// TestRConsoleCardLiveRender is opt-in: it posts the real 760 px card to the
 // locally running go-render service and writes both the raw screenshot and the
 // compressed outbound payload for visual review. The normal suite stays
 // browser-free.
@@ -53,7 +53,7 @@ func TestRConsoleCardLiveRender(t *testing.T) {
 	image, err := client.Render(context.Background(), renderclient.Request{
 		HTML: template,
 		Options: renderclient.RenderOptions{
-			Width: 700, Height: height, DeviceScaleFactor: 2,
+			Width: 760, Height: height, DeviceScaleFactor: 2,
 			WaitUntil: "document_stable", WaitSelector: "#ready",
 		},
 	})
@@ -61,8 +61,8 @@ func TestRConsoleCardLiveRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	renderMS := time.Since(start).Milliseconds()
-	if image.Width != 1400 || image.Height != 2*height {
-		t.Fatalf("render size = %dx%d, want 1400x%d", image.Width, image.Height, 2*height)
+	if image.Width != 1520 || image.Height != 2*height {
+		t.Fatalf("render size = %dx%d, want 1520x%d", image.Width, image.Height, 2*height)
 	}
 	rawBytes, outBytes, format := writeLiveCard(t, "rconsole", image.Data)
 	t.Logf("rconsole live render: render_ms=%d width=%d height=%d raw_bytes=%d outbound_bytes=%d format=%s",
@@ -131,7 +131,7 @@ func TestRConsoleRealBilibiliCoverLiveRender(t *testing.T) {
 	image, err := client.Render(context.Background(), renderclient.Request{
 		HTML: html,
 		Options: renderclient.RenderOptions{
-			Width: 700, Height: height, DeviceScaleFactor: 2,
+			Width: 760, Height: height, DeviceScaleFactor: 2,
 			WaitUntil: "document_stable", WaitSelector: "#ready",
 		},
 	})

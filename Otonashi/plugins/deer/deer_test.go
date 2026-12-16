@@ -354,12 +354,12 @@ func TestDeerCardsUseInjectedBackgroundAndStoreSignedOrigins(t *testing.T) {
 				t.Fatalf("background request = %+v", request)
 			}
 			renderRequest := harness.renderer.last()
-			for _, want := range []string{`url("` + deerTestBackgroundURI + `")`, "backdrop-filter:blur(2px) saturate(1.10)", "OTONASHI · 音无"} {
+			for _, want := range []string{`url("` + deerTestBackgroundURI + `")`, "backdrop-filter:blur(2px) saturate(1.12)", "OTONASHI · 音无"} {
 				if !strings.Contains(renderRequest.HTML, want) {
 					t.Fatalf("card HTML misses %q", want)
 				}
 			}
-			if renderRequest.Options.Width != 700 || renderRequest.Options.DeviceScaleFactor != 2 ||
+			if renderRequest.Options.Width != 760 || renderRequest.Options.DeviceScaleFactor != 2 ||
 				renderRequest.Options.WaitUntil != sdk.WaitDocumentStable || renderRequest.Options.WaitSelector != "#ready" ||
 				!renderRequest.Options.OmitBackground {
 				t.Fatalf("render options = %+v", renderRequest.Options)
@@ -406,7 +406,7 @@ func TestDeerGradientFallbackStillRepliesAndStoresEmptyOrigin(t *testing.T) {
 			harness.sender.messageID = -777
 			harness.send(deerGroupEvent(10, 100, 20, "鹿"))
 			request := harness.renderer.last()
-			for _, want := range []string{`class="backdrop fallback"`, "#1B1F3B", "#2F3464", "OTONASHI · 音无"} {
+			for _, want := range []string{`class="backdrop fallback"`, "#242e64", "#3b4b96", "OTONASHI · 音无"} {
 				if !strings.Contains(request.HTML, want) {
 					t.Fatalf("gradient card misses %q", want)
 				}
@@ -436,7 +436,7 @@ func TestDeerTodayAccumulatesAndRendersCalendar(t *testing.T) {
 	harness.send(deerGroupEvent(10, 100, 20, "🦌"))
 
 	request := harness.renderer.last()
-	if request.Options.Width != 700 || request.Options.WaitSelector != "#ready" {
+	if request.Options.Width != 760 || request.Options.WaitSelector != "#ready" {
 		t.Fatalf("render options = %+v", request.Options)
 	}
 	if !strings.Contains(request.HTML, `id="ready"`) {

@@ -83,7 +83,7 @@ func TestNativeProfileCardUsesGlassTemplateAndEscapesData(t *testing.T) {
 		t.Fatalf("height = %d, want model %d", height, nativeProfileCardHeight(view))
 	}
 	options := nativeCardRenderOptions(height)
-	if options.Width != 700 || options.Height != height || options.DeviceScaleFactor != 2 || !options.OmitBackground || options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" || options.ImageFormat != "png" {
+	if options.Width != 760 || options.Height != height || options.DeviceScaleFactor != 2 || !options.OmitBackground || options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" || options.ImageFormat != "png" {
 		t.Fatalf("native render options = %+v", options)
 	}
 }
@@ -201,7 +201,7 @@ func TestNativeIllustrationCardsUseBackgroundOrGradientFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{`linear-gradient(160deg,rgba(27,31,59,.24)`, `url("data:image/png;base64,AA==")`, `.container{background:rgba(16,20,44,.16)`, `.footer{margin-top:14px}`} {
+			for _, want := range []string{`linear-gradient(160deg,rgba(22,28,64,.14)`, `url("data:image/png;base64,AA==")`, `.container{background:linear-gradient(168deg,rgba(255,255,255,.10)`, `.footer{margin-top:14px}`} {
 				if !strings.Contains(document, want) {
 					t.Errorf("illustrated card misses %q", want)
 				}
@@ -210,7 +210,7 @@ func TestNativeIllustrationCardsUseBackgroundOrGradientFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(fallback, `,none;background-size:cover`) || strings.Contains(fallback, `url("")`) {
+			if !strings.Contains(fallback, `,none,linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%);background-size:cover`) || strings.Contains(fallback, `url("")`) {
 				t.Fatalf("gradient fallback has a broken image layer: %.300s", fallback)
 			}
 		})
@@ -226,7 +226,7 @@ func TestNativeGlassMasksAndFooterGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`.container{background:rgba(16,20,44,.16)`, `.native-card .header`, `rgba(16,20,44,.22)`, `.footer{margin-top:14px}`, `rgba(10,14,34,.20) 0%,rgba(10,14,34,.38) 52%,rgba(10,14,34,.58) 100%`} {
+	for _, want := range []string{`.container{background:linear-gradient(168deg,rgba(255,255,255,.10)`, `.native-card .header`, `rgba(16,20,44,.22)`, `.footer{margin-top:14px}`, `linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)`} {
 		if !strings.Contains(document, want) {
 			t.Errorf("profile glass CSS misses %q", want)
 		}

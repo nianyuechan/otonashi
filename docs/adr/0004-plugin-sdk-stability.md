@@ -41,7 +41,7 @@
 | 文件 | 导出符号 | 稳定性 |
 |---|---|---|
 | `avatar.go` | `QQAvatarPrimarySize`、`QQAvatarFallbackSize`、`QQAvatarOutputSize`、`QQAvatarCacheTTL`、`QQAvatarEndpoint`、`AvatarFetcher`、`NewAvatarFetcher`、`FetchQQAvatarDataURI`、`FetchQQAvatarDataURIWithStore` | `stable` |
-| `card.go` | `MaxCardBytes`、`DefaultCardWidth`、`DefaultCardHeight`、`CardOptions`、`CardRenderer`、`CardResult`、`NewCardRenderer`、`NewCardRendererFromTemplate`、`CompressCard`、`CompressCardTo`、`DecodeCardBytes` | `stable` |
+| `card.go` | `MaxCardBytes`、`DefaultCardWidth`、`PosterGlassWidth`、`DefaultCardHeight`、`CardOptions`、`CardRenderer`、`CardResult`、`NewCardRenderer`、`NewCardRendererFromTemplate`、`CompressCard`、`CompressCardTo`、`DecodeCardBytes` | `stable` |
 | `httpclient.go` | `DefaultMaxRedirects`、`DefaultHTTPTimeout`、`HTTPClient`、`NewHTTPClient`、`RedirectPolicy` | `stable` |
 | `image.go` | `DefaultCoverMaxWidth`、`MaxCoverInputBytes`、`MaxCoverOutputBytes`、`CoverDataURI`、`ImageDataURI` | `stable` |
 | `loader.go` | `Loader`、`NewLoader` | `stable` |

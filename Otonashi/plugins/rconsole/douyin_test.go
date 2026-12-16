@@ -460,7 +460,7 @@ func TestDouyinCardTemplateGlassPoster(t *testing.T) {
 		`class="cover-band"`, `class="stats"`, `class="stat"`, `class="footer"`, `id="ready"`,
 		`OTONASHI · 音无`, `DOUYIN · MEDIA`, `src="data:image/`,
 		`grid-template-columns:repeat(4,minmax(0,1fr))`,
-		`linear-gradient(155deg,#202747 0%,#171C36 56%,#292143 100%)`,
+		`linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("Douyin glass template missing %q", want)
@@ -529,11 +529,12 @@ func TestDouyinCardCacheKeyV11(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:douyin:card:v11:10001:7388149561765760266"
+	want := "rconsole:douyin:card:v12:10001:7388149561765760266"
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("Douyin card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
 	for _, old := range []string{
+		"rconsole:douyin:card:v11:10001:7388149561765760266",
 		"rconsole:douyin:card:v10:10001:7388149561765760266",
 		"rconsole:douyin:card:v9:10001:7388149561765760266",
 		"rconsole:douyin:card:v8:10001:7388149561765760266",

@@ -18,6 +18,9 @@ const (
 	MaxCardBytes = 256 << 10
 	// DefaultCardWidth is the shared journal-sheet width.
 	DefaultCardWidth = 700
+	// PosterGlassWidth is the shared 760 px canvas of the crystal-glass poster
+	// family (media, help and menu cards).
+	PosterGlassWidth = 760
 	// DefaultCardHeight is the default portrait viewport for a hero-first card.
 	DefaultCardHeight = 760
 )

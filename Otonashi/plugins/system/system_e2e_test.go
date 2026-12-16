@@ -261,7 +261,16 @@ func TestSystemCommandsRoundTripThroughFakeOneBot(t *testing.T) {
 	if err != nil || link.Scheme != "http" || link.Hostname() != "127.0.0.1" || link.Path != "/" {
 		t.Fatalf("control login URL = %q err=%v", firstLine, err)
 	}
-	code := link.Query().Get("code")
+	// The login code lives in the URL fragment (#code=...), never in the query
+	// string: query parameters leak through logs and Referer, fragments do not.
+	if queryCode := link.Query().Get("code"); queryCode != "" {
+		t.Fatalf("control login URL leaked the code in the query string: %q", firstLine)
+	}
+	fragment, err := url.ParseQuery(link.Fragment)
+	if err != nil {
+		t.Fatalf("control login URL fragment = %q err=%v", link.Fragment, err)
+	}
+	code := fragment.Get("code")
 	if code == "" {
 		t.Fatalf("control login URL has no code: %q", firstLine)
 	}

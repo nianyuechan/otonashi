@@ -403,8 +403,8 @@ func TestBiliCardCacheKeyIgnoresOnlineAndHashesTitle(t *testing.T) {
 	if key := biliCardCacheKey(10001, meta); key != base {
 		t.Fatalf("online counters changed the card key: %q vs %q", key, base)
 	}
-	if !strings.HasPrefix(base, "rconsole:card:v19:10001:BV1xx411c7mD:1:") {
-		t.Fatalf("card key = %q, want the v19 title-hash format", base)
+	if !strings.HasPrefix(base, "rconsole:card:v20:10001:BV1xx411c7mD:1:") {
+		t.Fatalf("card key = %q, want the v20 title-hash format", base)
 	}
 	meta.Title = "另一个标题"
 	if key := biliCardCacheKey(10001, meta); key == base {
@@ -688,8 +688,8 @@ func TestRConsoleHelpCardUsesInjectedGlassBackground(t *testing.T) {
 	html := renderer.html()
 	for _, want := range []string{
 		`url("data:image/png;base64,QUJD")`, "RCONSOLE MENU · 媒体解析与点歌索引", "#点歌", "#听N",
-		`id="ready"`, "backdrop-filter:blur(2px) saturate(1.10)", "backdrop-filter:blur(5px)",
-		"backdrop-filter:blur(7px) saturate(1.08)", "backdrop-filter:blur(3px)", "backdrop-filter:blur(9px)",
+		`id="ready"`, "backdrop-filter:blur(2px) saturate(1.12)", "backdrop-filter:blur(2px) saturate(1.08)",
+		"background:linear-gradient(168deg,rgba(255,255,255,.10)", "background:rgba(255,255,255,.07)",
 		"border-radius:22px", "OTONASHI · 音无",
 	} {
 		if !strings.Contains(html, want) {

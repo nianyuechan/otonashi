@@ -95,7 +95,7 @@ func TestBiliCardRenderUsesMeasuredViewport(t *testing.T) {
 	if !result.Image {
 		t.Fatalf("renderCard returned text fallback: %v", result.Err)
 	}
-	if got, want := renderer.width.Load(), int64(700); got != want {
+	if got, want := renderer.width.Load(), int64(760); got != want {
 		t.Fatalf("render width = %d, want %d", got, want)
 	}
 	if got, want := renderer.height.Load(), int64(biliCardHeight(buildCardData(meta))); got != want {

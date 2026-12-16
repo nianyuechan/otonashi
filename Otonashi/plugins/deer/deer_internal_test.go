@@ -192,7 +192,7 @@ func TestDeerGlassCardTemplates(t *testing.T) {
 		for _, want := range []string{
 			"{{.PosterCSS}}", ".backdrop{background-image:linear-gradient(160deg", `class="backdrop{{if not .BackgroundURI}} fallback{{end}}"`,
 			".container{height:calc(100vh - 48px)}", ".footer{margin-top:14px}", "OTONASHI · 音无", `id="ready"`,
-			"#1B1F3B", "#2F3464",
+			"#242e64", "#3b4b96",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s template misses %q", name, want)

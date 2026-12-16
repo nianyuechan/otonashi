@@ -456,8 +456,8 @@ func TestCapturePluginHelpRenderRequests(t *testing.T) {
 			t.Fatalf("%s produced %d pages, want one", command, len(requests))
 		}
 		request := requests[0]
-		if request.Options.Width != 700 || request.Options.Height != height {
-			t.Fatalf("%s viewport = %dx%d, want 700x%d", command, request.Options.Width, request.Options.Height, height)
+		if request.Options.Width != 760 || request.Options.Height != height {
+			t.Fatalf("%s viewport = %dx%d, want 760x%d", command, request.Options.Width, request.Options.Height, height)
 		}
 		if request.Options.WaitSelector != "#ready" || !strings.Contains(request.HTML, `id="ready"`) {
 			t.Fatalf("%s lost its ready node", command)
@@ -508,7 +508,7 @@ func TestCaptureExtensionHelpRenderRequests(t *testing.T) {
 	for _, pluginID := range []string{"rconsole", "memes.core", "miao.profile", "stats", "webpage", "speech"} {
 		active[pluginID] = true
 	}
-	for _, pluginID := range []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party"} {
+	for _, pluginID := range []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520"} {
 		active[pluginID] = true
 	}
 	cases := make([]logierRenderSmokeCase, 0, 3)
@@ -547,8 +547,8 @@ func TestCaptureExtensionHelpRenderRequests(t *testing.T) {
 			t.Fatalf("%s produced %d pages, want one", command, len(requests))
 		}
 		request := requests[0]
-		if request.Options.Width != 700 || request.Options.Height != wantHeight {
-			t.Fatalf("%s viewport = %dx%d, want 700x%d", command, request.Options.Width, request.Options.Height, wantHeight)
+		if request.Options.Width != 760 || request.Options.Height != wantHeight {
+			t.Fatalf("%s viewport = %dx%d, want 760x%d", command, request.Options.Width, request.Options.Height, wantHeight)
 		}
 		if request.Options.DeviceScaleFactor != 2 || request.Options.WaitUntil != sdk.WaitDocumentStable ||
 			request.Options.WaitSelector != "#ready" || !strings.Contains(request.HTML, `id="ready"`) {
@@ -569,7 +569,7 @@ func TestCaptureExtensionHelpRenderRequests(t *testing.T) {
 			}},
 		})
 	}
-	capture("ext-help-games", "#游艺帮助", 745)
+	capture("ext-help-games", "#游艺帮助", 797)
 	capture("ext-help-tools", "#工具帮助", 641)
 	capture("ext-help-main", "#音无帮助", 1027)
 	payload, err := json.MarshalIndent(cases, "", "  ")

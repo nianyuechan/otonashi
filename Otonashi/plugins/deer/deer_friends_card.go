@@ -20,8 +20,8 @@ const deerFriendsTemplate = `<!DOCTYPE html>
 <meta charset="utf-8">
 <style>
 {{.PosterCSS}}
-.backdrop{background-image:linear-gradient(160deg,rgba(20,24,52,.52) 0%,rgba(29,34,66,.40) 55%,rgba(36,42,80,.32) 100%),{{.BackgroundCSS}}}
-.backdrop.fallback{background-color:#1B1F3B;background-image:linear-gradient(160deg,#1B1F3B 0%,#252A52 52%,#2F3464 100%)}
+.backdrop{background-image:linear-gradient(160deg,rgba(22,28,64,.14) 0%,rgba(255,255,255,.04) 55%,rgba(22,28,64,.10) 100%),{{.BackgroundCSS}},linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)}
+.backdrop.fallback{background-color:#242e64;background-image:linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)}
 .container{height:calc(100vh - 48px)}
 .columns{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:10px;margin:0 var(--grid-pad) 8px;padding-bottom:6px;border-bottom:1px solid var(--glass-edge);font-size:10px;line-height:16px;letter-spacing:.12em;color:#D0C8F0}
 .rows{flex:0 0 auto;display:flex;flex-direction:column;gap:3px;min-height:0}

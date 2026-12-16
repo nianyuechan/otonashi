@@ -184,7 +184,7 @@ func TestProfilePluginRendersProviderDataAndCaches(t *testing.T) {
 		t.Fatalf("render calls = %d, want one cold render and one final-image cache hit", len(renderer.requests))
 	}
 	options := renderer.requests[0].Options
-	if options.Width != 700 || options.Height <= 0 || options.DeviceScaleFactor != 2 || !options.OmitBackground || options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" || options.ImageFormat != "png" {
+	if options.Width != 760 || options.Height <= 0 || options.DeviceScaleFactor != 2 || !options.OmitBackground || options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" || options.ImageFormat != "png" {
 		t.Fatalf("render options = %+v", options)
 	}
 	for _, want := range []string{"OTONASHI · 音无", "胡桃", "data:image/webp;base64,"} {

@@ -63,7 +63,7 @@ const (
 
 // glassContentWidth is the container text column; the header and description
 // blocks subtract their own padding and border from it.
-var glassContentWidth = float64(pluginkit.DefaultCardWidth) -
+var glassContentWidth = float64(pluginkit.PosterGlassWidth) -
 	2*glassBodyPadding - 2*glassContainerPaddingX
 
 var glassTextWidth = glassContentWidth - 2*glassHeaderPaddingX - glassHeaderBorder

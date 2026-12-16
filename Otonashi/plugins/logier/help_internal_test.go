@@ -111,25 +111,25 @@ func TestHelpTemplateUsesGlassPosterLayout(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"width:700px",
+		"width:760px",
 		"min-height:calc(100vh - 48px)",
 		"--grid-pad:12px",
-		"--glass-edge:rgba(184,179,251,.30)",
-		"text-shadow:0 1px 5px rgba(0,0,0,.32)",
+		"--glass-edge:rgba(226,232,255,.30)",
+		"text-shadow:0 0 2px rgba(8,12,34,.85),0 1px 3px rgba(8,12,34,.62)",
 		"border-radius:22px",
-		"background:rgba(20,23,50,.07);backdrop-filter:blur(2px) saturate(1.10)",
+		"background:linear-gradient(168deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,.06) 46%,rgba(24,32,70,.10) 100%);box-shadow:inset 0 0 0 1px rgba(226,232,255,.34)",
+		"backdrop-filter:blur(2px) saturate(1.12)",
 		"border-radius:16px",
-		"background:rgba(20,23,50,.10);backdrop-filter:blur(5px)",
-		"background:rgba(235,185,219,.10)",
-		"backdrop-filter:blur(7px) saturate(1.08)",
-		"background:rgba(18,22,46,.11);backdrop-filter:blur(3px)",
-		"background:rgba(235,185,219,.20)",
-		"backdrop-filter:blur(4px)",
-		"background:rgba(15,19,40,.15);backdrop-filter:blur(9px)",
-		"background:rgba(15,19,40,.10)",
+		"background:rgba(255,255,255,.07);backdrop-filter:blur(2px) saturate(1.08)",
+		"background:linear-gradient(168deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.05) 100%)",
+		"background:rgba(255,255,255,.07);backdrop-filter:blur(2px)",
+		"background:rgba(210,203,255,.18)",
+		"border:1px solid rgba(210,203,255,.40)",
+		"background:rgba(255,255,255,.06);backdrop-filter:blur(2px)",
+		"background:rgba(255,255,255,.05)",
 		"font-size:26px;line-height:32px;font-weight:750",
-		".stat b{display:block;font-size:24px;line-height:30px;color:#FFE3F3}",
-		".stat span{display:block;font-size:12px;line-height:17px;color:#DDE2F6}",
+		".stat b{display:block;font-size:24px;line-height:30px;color:#F5F7FF;text-shadow:0 0 2px rgba(8,12,34,.7)}",
+		".stat span{display:block;font-size:12px;line-height:17px;color:#DCE5FF}",
 		"letter-spacing:.16em",
 		"border-radius:999px",
 	} {
@@ -257,19 +257,19 @@ func realDefaultPluginSet() helpActiveMap {
 	}
 }
 
-// realExtensionPluginSet names the ten extension plugins mounted by
+// realExtensionPluginSet names the eleven extension plugins mounted by
 // cmd/Otonashi/main.go's extensionPlugins(). They are not part of the core
 // built-in set, so the core-only pagination tests keep using
 // realDefaultPluginSet while catalogue coverage uses the merged set.
 func realExtensionPluginSet() helpActiveMap {
 	return helpActiveMap{
 		"gomoku": true, "texttools": true, "reminder": true, "idiom": true,
-		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true,
+		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true, "p520": true,
 	}
 }
 
 // realMountedPluginSet is everything a default production launch registers:
-// the built-in business plugins plus the ten extension plugins.
+// the built-in business plugins plus the eleven extension plugins.
 func realMountedPluginSet() helpActiveMap {
 	active := realDefaultPluginSet()
 	for id := range realExtensionPluginSet() {
@@ -659,13 +659,13 @@ func TestHelpExtensionScopesRespectMasterAndScene(t *testing.T) {
 	}
 
 	games := filterHelpGroups(plugin.scopedCatalog(helpFeatures, helpScopeGames), master, active)
-	if len(games) != 1 || games[0].Name != "群聊游艺" || len(games[0].Items) != 6 {
+	if len(games) != 1 || games[0].Name != "群聊游艺" || len(games[0].Items) != 7 {
 		t.Fatalf("games scope = %+v", games)
 	}
 
 	private := &sdk.Context{Event: &sdk.Event{UserID: 20}, Permissions: sdk.Permissions{IsMaster: true}}
 	privateGames := filterHelpGroups(plugin.scopedCatalog(helpFeatures, helpScopeGames), private, active)
-	if len(privateGames) != 1 || len(privateGames[0].Items) != 2 {
+	if len(privateGames) != 1 || len(privateGames[0].Items) != 3 {
 		t.Fatalf("private games scope = %+v", privateGames)
 	}
 	for _, item := range privateGames[0].Items {

@@ -155,7 +155,7 @@ func TestHelpPosterIsOfflineAndMeasured(t *testing.T) {
 		t.Fatalf("help render: %v", err)
 	}
 	assertCardInvariants(t, "help", plain)
-	if !strings.Contains(plain, "background-image:linear-gradient(160deg") || !strings.Contains(plain, ",none}") {
+	if !strings.Contains(plain, "background-image:linear-gradient(160deg,rgba(22,28,64,.14)") || !strings.Contains(plain, ",none,linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)}") {
 		t.Fatal("the help poster lost its gradient-only backdrop")
 	}
 	if strings.Contains(plain, "url(\"data:image") {

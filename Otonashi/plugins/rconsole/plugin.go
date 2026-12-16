@@ -65,7 +65,7 @@ const (
 
 	// Bilibili glass poster geometry lives in glass_card.go next to the shared
 	// PosterGlassCSS constants; only the cover fetch width stays here.
-	biliCardWidth = pluginkit.DefaultCardWidth
+	biliCardWidth = pluginkit.PosterGlassWidth
 
 	mediaCardCoverWidth          = 652
 	mediaCardCoverDefault        = 366
@@ -1545,7 +1545,7 @@ func biliCardCacheKey(account int64, meta videoMeta) string {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
 	titleHash := sha256.Sum256([]byte(meta.Title))
-	return fmt.Sprintf("rconsole:card:v19:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
+	return fmt.Sprintf("rconsole:card:v20:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
 }
 
 func (p *plugin) bindBiliCardCache(store sdk.KVStore) {

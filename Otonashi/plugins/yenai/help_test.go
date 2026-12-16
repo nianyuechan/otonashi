@@ -100,8 +100,8 @@ func TestAssistantHelpRendersOneGlassImage(t *testing.T) {
 		t.Fatalf("render calls = %d, want 1", len(renderer.requests))
 	}
 	request := renderer.requests[0]
-	if request.Options.Width != 700 || request.Options.Height != 1389 {
-		t.Fatalf("render size = %dx%d, want 700x1389", request.Options.Width, request.Options.Height)
+	if request.Options.Width != 760 || request.Options.Height != 1389 {
+		t.Fatalf("render size = %dx%d, want 760x1389", request.Options.Width, request.Options.Height)
 	}
 	if request.Options.DeviceScaleFactor != 2 || request.Options.WaitUntil != sdk.WaitDocumentStable ||
 		request.Options.WaitSelector != "#ready" || !request.Options.OmitBackground {

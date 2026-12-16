@@ -48,7 +48,7 @@ func TestCaptureYenaiHelpRender(t *testing.T) {
 			OmitBG   bool   `json:"omit_background"`
 			HTML     string `json:"html"`
 		}{
-			Name: "yenai-help-group", Width: 700, Height: data.Height, DPR: 2,
+			Name: "yenai-help-group", Width: 760, Height: data.Height, DPR: 2,
 			Wait: sdk.WaitDocumentStable, Selector: "#ready", OmitBG: true, HTML: htmlName,
 		}
 		raw, err := json.MarshalIndent(meta, "", "  ")
