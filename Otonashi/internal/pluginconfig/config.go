@@ -140,6 +140,14 @@ func (s *Snapshot) Revision() uint64 {
 	return s.revision
 }
 
+// PluginCount returns how many plugin settings entries this snapshot holds.
+func (s *Snapshot) PluginCount() int {
+	if s == nil {
+		return 0
+	}
+	return len(s.layers)
+}
+
 // Layers returns a deep copy of the original four layers stored for pluginID.
 // It is the source for the control plane's configuration view; a caller cannot
 // mutate the published snapshot through the returned maps.

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,9 +35,10 @@ const (
 )
 
 type authState struct {
-	method  authMethod
-	expires time.Time
-	jti     string
+	method     authMethod
+	expires    time.Time
+	jti        string
+	fromCookie bool
 }
 
 // authenticated wraps a handler with the control-plane authentication and CSRF
@@ -49,7 +51,7 @@ func (s *Server) authenticated(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 			return
 		}
-		if state.method == authMethodSession && isUnsafeMethod(r.Method) && !s.cookieRequestAllowed(r) {
+		if state.fromCookie && isUnsafeMethod(r.Method) && !s.cookieRequestAllowed(r) {
 			writeError(w, http.StatusForbidden, "csrf_rejected", "request origin or control header rejected")
 			return
 		}
@@ -79,7 +81,7 @@ func (s *Server) authenticate(r *http.Request) (authState, bool) {
 	if !ok {
 		return authState{}, false
 	}
-	return authState{method: authMethodSession, expires: claims.expires, jti: claims.JTI}, true
+	return authState{method: authMethodSession, expires: claims.expires, jti: claims.JTI, fromCookie: true}, true
 }
 
 func bearerToken(header string) (string, bool) {
@@ -139,9 +141,13 @@ func (s *Server) cookieRequestAllowed(r *http.Request) bool {
 }
 
 // loginOriginAllowed rejects a cross-site login attempt when the browser sends
-// an Origin. A login CSRF has little value here (the attacker cannot supply the
-// token), but rejecting it keeps the whole surface consistent.
+// an Origin or Sec-Fetch-Site: cross-site. A login CSRF has little value here
+// (the attacker cannot supply the token), but rejecting it keeps the whole
+// surface consistent.
 func (s *Server) loginOriginAllowed(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); strings.EqualFold(site, "cross-site") {
+		return false
+	}
 	origin := r.Header.Get("Origin")
 	if origin == "" || origin == "null" {
 		return origin == ""
@@ -180,8 +186,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
-	if !s.limiter.allow(now) {
-		w.Header().Set("Retry-After", "60")
+	if allowed, retryAfter := s.limiter.allow(now); !allowed {
+		if retryAfter < 1 {
+			retryAfter = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many failed login attempts")
 		return
 	}
@@ -428,11 +437,19 @@ type loginLimiter struct {
 	windowStart time.Time
 }
 
-func (l *loginLimiter) allow(now time.Time) bool {
+func (l *loginLimiter) allow(now time.Time) (bool, int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.prepareLocked(now)
-	return l.failures < loginFailureLimit
+	if l.failures < loginFailureLimit {
+		return true, 0
+	}
+	remaining := l.windowStart.Add(loginFailureWindow).Sub(now)
+	seconds := int((remaining + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	return false, seconds
 }
 
 func (l *loginLimiter) recordFailure(now time.Time) {

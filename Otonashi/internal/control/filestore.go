@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
@@ -90,21 +93,17 @@ func (f *FileStore) SavePluginLayers(
 		return 0, fmt.Errorf("stage configuration: %w", withoutPath(err))
 	}
 	defer os.Remove(tempName)
-	if _, err := config.Load(tempName); err != nil {
+	loaded, err := config.Load(tempName)
+	if err != nil {
 		return 0, fmt.Errorf("configuration refused: %w", withoutPath(err))
 	}
 	if err := writeFileAtomic(f.path+".bak", original); err != nil {
 		return 0, fmt.Errorf("write configuration backup: %w", withoutPath(err))
 	}
-	if err := os.Rename(tempName, f.path); err != nil {
+	if err := renameWithRetry(tempName, f.path); err != nil {
 		return 0, fmt.Errorf("replace configuration: %w", withoutPath(err))
 	}
 
-	loaded, err := config.Load(f.path)
-	if err != nil {
-		// The file was validated from the same bytes, so this is an I/O failure.
-		return 0, f.restore(original, fmt.Errorf("reload configuration: %w", withoutPath(err)))
-	}
 	revision, err := apply(loaded.Plugins.Settings)
 	if err != nil {
 		return 0, f.restore(original, fmt.Errorf("apply plugin settings: %w", err))
@@ -164,12 +163,58 @@ func writeTempFile(target string, data []byte) (string, error) {
 	return name, nil
 }
 
+var renameRetryDelays = [...]time.Duration{
+	25 * time.Millisecond,
+	50 * time.Millisecond,
+	100 * time.Millisecond,
+}
+
+// renameWithRetry swaps src into dst, retrying the transient Windows sharing
+// and permission failures that antivirus or indexing services can cause. Any
+// other error is returned immediately.
+func renameWithRetry(src, dst string) error {
+	return renameWithRetryFunc(src, dst, os.Rename, time.Sleep)
+}
+
+func renameWithRetryFunc(src, dst string, rename func(string, string) error, sleep func(time.Duration)) error {
+	err := rename(src, dst)
+	if err == nil || !isRetryableRenameError(err) {
+		return err
+	}
+	for _, delay := range renameRetryDelays {
+		sleep(delay)
+		err = rename(src, dst)
+		if err == nil || !isRetryableRenameError(err) {
+			return err
+		}
+	}
+	return err
+}
+
+func isRetryableRenameError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		return false
+	}
+	// ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+	return errno == 5 || errno == 32 || errno == 33
+}
+
 func writeFileAtomic(target string, data []byte) error {
 	name, err := writeTempFile(target, data)
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(name, target); err != nil {
+	if err := renameWithRetry(name, target); err != nil {
 		_ = os.Remove(name)
 		return err
 	}

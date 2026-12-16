@@ -536,7 +536,11 @@ func maskVisibleValue(value any) any {
 }
 
 // restoreVisibleValue restores the URL userinfo of a visible value from the
-// stored value. A list matches the stored elements by index.
+// stored value. A list matches each masked URL by host against the stored
+// elements that carry a user:pass@ credential, so deleting or reordering an
+// entry does not lose the credentials of the remaining entries. Multiple
+// different stored credentials for the same host are ambiguous and stay
+// masked.
 func restoreVisibleValue(value any, stored any) any {
 	switch typed := value.(type) {
 	case string:
@@ -549,10 +553,7 @@ func restoreVisibleValue(value any, stored any) any {
 		previous := storedStrings(stored)
 		restored := make([]string, len(typed))
 		for i, item := range typed {
-			restored[i] = item
-			if i < len(previous) {
-				restored[i] = restoreUserinfo(item, previous[i])
-			}
+			restored[i] = restoreVisibleListItem(item, previous)
 		}
 		return restored
 	case []any:
@@ -560,15 +561,69 @@ func restoreVisibleValue(value any, stored any) any {
 		restored := make([]any, len(typed))
 		for i, item := range typed {
 			text, ok := item.(string)
-			restored[i] = cloneValue(item)
-			if ok && i < len(previous) {
-				restored[i] = restoreUserinfo(text, previous[i])
+			if !ok {
+				restored[i] = cloneValue(item)
+				continue
 			}
+			restored[i] = restoreVisibleListItem(text, previous)
 		}
 		return restored
 	default:
 		return value
 	}
+}
+
+// restoreVisibleListItem restores one masked list item from the unique stored
+// credential with the same host. Different stored credentials for the same
+// host are ambiguous, so the item is returned unchanged in that case.
+func restoreVisibleListItem(incoming string, previous []string) string {
+	host, ok := maskedUserinfoHost(incoming)
+	if !ok {
+		return incoming
+	}
+	match := ""
+	matchedUserinfo := ""
+	for _, candidate := range previous {
+		candidateHost, userinfo, ok := storedCredentialUserinfo(candidate)
+		if !ok || candidateHost != host {
+			continue
+		}
+		if match != "" && userinfo != matchedUserinfo {
+			return incoming
+		}
+		match = candidate
+		matchedUserinfo = userinfo
+	}
+	if match == "" {
+		return incoming
+	}
+	return restoreUserinfo(incoming, match)
+}
+
+func maskedUserinfoHost(value string) (string, bool) {
+	_, rest, ok := splitUserinfoURL(value)
+	if !ok {
+		return "", false
+	}
+	authority, _ := splitAuthority(rest)
+	at := strings.LastIndex(authority, "@")
+	if at < 0 || authority[:at] != secretMask {
+		return "", false
+	}
+	return authority[at+1:], true
+}
+
+func storedCredentialUserinfo(value string) (host, userinfo string, ok bool) {
+	_, rest, ok := splitUserinfoURL(value)
+	if !ok {
+		return "", "", false
+	}
+	authority, _ := splitAuthority(rest)
+	at := strings.LastIndex(authority, "@")
+	if at < 0 || !strings.Contains(authority[:at], ":") {
+		return "", "", false
+	}
+	return authority[at+1:], authority[:at], true
 }
 
 // storedStrings flattens a stored list value into plain strings.

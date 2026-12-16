@@ -274,7 +274,11 @@ func TestLoginCodeStoreIsBoundedAndURLIsLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if link.Scheme != "http" || link.Host != server.Addr() || link.Path != "/" || link.Query().Get("code") != last {
-		t.Fatalf("login URL = %s", link)
+	if link.Scheme != "http" || link.Host != server.Addr() || link.Path != "/" || link.RawQuery != "" || link.Query().Get("code") != "" {
+		t.Fatalf("login URL = %s, want code only in the fragment", link)
+	}
+	fragment, err := url.ParseQuery(link.Fragment)
+	if err != nil || fragment.Get("code") != last {
+		t.Fatalf("login URL fragment = %q, want code=%q", link.Fragment, last)
 	}
 }

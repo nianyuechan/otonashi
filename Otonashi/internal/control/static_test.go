@@ -29,6 +29,26 @@ func TestEmbeddedUIIndexAndSecurityHeaders(t *testing.T) {
 	assertSecurityHeaders(t, index.headers)
 }
 
+func TestLoginBootstrapScriptUsesFragmentAndCleansBothCodeSources(t *testing.T) {
+	server := startTestServer(t, Options{})
+	asset := doRequest(t, sessionClient(t), http.MethodGet, baseURL(server)+"/assets/app.js", nil, nil)
+	if asset.status != http.StatusOK {
+		t.Fatalf("app.js status = %d: %s", asset.status, asset.body)
+	}
+	js := string(asset.body)
+	for _, want := range []string{
+		"window.location.hash.replace(/^#/, '')",
+		"const code = hashParams.get('code') || params.get('code');",
+		"hashParams.delete('code');",
+		"params.delete('code');",
+		"window.history.replaceState(null, '', cleanURL);",
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js missing login bootstrap contract %q", want)
+		}
+	}
+}
+
 func TestEmbeddedAssetsCacheAndConditionalGet(t *testing.T) {
 	server := startTestServer(t, Options{})
 	client := sessionClient(t)

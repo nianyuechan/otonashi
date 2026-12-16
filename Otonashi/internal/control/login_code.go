@@ -109,9 +109,11 @@ func (s *Server) IssueLoginCode() (string, time.Duration, error) {
 }
 
 // LoginURL builds the loopback direct-login URL for a freshly issued code.
+// The one-time code lives in the URL fragment so it never reaches an HTTP
+// request line or a reverse-proxy access log.
 func (s *Server) LoginURL(code string) string {
 	if s == nil {
 		return ""
 	}
-	return "http://" + s.addr + "/?code=" + url.QueryEscape(code)
+	return "http://" + s.addr + "/#code=" + url.QueryEscape(code)
 }

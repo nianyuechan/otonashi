@@ -630,6 +630,10 @@ func (a *App) probeRender(ctx context.Context) error {
 // values and they live under /api/plugins/{id}/config instead.
 func (a *App) controlSystemConfig() []control.SystemEntry {
 	cfg := a.cfg
+	configuredSettings := len(cfg.Plugins.Settings)
+	if a.settings != nil {
+		configuredSettings = a.settings.Snapshot().PluginCount()
+	}
 	entries := []control.SystemEntry{
 		{Key: "control.enabled", Value: cfg.Control.Enabled, RestartRequired: true, Description: "内置控制面开关"},
 		{Key: "control.listen", Value: cfg.Control.EffectiveListen(), RestartRequired: true, Description: "控制面监听地址（仅回环）"},
@@ -663,7 +667,7 @@ func (a *App) controlSystemConfig() []control.SystemEntry {
 		{Key: "plugins.deny_groups", Value: len(cfg.Plugins.DenyGroups), RestartRequired: true, Description: "群黑名单数量"},
 		{Key: "plugins.allowed_capabilities", Value: capabilityStrings(cfg.Plugins.AllowedCapabilities), RestartRequired: true, Description: "能力白名单"},
 		{Key: "plugins.emoji_library_root", Value: maskedSetting(cfg.Plugins.EmojiLibraryRoot), Secret: true, RestartRequired: true, Description: "默认表情图库目录"},
-		{Key: "plugins.settings", Value: len(cfg.Plugins.Settings), RestartRequired: false, Description: "已配置插件设置数量（热生效走插件配置接口）"},
+		{Key: "plugins.settings", Value: configuredSettings, RestartRequired: false, Description: "已配置插件设置数量（热生效走插件配置接口）"},
 	}
 	return entries
 }

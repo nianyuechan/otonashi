@@ -96,6 +96,36 @@ func TestBearerSkipsCSRFButCookieDoesNot(t *testing.T) {
 	}
 }
 
+func TestBearerSessionSkipsCSRFForUnsafeMethod(t *testing.T) {
+	catalog := newFakeCatalog()
+	catalog.infos = []PluginInfo{{ID: "demo"}}
+	catalog.schemas["demo"] = boolSchema()
+	settings := newFakeSettings()
+	server := startTestServer(t, Options{Plugins: catalog, Settings: settings})
+	client := sessionClient(t)
+	login := doRequest(t, client, http.MethodPost, baseURL(server)+"/api/auth/login", map[string]string{"token": testControlToken}, nil)
+	if login.status != http.StatusOK {
+		t.Fatalf("login status = %d: %s", login.status, login.body)
+	}
+	session := sessionCookieValue(t, login)
+	target := baseURL(server) + "/api/plugins/demo/config"
+	body := map[string]any{"defaults": map[string]any{"enabled": true}}
+
+	cookieResult := doRequest(t, client, http.MethodPut, target, body, nil)
+	if cookieResult.status != http.StatusForbidden {
+		t.Fatalf("cookie PUT without CSRF header = %d, want 403", cookieResult.status)
+	}
+	bearerResult := doRequest(t, sessionClient(t), http.MethodPut, target, body, map[string]string{
+		"Authorization": "Bearer " + session,
+	})
+	if bearerResult.status != http.StatusOK {
+		t.Fatalf("bearer session PUT without CSRF header = %d: %s", bearerResult.status, bearerResult.body)
+	}
+	if _, ok := settings.savedLayers("demo"); !ok {
+		t.Fatal("bearer session PUT did not reach the settings service")
+	}
+}
+
 func TestLoginSessionLogoutAndCookieAttributes(t *testing.T) {
 	server := startTestServer(t, Options{})
 	client := sessionClient(t)
@@ -154,10 +184,26 @@ func TestLoginRateLimitAndWindowReset(t *testing.T) {
 	if limited.status != http.StatusTooManyRequests {
 		t.Fatalf("limited status = %d, want 429", limited.status)
 	}
-	if limited.headers.Get("Retry-After") == "" {
-		t.Fatal("429 without Retry-After")
+	if got := limited.headers.Get("Retry-After"); got != "60" {
+		t.Fatalf("immediate Retry-After = %q, want 60", got)
 	}
-	clock.Advance(loginFailureWindow + time.Second)
+	clock.Advance(45 * time.Second)
+	halfway := doRequest(t, client, http.MethodPost, baseURL(server)+"/api/auth/login", map[string]string{"token": testControlToken}, nil)
+	if halfway.status != http.StatusTooManyRequests {
+		t.Fatalf("halfway status = %d, want 429", halfway.status)
+	}
+	if got := halfway.headers.Get("Retry-After"); got != "15" {
+		t.Fatalf("halfway Retry-After = %q, want 15", got)
+	}
+	clock.Advance(14*time.Second + 900*time.Millisecond)
+	nearWindowEnd := doRequest(t, client, http.MethodPost, baseURL(server)+"/api/auth/login", map[string]string{"token": testControlToken}, nil)
+	if nearWindowEnd.status != http.StatusTooManyRequests {
+		t.Fatalf("near-window-end status = %d, want 429", nearWindowEnd.status)
+	}
+	if got := nearWindowEnd.headers.Get("Retry-After"); got != "1" {
+		t.Fatalf("near-window-end Retry-After = %q, want 1", got)
+	}
+	clock.Advance(200 * time.Millisecond)
 	allowed := doRequest(t, client, http.MethodPost, baseURL(server)+"/api/auth/login", map[string]string{"token": testControlToken}, nil)
 	if allowed.status != http.StatusOK {
 		t.Fatalf("after window status = %d: %s", allowed.status, allowed.body)
@@ -190,6 +236,14 @@ func TestLoginRejectsCrossSiteOrigin(t *testing.T) {
 		map[string]string{"Origin": "http://evil.example"})
 	if result.status != http.StatusForbidden {
 		t.Fatalf("cross-origin login status = %d, want 403", result.status)
+	}
+	result = doRequest(t, client, http.MethodPost, baseURL(server)+"/api/auth/login", map[string]string{"token": testControlToken},
+		map[string]string{
+			"Origin":         "http://127.0.0.1:" + sessionPort(t, server),
+			"Sec-Fetch-Site": "cross-site",
+		})
+	if result.status != http.StatusForbidden {
+		t.Fatalf("cross-site fetch login status = %d, want 403", result.status)
 	}
 }
 

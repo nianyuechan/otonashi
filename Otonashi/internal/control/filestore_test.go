@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -68,6 +70,91 @@ func writeConfig(t *testing.T, text string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestRenameWithRetryRetriesTransientPermissionErrors(t *testing.T) {
+	attempts := 0
+	var sleeps []time.Duration
+	err := renameWithRetryFunc("src", "dst", func(src, dst string) error {
+		attempts++
+		if attempts < 3 {
+			return &os.LinkError{Op: "rename", Old: src, New: dst, Err: os.ErrPermission}
+		}
+		return nil
+	}, func(delay time.Duration) {
+		sleeps = append(sleeps, delay)
+	})
+	if err != nil {
+		t.Fatalf("renameWithRetryFunc: %v", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("attempts = %d, want 3", attempts)
+	}
+	wantSleeps := []time.Duration{25 * time.Millisecond, 50 * time.Millisecond}
+	if len(sleeps) != len(wantSleeps) {
+		t.Fatalf("sleeps = %v, want %v", sleeps, wantSleeps)
+	}
+	for i := range wantSleeps {
+		if sleeps[i] != wantSleeps[i] {
+			t.Fatalf("sleeps = %v, want %v", sleeps, wantSleeps)
+		}
+	}
+}
+
+func TestRenameWithRetryStopsAfterThreeRetries(t *testing.T) {
+	attempts := 0
+	var sleeps []time.Duration
+	boom := &os.LinkError{Op: "rename", Old: "src", New: "dst", Err: os.ErrPermission}
+	err := renameWithRetryFunc("src", "dst", func(string, string) error {
+		attempts++
+		return boom
+	}, func(delay time.Duration) {
+		sleeps = append(sleeps, delay)
+	})
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("error = %v, want permission error", err)
+	}
+	if attempts != 1+len(renameRetryDelays) {
+		t.Fatalf("attempts = %d, want %d", attempts, 1+len(renameRetryDelays))
+	}
+	if len(sleeps) != len(renameRetryDelays) || sleeps[0] != 25*time.Millisecond || sleeps[1] != 50*time.Millisecond || sleeps[2] != 100*time.Millisecond {
+		t.Fatalf("sleeps = %v, want %v", sleeps, renameRetryDelays)
+	}
+}
+
+func TestRenameWithRetryReturnsOtherErrorsImmediately(t *testing.T) {
+	attempts := 0
+	sleeps := 0
+	boom := errors.New("disk full")
+	err := renameWithRetryFunc("src", "dst", func(string, string) error {
+		attempts++
+		return boom
+	}, func(time.Duration) {
+		sleeps++
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("error = %v, want %v", err, boom)
+	}
+	if attempts != 1 || sleeps != 0 {
+		t.Fatalf("attempts = %d sleeps = %d, want 1 and 0", attempts, sleeps)
+	}
+}
+
+func TestRenameWithRetryTreatsWindowsSharingViolationAsTransient(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows sharing violation semantics")
+	}
+	attempts := 0
+	err := renameWithRetryFunc("src", "dst", func(string, string) error {
+		attempts++
+		if attempts == 1 {
+			return &os.LinkError{Op: "rename", Old: "src", New: "dst", Err: syscall.Errno(32)}
+		}
+		return nil
+	}, func(time.Duration) {})
+	if err != nil || attempts != 2 {
+		t.Fatalf("err=%v attempts=%d, want nil and 2", err, attempts)
+	}
 }
 
 func TestFileStoreWritesAtomicallyAndKeepsBackupAndComments(t *testing.T) {

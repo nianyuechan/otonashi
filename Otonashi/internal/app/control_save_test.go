@@ -226,6 +226,83 @@ func TestControlSaveGroupPatchesEndToEndPersistsAndRejectsStaleRevision(t *testi
 	}
 }
 
+func TestControlSystemConfigUpdatesPluginSettingsCountAfterHotSave(t *testing.T) {
+	configPath := writeControlSaveConfig(t, filepath.Join(sqliteTempDir(t), "control-settings-count.sqlite"))
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	application, err := NewWith(cfg, Options{ConfigPath: configPath, DisableBuiltinDebug: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = application.Close() }()
+	if err := application.startControlServer(); err != nil {
+		t.Fatalf("start control server: %v", err)
+	}
+	base := "http://" + application.ControlAddr()
+	client := &http.Client{Timeout: 10 * time.Second}
+	settingsCount := func() int {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodGet, base+"/api/system/config", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer app-control-secret")
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatalf("GET system config: %v", err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("GET system config status = %d body = %s", response.StatusCode, body)
+		}
+		var decoded struct {
+			Entries []struct {
+				Key   string `json:"key"`
+				Value any    `json:"value"`
+			} `json:"entries"`
+		}
+		if err := json.Unmarshal(body, &decoded); err != nil {
+			t.Fatalf("decode system config: %v", err)
+		}
+		for _, entry := range decoded.Entries {
+			if entry.Key == "plugins.settings" {
+				number, ok := entry.Value.(float64)
+				if !ok {
+					t.Fatalf("plugins.settings value = %#v, want number", entry.Value)
+				}
+				return int(number)
+			}
+		}
+		t.Fatalf("plugins.settings entry missing: %s", body)
+		return -1
+	}
+
+	if got := settingsCount(); got != 0 {
+		t.Fatalf("initial plugins.settings = %d, want 0", got)
+	}
+	target := base + "/api/plugins/logier.illustration/config"
+	saved := putControlConfig(client, target, `{"defaults":{"illustration_dir":"./data/illustrations-hot"}}`)
+	if saved.status != http.StatusOK {
+		t.Fatalf("save status=%d body=%s", saved.status, saved.body)
+	}
+	if got := settingsCount(); got != 1 {
+		t.Fatalf("plugins.settings after save = %d, want 1", got)
+	}
+	removed := putControlConfig(client, target, `{"defaults":{}}`)
+	if removed.status != http.StatusOK {
+		t.Fatalf("remove status=%d body=%s", removed.status, removed.body)
+	}
+	if got := settingsCount(); got != 0 {
+		t.Fatalf("plugins.settings after removal = %d, want 0", got)
+	}
+}
+
 func TestControlSaveSamePluginConcurrentRequestsKeepBothLayers(t *testing.T) {
 	configPath := writeControlSaveConfig(t, filepath.Join(sqliteTempDir(t), "control-save.sqlite"))
 	cfg, err := config.Load(configPath)

@@ -338,6 +338,68 @@ func TestVisibleSettingsRoundTripKeepsStoredCredential(t *testing.T) {
 	}
 }
 
+func TestVisibleListRestoreMatchesByHostAfterRemovalOrReorder(t *testing.T) {
+	stored := []string{
+		"https://alice:secret1@a.example.com/a",
+		"https://bob:secret2@b.example.com/b",
+	}
+	// Deleting the first entry shifts the second one to index 0; an
+	// index-based match would compare it with a.example.com and lose the
+	// credential.
+	got := restoreVisibleValue([]string{"https://***@b.example.com/b"}, stored)
+	restored, ok := got.([]string)
+	if !ok || len(restored) != 1 || restored[0] != "https://bob:secret2@b.example.com/b" {
+		t.Fatalf("restored after removal = %#v", got)
+	}
+	got = restoreVisibleValue([]string{"https://***@b.example.com/b", "https://***@a.example.com/a"}, stored)
+	restored, ok = got.([]string)
+	if !ok || len(restored) != 2 ||
+		restored[0] != "https://bob:secret2@b.example.com/b" ||
+		restored[1] != "https://alice:secret1@a.example.com/a" {
+		t.Fatalf("restored after reorder = %#v", got)
+	}
+	got = restoreVisibleValue([]any{"https://***@b.example.com/b"}, []any{stored[0], stored[1]})
+	anyRestored, ok := got.([]any)
+	if !ok || len(anyRestored) != 1 || anyRestored[0] != "https://bob:secret2@b.example.com/b" {
+		t.Fatalf("restored []any = %#v", got)
+	}
+	ambiguous := restoreVisibleValue([]string{"https://***@a.example.com/x"}, []string{
+		"https://alice:secret1@a.example.com/a",
+		"https://carol:secret3@a.example.com/c",
+	})
+	ambiguousRestored, ok := ambiguous.([]string)
+	if !ok || len(ambiguousRestored) != 1 || ambiguousRestored[0] != "https://***@a.example.com/x" {
+		t.Fatalf("ambiguous restore = %#v", ambiguous)
+	}
+	same := restoreVisibleValue([]string{"https://***@a.example.com/x"}, []string{
+		"https://alice:secret1@a.example.com/a",
+		"https://alice:secret1@a.example.com/b",
+	})
+	sameRestored, ok := same.([]string)
+	if !ok || len(sameRestored) != 1 || sameRestored[0] != "https://alice:secret1@a.example.com/x" {
+		t.Fatalf("same-credential restore = %#v", same)
+	}
+}
+
+func TestMergeLayersRestoresVisibleListCredentialAfterItemRemoved(t *testing.T) {
+	existing := pluginconfig.Layers{Defaults: map[string]any{
+		"sources": []string{
+			"https://alice:secret1@a.example.com/a",
+			"https://bob:secret2@b.example.com/b",
+		},
+	}}
+	merged, err := mergeLayers(existing, layersRequest{
+		Defaults: map[string]any{"sources": []any{"https://***@b.example.com/b"}},
+	}, visibleSettingsSchema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := merged.Defaults["sources"].([]string)
+	if !ok || len(got) != 1 || got[0] != "https://bob:secret2@b.example.com/b" {
+		t.Fatalf("sources = %#v", merged.Defaults["sources"])
+	}
+}
+
 // promoteSettingsSchema mirrors a plugin whose settings carry a plain switch,
 // a secret endpoint and a visible source URL. A legacy key the schema never
 // declares (for example logier.customapi commands) may still live in the

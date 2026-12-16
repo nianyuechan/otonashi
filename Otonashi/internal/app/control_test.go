@@ -179,7 +179,7 @@ func TestRunStopsControlPlaneOnCancellation(t *testing.T) {
 		cancel()
 		t.Fatalf("control login callback: %v", err)
 	}
-	if !strings.HasPrefix(link, "http://"+address+"/?code=") {
+	if !strings.HasPrefix(link, "http://"+address+"/#code=") {
 		cancel()
 		t.Fatalf("control login URL = %q, want bound address %s", link, address)
 	}
@@ -233,6 +233,28 @@ func TestControlSystemConfigMasksSecrets(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), cfg.Storage.Path) {
 		t.Fatal("system config leaked the storage path")
+	}
+}
+
+func TestControlSystemConfigFallsBackWhenSettingsRegistryIsNil(t *testing.T) {
+	cfg := controlTestConfig(t)
+	cfg.Plugins.Settings = map[string]pluginconfig.Layers{
+		"a": {Defaults: map[string]any{"enabled": true}},
+		"b": {},
+	}
+	application := &App{cfg: cfg}
+	found := false
+	for _, entry := range application.controlSystemConfig() {
+		if entry.Key != "plugins.settings" {
+			continue
+		}
+		found = true
+		if count, ok := entry.Value.(int); !ok || count != 2 {
+			t.Fatalf("plugins.settings = %#v, want 2", entry.Value)
+		}
+	}
+	if !found {
+		t.Fatal("plugins.settings entry missing")
 	}
 }
 

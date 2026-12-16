@@ -325,12 +325,18 @@ import {
   }
 
   async function bootstrap() {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
+    const code = hashParams.get('code') || params.get('code');
     if (code) {
       // Consume the one-time code out of the address bar and history before
       // sending it; it must never linger in a bookmark or screenshot.
-      window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+      hashParams.delete('code');
+      params.delete('code');
+      const search = params.toString();
+      const hash = hashParams.toString();
+      const cleanURL = window.location.pathname + (search ? '?' + search : '') + (hash ? '#' + hash : '');
+      window.history.replaceState(null, '', cleanURL);
       try {
         const session = await api(LOGIN_PATH, { method: 'POST', body: { code }, skipAuthRedirect: true });
         state.authenticated = true;
