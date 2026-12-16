@@ -199,6 +199,12 @@ func (c *Client) Render(ctx context.Context, request Request) (Image, error) {
 
 // render 是 Render 的实现体：计数只在公开入口累加，重试循环内部不重复计数。
 func (c *Client) render(ctx context.Context, request Request) (Image, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return Image{}, contextError(err, 0)
+	}
 	if err := c.validateRequest(&request); err != nil {
 		return Image{}, err
 	}
@@ -344,6 +350,12 @@ func (c *Client) doAttempt(ctx context.Context, payload []byte, attempt int) (Im
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, c.maxResponseBytes+1))
 	if err != nil {
+		if ctx.Err() != nil {
+			return Image{}, contextError(ctx.Err(), attempt)
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+			return Image{}, &Error{Kind: ErrorTimeout, Code: "http_timeout", Message: "渲染服务请求超时", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
+		}
 		return Image{}, &Error{Kind: ErrorUnavailable, Code: "read_response", Message: "读取渲染响应失败", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
 	}
 	if int64(len(data)) > c.maxResponseBytes {
@@ -372,15 +384,22 @@ func responseError(response *http.Response, attempt int) *Error {
 	code := "http_status"
 	message := http.StatusText(response.StatusCode)
 	if body.Error != nil {
-		code = body.Error.Code
-		message = body.Error.Message
+		if strings.TrimSpace(body.Error.Code) != "" {
+			code = body.Error.Code
+		}
+		if strings.TrimSpace(body.Error.Message) != "" {
+			message = body.Error.Message
+		}
 	}
 	kind := ErrorUnavailable
-	if response.StatusCode == http.StatusGatewayTimeout {
+	switch {
+	case response.StatusCode == http.StatusGatewayTimeout || response.StatusCode == http.StatusRequestTimeout:
 		kind = ErrorTimeout
-	} else if response.StatusCode == http.StatusUnauthorized {
+	case response.StatusCode == http.StatusUnauthorized:
 		kind = ErrorUnauthorized
-	} else if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusRequestEntityTooLarge {
+	case response.StatusCode >= 400 && response.StatusCode <= 499 && response.StatusCode != http.StatusTooManyRequests:
+		// Other 4xx answers are caller-side outcomes (unknown path, bad method,
+		// unprocessable payload); retrying them only wastes the retry budget.
 		kind = ErrorInvalidArgument
 	}
 	return &Error{Kind: kind, Code: code, Message: message, StatusCode: response.StatusCode, Attempts: attempt}

@@ -256,10 +256,19 @@ func (c *memeClient) close() {
 }
 
 // Generate renders one meme, using the cache and singleflight before spending
-// a remote call.
+// a remote call. The shared flight runs on a context detached from the first
+// caller's cancellation: a caller that gives up mid-flight returns its own
+// context error immediately, while the other waiters still receive the result
+// and the flight entry is always removed when the generation finishes.
 func (c *memeClient) Generate(ctx context.Context, req memeRequest) ([]byte, error) {
 	if req.Entry == nil {
 		return nil, errors.New("memes: generation requires a template")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	args := buildMemeArgs(req.Entry.Key, req.Arg, req.UserName)
 	key := memeCacheKey(req, args)
@@ -270,24 +279,46 @@ func (c *memeClient) Generate(ctx context.Context, req memeRequest) ([]byte, err
 	c.mu.Lock()
 	if flight, ok := c.flights[key]; ok {
 		c.mu.Unlock()
-		select {
-		case <-flight.done:
-			return flight.data, flight.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+		return waitMemeFlight(ctx, flight)
 	}
 	flight := &memeFlight{done: make(chan struct{})}
 	c.flights[key] = flight
 	c.mu.Unlock()
 
-	data, err := c.generate(ctx, req, args)
-	c.mu.Lock()
-	delete(c.flights, key)
-	flight.data, flight.err = data, err
-	close(flight.done)
-	c.mu.Unlock()
-	return data, err
+	timeout := defaultMemeTimeout
+	if c.http != nil && c.http.Timeout > 0 {
+		timeout = c.http.Timeout
+	}
+	flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	go func() {
+		var (
+			data []byte
+			err  error
+		)
+		defer func() {
+			if r := recover(); r != nil {
+				data = nil
+				err = fmt.Errorf("%w: generation panicked: %v", errMemeUnavailable, r)
+			}
+			cancel()
+			c.mu.Lock()
+			delete(c.flights, key)
+			flight.data, flight.err = data, err
+			close(flight.done)
+			c.mu.Unlock()
+		}()
+		data, err = c.generate(flightCtx, req, args)
+	}()
+	return waitMemeFlight(ctx, flight)
+}
+
+func waitMemeFlight(ctx context.Context, flight *memeFlight) ([]byte, error) {
+	select {
+	case <-flight.done:
+		return flight.data, flight.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (c *memeClient) generate(ctx context.Context, req memeRequest, args string) ([]byte, error) {

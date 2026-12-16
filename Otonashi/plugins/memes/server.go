@@ -51,6 +51,9 @@ type memeProcess struct {
 	logPath string
 	// probeInterval is a test seam; zero uses memeProcessProbeInterval.
 	probeInterval time.Duration
+	// startTimeout is a test seam for the restart health wait; zero uses
+	// memeProcessStartTimeout.
+	startTimeout time.Duration
 	// command is a test seam; production uses the Python command below.
 	command func() *exec.Cmd
 
@@ -96,6 +99,9 @@ func newMemeProcessFromEnv(logger *slog.Logger) *memeProcess {
 	case "1", "true", "yes", "on":
 	default:
 		return nil
+	}
+	if logger == nil {
+		logger = slog.Default()
 	}
 	server := &memeProcess{
 		python:  memeProcessEnv("OTONASHI_MEMES_PYTHON", "python"),
@@ -318,6 +324,15 @@ func (s *memeProcess) interval() time.Duration {
 	return memeProcessProbeInterval
 }
 
+// restartStartTimeout returns the health wait bound for a restart, honouring
+// the test override.
+func (s *memeProcess) restartStartTimeout() time.Duration {
+	if s.startTimeout > 0 {
+		return s.startTimeout
+	}
+	return memeProcessStartTimeout
+}
+
 // waitHealthy polls until the process answers or the timeout elapses.
 func (s *memeProcess) waitHealthy(timeout time.Duration) bool {
 	return s.waitHealthyContext(context.Background(), timeout)
@@ -468,10 +483,14 @@ func (s *memeProcess) watchLoop(w *memeWatch) {
 		s.kill()
 		if launchErr := s.launch(); launchErr != nil {
 			s.logger.Error("meme generator restart failed", "error", launchErr)
-		} else if s.waitHealthyContext(w.ctx, memeProcessStartTimeout) {
+		} else if s.waitHealthyContext(w.ctx, s.restartStartTimeout()) {
 			backoff = time.Second
 			failures = 0
 			continue
+		} else {
+			// The restarted process never answered its health probe: reap it
+			// now instead of leaving a wedged child alive during the backoff.
+			s.kill()
 		}
 		if w.ctx.Err() != nil {
 			s.kill()

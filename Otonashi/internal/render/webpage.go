@@ -53,6 +53,12 @@ type WebpageResult struct {
 // the client's concurrency slot and HTTP transport, but never the card
 // renderer's endpoint or payload shape.
 func (c *Client) InspectWebpage(ctx context.Context, request WebpageRequest) (WebpageResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return WebpageResult{}, webpageContextError(err, 0)
+	}
 	if err := c.validateWebpageRequest(&request); err != nil {
 		return WebpageResult{}, err
 	}
@@ -182,6 +188,12 @@ func (c *Client) doWebpageAttempt(ctx context.Context, payload []byte, attempt i
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, c.maxResponseBytes+1))
 	if err != nil {
+		if ctx.Err() != nil {
+			return WebpageResult{}, webpageContextError(ctx.Err(), attempt)
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(requestCtx.Err(), context.DeadlineExceeded) {
+			return WebpageResult{}, &Error{Kind: ErrorTimeout, Code: "http_timeout", Message: "网页检查请求超时", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
+		}
 		return WebpageResult{}, &Error{Kind: ErrorUnavailable, Code: "read_response", Message: "读取网页检查响应失败", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
 	}
 	if int64(len(data)) > c.maxResponseBytes {
@@ -240,8 +252,12 @@ func (c *Client) webpageResponseError(response *http.Response, attempt int) *Err
 	code := "http_status"
 	message := http.StatusText(response.StatusCode)
 	if body.Error != nil {
-		code = body.Error.Code
-		message = body.Error.Message
+		if strings.TrimSpace(body.Error.Code) != "" {
+			code = body.Error.Code
+		}
+		if strings.TrimSpace(body.Error.Message) != "" {
+			message = body.Error.Message
+		}
 	}
 	kind := ErrorUnavailable
 	switch {
@@ -251,11 +267,13 @@ func (c *Client) webpageResponseError(response *http.Response, attempt int) *Err
 		kind = ErrorWebpageBlocked
 	case code == "webpage_too_large" || response.StatusCode == http.StatusRequestEntityTooLarge:
 		kind = ErrorWebpageTooLarge
-	case response.StatusCode == http.StatusGatewayTimeout:
+	case response.StatusCode == http.StatusGatewayTimeout || response.StatusCode == http.StatusRequestTimeout:
 		kind = ErrorTimeout
 	case response.StatusCode == http.StatusUnauthorized:
 		kind = ErrorUnauthorized
-	case response.StatusCode == http.StatusBadRequest:
+	case response.StatusCode >= 400 && response.StatusCode <= 499 && response.StatusCode != http.StatusTooManyRequests:
+		// Remaining 4xx answers (404, 405, 422, ...) are caller-side outcomes;
+		// retrying them only wastes the retry budget.
 		kind = ErrorInvalidArgument
 	}
 	return &Error{Kind: kind, Code: code, Message: message, StatusCode: response.StatusCode, Attempts: attempt}
