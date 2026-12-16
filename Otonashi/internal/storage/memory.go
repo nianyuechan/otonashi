@@ -59,21 +59,12 @@ type memoryScoped struct {
 	namespace string
 }
 
-func (v memoryScoped) validate(ctx context.Context, key string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if v.backend.closed.Load() {
-		return sdk.ErrStoreClosed
-	}
-	if len(key) == 0 || len(key) > 1024 {
-		return sdk.ErrInvalidKey
-	}
-	return nil
+func (v memoryScoped) validate(ctx context.Context, key string) (context.Context, error) {
+	return validateKeyOp(ctx, v.backend.closed.Load(), key)
 }
 
 func (v memoryScoped) Get(ctx context.Context, key string) ([]byte, error) {
-	if err := v.validate(ctx, key); err != nil {
+	if _, err := v.validate(ctx, key); err != nil {
 		return nil, err
 	}
 	v.backend.mu.Lock()
@@ -93,7 +84,7 @@ func (v memoryScoped) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (v memoryScoped) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	if err := v.validate(ctx, key); err != nil {
+	if _, err := v.validate(ctx, key); err != nil {
 		return err
 	}
 	if ttl < 0 {
@@ -122,7 +113,7 @@ func (v memoryScoped) Set(ctx context.Context, key string, value []byte, ttl tim
 // SetNX 在同一把锁内完成"过期判定 + 写入"，与 SQLite/Redis 的跨进程语义
 // 一致：过期条目视为不存在，零 TTL 表示永久有效。
 func (v memoryScoped) SetNX(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
-	if err := v.validate(ctx, key); err != nil {
+	if _, err := v.validate(ctx, key); err != nil {
 		return false, err
 	}
 	if ttl < 0 {
@@ -154,7 +145,7 @@ func (v memoryScoped) SetNX(ctx context.Context, key string, value []byte, ttl t
 // CompareAndSwap 在锁内比较当前字节并替换。expectedOld 为 nil 表示要求键
 // 不存在（过期条目同样算不存在）；非 nil 时按字节完全相等比较。
 func (v memoryScoped) CompareAndSwap(ctx context.Context, key string, expectedOld, newValue []byte, ttl time.Duration) (bool, error) {
-	if err := v.validate(ctx, key); err != nil {
+	if _, err := v.validate(ctx, key); err != nil {
 		return false, err
 	}
 	if ttl < 0 {
@@ -192,7 +183,7 @@ func (v memoryScoped) CompareAndSwap(ctx context.Context, key string, expectedOl
 }
 
 func (v memoryScoped) Delete(ctx context.Context, key string) error {
-	if err := v.validate(ctx, key); err != nil {
+	if _, err := v.validate(ctx, key); err != nil {
 		return err
 	}
 	v.backend.mu.Lock()

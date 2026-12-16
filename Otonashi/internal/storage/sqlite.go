@@ -62,6 +62,7 @@ type SQLite struct {
 	cleanupInterval time.Duration
 	stopCleanup     chan struct{}
 	cleanupDone     chan struct{}
+	cleanupCancel   context.CancelFunc
 }
 
 const (
@@ -108,6 +109,7 @@ func openSQLite(ctx context.Context, path string, cleanupInterval time.Duration)
 }
 
 func openSQLiteWithLogger(ctx context.Context, path string, cleanupInterval time.Duration, logger *slog.Logger) (*SQLite, error) {
+	ctx = normalizeContext(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -249,7 +251,12 @@ func (s *SQLite) Close() error {
 		s.closed.Store(true)
 		// Stop the sweeper before closing the pool: it must not race a query
 		// against a closing *sql.DB, and Close must not return while it runs.
+		// Cancel an in-flight purge first so Close does not wait for a full
+		// cleanup batch (or busy_timeout) to finish.
 		if s.stopCleanup != nil {
+			if s.cleanupCancel != nil {
+				s.cleanupCancel()
+			}
 			close(s.stopCleanup)
 			<-s.cleanupDone
 		}
@@ -284,8 +291,11 @@ func (s *SQLite) startCleanup() {
 	}
 	s.stopCleanup = make(chan struct{})
 	s.cleanupDone = make(chan struct{})
+	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
+	s.cleanupCancel = cleanupCancel
 	go func() {
 		defer close(s.cleanupDone)
+		defer cleanupCancel()
 		ticker := time.NewTicker(s.cleanupInterval)
 		defer ticker.Stop()
 		for {
@@ -294,12 +304,15 @@ func (s *SQLite) startCleanup() {
 				return
 			case <-ticker.C:
 				started := time.Now()
-				ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+				ctx, cancel := context.WithTimeout(cleanupCtx, cleanupTimeout)
 				removed, err := s.purgeExpired(ctx)
 				cancel()
 				elapsed := time.Since(started)
 				switch {
 				case err != nil:
+					if s.closed.Load() && errors.Is(err, context.Canceled) {
+						continue
+					}
 					// 只记录错误分类与耗时：错误原文可能带 SQL 细节，键与状态值
 					// 更不允许进日志。
 					s.warn("plugin store cleanup failed",
@@ -369,17 +382,8 @@ type scoped struct {
 	namespace string
 }
 
-func (v scoped) validate(ctx context.Context, key string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if v.s.closed.Load() {
-		return sdk.ErrStoreClosed
-	}
-	if len(key) == 0 || len(key) > 1024 {
-		return sdk.ErrInvalidKey
-	}
-	return nil
+func (v scoped) validate(ctx context.Context, key string) (context.Context, error) {
+	return validateKeyOp(ctx, v.s.closed.Load(), key)
 }
 
 func (v scoped) failure(ctx context.Context, cause error) error {
@@ -432,12 +436,13 @@ func classifyStoreError(err error) string {
 }
 
 func (v scoped) Get(ctx context.Context, key string) ([]byte, error) {
-	if err := v.validate(ctx, key); err != nil {
+	ctx, err := v.validate(ctx, key)
+	if err != nil {
 		return nil, err
 	}
 	var value []byte
 	var expires int64
-	err := v.s.db.QueryRowContext(ctx, "SELECT value, expires_at FROM yzgo_plugin_kv WHERE namespace=? AND key=?", v.namespace, key).Scan(&value, &expires)
+	err = v.s.db.QueryRowContext(ctx, "SELECT value, expires_at FROM yzgo_plugin_kv WHERE namespace=? AND key=?", v.namespace, key).Scan(&value, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, sdk.ErrKeyNotFound
 	}
@@ -457,7 +462,8 @@ func (v scoped) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (v scoped) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	if err := v.validate(ctx, key); err != nil {
+	ctx, err := v.validate(ctx, key)
+	if err != nil {
 		return err
 	}
 	if ttl < 0 {
@@ -467,7 +473,7 @@ func (v scoped) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 		value = []byte{}
 	}
 	expires := expiryMillis(v.s.clockNow(), ttl)
-	_, err := v.s.db.ExecContext(ctx, `INSERT INTO yzgo_plugin_kv(namespace,key,value,expires_at) VALUES(?,?,?,?)
+	_, err = v.s.db.ExecContext(ctx, `INSERT INTO yzgo_plugin_kv(namespace,key,value,expires_at) VALUES(?,?,?,?)
 		ON CONFLICT(namespace,key) DO UPDATE SET value=excluded.value,expires_at=excluded.expires_at`, v.namespace, key, value, expires)
 	if err != nil {
 		return v.failure(ctx, err)
@@ -479,7 +485,8 @@ func (v scoped) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 // The conditional upsert is a single statement, so it is atomic both within one
 // process and across processes sharing the same SQLite file.
 func (v scoped) SetNX(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
-	if err := v.validate(ctx, key); err != nil {
+	ctx, err := v.validate(ctx, key)
+	if err != nil {
 		return false, err
 	}
 	if ttl < 0 {
@@ -510,7 +517,8 @@ func (v scoped) SetNX(ctx context.Context, key string, value []byte, ttl time.Du
 // a non-nil expectedOld must match the stored bytes exactly and the row must
 // still be live. RowsAffected distinguishes a swap from a lost race.
 func (v scoped) CompareAndSwap(ctx context.Context, key string, expectedOld, newValue []byte, ttl time.Duration) (bool, error) {
-	if err := v.validate(ctx, key); err != nil {
+	ctx, err := v.validate(ctx, key)
+	if err != nil {
 		return false, err
 	}
 	if ttl < 0 {
@@ -524,7 +532,6 @@ func (v scoped) CompareAndSwap(ctx context.Context, key string, expectedOld, new
 	now := nowTime.UnixMilli()
 
 	var result sql.Result
-	var err error
 	if expectedOld == nil {
 		result, err = v.s.db.ExecContext(ctx, `INSERT INTO yzgo_plugin_kv(namespace,key,value,expires_at) VALUES(?,?,?,?)
 			ON CONFLICT(namespace,key) DO UPDATE SET value=excluded.value,expires_at=excluded.expires_at
@@ -546,10 +553,11 @@ func (v scoped) CompareAndSwap(ctx context.Context, key string, expectedOld, new
 }
 
 func (v scoped) Delete(ctx context.Context, key string) error {
-	if err := v.validate(ctx, key); err != nil {
+	ctx, err := v.validate(ctx, key)
+	if err != nil {
 		return err
 	}
-	_, err := v.s.db.ExecContext(ctx, "DELETE FROM yzgo_plugin_kv WHERE namespace=? AND key=?", v.namespace, key)
+	_, err = v.s.db.ExecContext(ctx, "DELETE FROM yzgo_plugin_kv WHERE namespace=? AND key=?", v.namespace, key)
 	if err != nil {
 		return v.failure(ctx, err)
 	}

@@ -20,20 +20,13 @@ type Legacy struct {
 
 func (r *Redis) Legacy() *Legacy { return &Legacy{backend: r} }
 
-func (l *Legacy) validate(ctx context.Context, key string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if l == nil || l.backend == nil || l.backend.closed.Load() {
-		return sdk.ErrStoreClosed
-	}
-	if len(key) == 0 || len(key) > 1024 {
-		return sdk.ErrInvalidKey
-	}
-	return nil
+func (l *Legacy) validate(ctx context.Context, key string) (context.Context, error) {
+	closed := l == nil || l.backend == nil || l.backend.closed.Load()
+	return validateKeyOp(ctx, closed, key)
 }
 
 func (l *Legacy) failure(ctx context.Context, err error, command bool) error {
+	ctx = normalizeContext(ctx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
@@ -51,7 +44,8 @@ func (l *Legacy) failure(ctx context.Context, err error, command bool) error {
 }
 
 func (l *Legacy) Get(ctx context.Context, key string) ([]byte, error) {
-	if err := l.validate(ctx, key); err != nil {
+	ctx, err := l.validate(ctx, key)
+	if err != nil {
 		return nil, err
 	}
 	value, err := l.backend.client.Get(ctx, key).Bytes()
@@ -65,20 +59,22 @@ func (l *Legacy) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (l *Legacy) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	if err := l.validate(ctx, key); err != nil {
+	ctx, err := l.validate(ctx, key)
+	if err != nil {
 		return err
 	}
 	if ttl < 0 {
 		return sdk.ErrInvalidTTL
 	}
-	if err := l.backend.client.Set(ctx, key, value, ttl).Err(); err != nil {
+	if err := l.backend.client.Set(ctx, key, value, normalizeRedisTTL(ttl)).Err(); err != nil {
 		return l.failure(ctx, err, true)
 	}
 	return nil
 }
 
 func (l *Legacy) Delete(ctx context.Context, key string) error {
-	if err := l.validate(ctx, key); err != nil {
+	ctx, err := l.validate(ctx, key)
+	if err != nil {
 		return err
 	}
 	if err := l.backend.client.Del(ctx, key).Err(); err != nil {
@@ -88,7 +84,8 @@ func (l *Legacy) Delete(ctx context.Context, key string) error {
 }
 
 func (l *Legacy) Incr(ctx context.Context, key string) (int64, error) {
-	if err := l.validate(ctx, key); err != nil {
+	ctx, err := l.validate(ctx, key)
+	if err != nil {
 		return 0, err
 	}
 	value, err := l.backend.client.Incr(ctx, key).Result()
@@ -99,7 +96,8 @@ func (l *Legacy) Incr(ctx context.Context, key string) (int64, error) {
 }
 
 func (l *Legacy) TTL(ctx context.Context, key string) (time.Duration, error) {
-	if err := l.validate(ctx, key); err != nil {
+	ctx, err := l.validate(ctx, key)
+	if err != nil {
 		return 0, err
 	}
 	value, err := l.backend.client.TTL(ctx, key).Result()
@@ -141,6 +139,7 @@ type LegacyResult struct {
 // an independent result, so a wrong-type or other command failure is visible
 // without being silently converted into an all-or-nothing transaction.
 func (l *Legacy) Batch(ctx context.Context, operations ...LegacyOp) ([]LegacyResult, error) {
+	ctx = normalizeContext(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -150,9 +149,11 @@ func (l *Legacy) Batch(ctx context.Context, operations ...LegacyOp) ([]LegacyRes
 	commands := make([]redis.Cmder, len(operations))
 	pipeline := l.backend.client.Pipeline()
 	for i, operation := range operations {
-		if err := l.validate(ctx, operation.Key); err != nil {
+		validatedCtx, err := l.validate(ctx, operation.Key)
+		if err != nil {
 			return nil, err
 		}
+		ctx = validatedCtx
 		if operation.Kind == LegacySet && operation.TTL < 0 {
 			return nil, sdk.ErrInvalidTTL
 		}
@@ -160,7 +161,7 @@ func (l *Legacy) Batch(ctx context.Context, operations ...LegacyOp) ([]LegacyRes
 		case LegacyGet:
 			commands[i] = pipeline.Get(ctx, operation.Key)
 		case LegacySet:
-			commands[i] = pipeline.Set(ctx, operation.Key, operation.Value, operation.TTL)
+			commands[i] = pipeline.Set(ctx, operation.Key, operation.Value, normalizeRedisTTL(operation.TTL))
 		case LegacyDelete:
 			commands[i] = pipeline.Del(ctx, operation.Key)
 		case LegacyIncr:
@@ -212,11 +213,14 @@ type LegacyRecord struct {
 // never raw values. It performs no writes and is suitable for copied-data
 // migration reports.
 func (l *Legacy) Inspect(ctx context.Context, keys ...string) ([]LegacyRecord, error) {
+	ctx = normalizeContext(ctx)
 	records := make([]LegacyRecord, len(keys))
 	for i, key := range keys {
-		if err := l.validate(ctx, key); err != nil {
+		validatedCtx, err := l.validate(ctx, key)
+		if err != nil {
 			return nil, err
 		}
+		ctx = validatedCtx
 		records[i].Key = key
 		value, err := l.Get(ctx, key)
 		if errors.Is(err, sdk.ErrKeyNotFound) {

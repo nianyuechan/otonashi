@@ -36,6 +36,7 @@ type Redis struct {
 }
 
 func OpenRedis(ctx context.Context, options RedisOptions) (*Redis, error) {
+	ctx = normalizeContext(ctx)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -82,20 +83,12 @@ type redisScoped struct {
 	prefix  string
 }
 
-func (s redisScoped) validate(ctx context.Context, key string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if s.backend.closed.Load() {
-		return sdk.ErrStoreClosed
-	}
-	if len(key) == 0 || len(key) > 1024 {
-		return sdk.ErrInvalidKey
-	}
-	return nil
+func (s redisScoped) validate(ctx context.Context, key string) (context.Context, error) {
+	return validateKeyOp(ctx, s.backend.closed.Load(), key)
 }
 
 func (s redisScoped) failure(ctx context.Context, err error) error {
+	ctx = normalizeContext(ctx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
@@ -109,7 +102,8 @@ func (s redisScoped) failure(ctx context.Context, err error) error {
 }
 
 func (s redisScoped) Get(ctx context.Context, key string) ([]byte, error) {
-	if err := s.validate(ctx, key); err != nil {
+	ctx, err := s.validate(ctx, key)
+	if err != nil {
 		return nil, err
 	}
 	value, err := s.backend.client.Get(ctx, s.prefix+key).Bytes()
@@ -123,7 +117,8 @@ func (s redisScoped) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (s redisScoped) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	if err := s.validate(ctx, key); err != nil {
+	ctx, err := s.validate(ctx, key)
+	if err != nil {
 		return err
 	}
 	if ttl < 0 {
@@ -132,7 +127,7 @@ func (s redisScoped) Set(ctx context.Context, key string, value []byte, ttl time
 	if value == nil {
 		value = []byte{}
 	}
-	if err := s.backend.client.Set(ctx, s.prefix+key, value, ttl).Err(); err != nil {
+	if err := s.backend.client.Set(ctx, s.prefix+key, value, normalizeRedisTTL(ttl)).Err(); err != nil {
 		return s.failure(ctx, err)
 	}
 	return nil
@@ -142,7 +137,8 @@ func (s redisScoped) Set(ctx context.Context, key string, value []byte, ttl time
 // check and the write are one server-side command, so separate application
 // instances cannot both observe "absent" and overwrite each other.
 func (s redisScoped) SetNX(ctx context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
-	if err := s.validate(ctx, key); err != nil {
+	ctx, err := s.validate(ctx, key)
+	if err != nil {
 		return false, err
 	}
 	if ttl < 0 {
@@ -151,7 +147,7 @@ func (s redisScoped) SetNX(ctx context.Context, key string, value []byte, ttl ti
 	if value == nil {
 		value = []byte{}
 	}
-	stored, err := s.backend.client.SetNX(ctx, s.prefix+key, value, ttl).Result()
+	stored, err := s.backend.client.SetNX(ctx, s.prefix+key, value, normalizeRedisTTL(ttl)).Result()
 	if err != nil {
 		return false, s.failure(ctx, err)
 	}
@@ -181,7 +177,8 @@ return 1
 // because Redis cannot distinguish an absent key from an empty string by bytes
 // alone. Sub-millisecond positive TTLs are raised to 1 ms so PX stays valid.
 func (s redisScoped) CompareAndSwap(ctx context.Context, key string, expectedOld, newValue []byte, ttl time.Duration) (bool, error) {
-	if err := s.validate(ctx, key); err != nil {
+	ctx, err := s.validate(ctx, key)
+	if err != nil {
 		return false, err
 	}
 	if ttl < 0 {
@@ -196,10 +193,7 @@ func (s redisScoped) CompareAndSwap(ctx context.Context, key string, expectedOld
 	if newValue == nil {
 		newValue = []byte{}
 	}
-	ttlMS := ttl.Milliseconds()
-	if ttl > 0 && ttlMS == 0 {
-		ttlMS = 1
-	}
+	ttlMS := normalizeRedisTTL(ttl).Milliseconds()
 	swapped, err := casScript.Run(ctx, s.backend.client, []string{s.prefix + key}, expected, newValue, ttlMS, mode).Int()
 	if err != nil {
 		return false, s.failure(ctx, err)
@@ -208,7 +202,8 @@ func (s redisScoped) CompareAndSwap(ctx context.Context, key string, expectedOld
 }
 
 func (s redisScoped) Delete(ctx context.Context, key string) error {
-	if err := s.validate(ctx, key); err != nil {
+	ctx, err := s.validate(ctx, key)
+	if err != nil {
 		return err
 	}
 	if err := s.backend.client.Del(ctx, s.prefix+key).Err(); err != nil {

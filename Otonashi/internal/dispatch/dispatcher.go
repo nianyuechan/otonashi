@@ -155,6 +155,9 @@ func NewWithOptions(logger *slog.Logger, opts Options) *Dispatcher {
 }
 
 func (d *Dispatcher) Register(handler event.Handler) {
+	if handler == nil {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.handlers = append(d.handlers, handler)
@@ -248,7 +251,7 @@ func (d *Dispatcher) worker() {
 		}
 		p := d.ready[0]
 		d.ready[0] = nil
-		d.ready = d.ready[1:]
+		d.ready = trimDispatcherSlice(d.ready[1:])
 		p.inReady = false
 		p.busy = true
 		if len(p.queue) == 0 {
@@ -260,7 +263,7 @@ func (d *Dispatcher) worker() {
 		}
 		job := p.queue[0]
 		p.queue[0] = queuedEvent{}
-		p.queue = p.queue[1:]
+		p.queue = trimDispatcherSlice(p.queue[1:])
 		// 事件在此刻取得执行槽位，才释放等待队列配额。
 		d.pending.Add(-1)
 		d.stateMu.Unlock()
@@ -388,8 +391,28 @@ func (d *Dispatcher) Wait() {
 	d.workerWait.Wait()
 }
 
+// trimDispatcherSlice clears empty queues and compacts a heavily slid head so
+// long-lived partitions do not retain oversized backing arrays forever.
+func trimDispatcherSlice[T any](items []T) []T {
+	if len(items) == 0 {
+		return nil
+	}
+	if cap(items) > 64 && len(items)*4 <= cap(items) {
+		compact := make([]T, len(items))
+		copy(compact, items)
+		return compact
+	}
+	return items
+}
+
 // WaitContext bounds the drain after the adapter has stopped accepting events.
 func (d *Dispatcher) WaitContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	done := make(chan struct{})
 	go func() {
 		d.Wait()

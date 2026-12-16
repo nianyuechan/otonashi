@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"runtime"
@@ -251,6 +252,151 @@ func TestWaitContextBoundsDrain(t *testing.T) {
 
 	close(release)
 	dispatcher.Wait()
+}
+
+func TestRegisterIgnoresNilHandler(t *testing.T) {
+	dispatcher := newTestDispatcher(1, 4)
+	dispatcher.Register(nil)
+
+	dispatcher.mu.RLock()
+	handlers := len(dispatcher.handlers)
+	dispatcher.mu.RUnlock()
+	if handlers != 0 {
+		t.Fatalf("nil handler appended: handlers = %d", handlers)
+	}
+
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 1, PostType: "message"})
+	dispatcher.Wait()
+	if got := dispatcher.activePartitions(); got != 0 {
+		t.Fatalf("idle partitions = %d, want 0", got)
+	}
+}
+
+func TestWaitContextHandlesNilAndAlreadyCanceledContext(t *testing.T) {
+	dispatcher := newTestDispatcher(1, 4)
+	if err := dispatcher.WaitContext(nil); err != nil {
+		t.Fatalf("WaitContext(nil) on idle dispatcher = %v", err)
+	}
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	dispatcher.Register(event.HandlerFunc(func(context.Context, *event.Event) error {
+		started <- struct{}{}
+		<-release
+		return nil
+	}))
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 2, PostType: "message"})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not start")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	begin := time.Now()
+	err := dispatcher.WaitContext(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("WaitContext(canceled) = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(begin); elapsed > time.Second {
+		t.Fatalf("WaitContext(canceled) took %v, want fast return", elapsed)
+	}
+
+	close(release)
+	dispatcher.Wait()
+}
+
+func TestTrimDispatcherSlice(t *testing.T) {
+	if got := trimDispatcherSlice[int](nil); got != nil {
+		t.Fatalf("nil slice = %#v, want nil", got)
+	}
+	if got := trimDispatcherSlice(make([]int, 0, 128)); got != nil {
+		t.Fatalf("empty slice = %#v, want nil", got)
+	}
+	backing := make([]int, 128)
+	for i := range backing {
+		backing[i] = i
+	}
+	compacted := trimDispatcherSlice(backing[:32])
+	if len(compacted) != 32 || cap(compacted) != 32 {
+		t.Fatalf("compacted slice len/cap = %d/%d, want 32/32", len(compacted), cap(compacted))
+	}
+	for i, value := range compacted {
+		if value != i {
+			t.Fatalf("compacted[%d] = %d, want %d", i, value, i)
+		}
+	}
+	small := make([]int, 64)
+	kept := trimDispatcherSlice(small[:16])
+	if len(kept) != 16 || cap(kept) != 64 {
+		t.Fatalf("small slice len/cap = %d/%d, want 16/64 (not compacted)", len(kept), cap(kept))
+	}
+}
+
+func TestDispatcherQueueSlicesResetAfterBursts(t *testing.T) {
+	const (
+		burst  = 300
+		cycles = 3
+	)
+	dispatcher := newTestDispatcher(1, burst)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	sawNilQueue := false
+	dispatcher.Register(event.HandlerFunc(func(_ context.Context, evt *event.Event) error {
+		if evt.MessageID == 0 {
+			<-release
+		}
+		key := orderKeyFor(evt)
+		dispatcher.stateMu.Lock()
+		if p := dispatcher.partitions[key]; p != nil {
+			if len(p.queue) == 0 {
+				if p.queue != nil {
+					t.Errorf("empty partition queue retained len=0 cap=%d", cap(p.queue))
+				}
+				mu.Lock()
+				sawNilQueue = true
+				mu.Unlock()
+			} else if cap(p.queue) > 64 && len(p.queue)*4 <= cap(p.queue) {
+				t.Errorf("partition queue not compacted: len=%d cap=%d", len(p.queue), cap(p.queue))
+			}
+		}
+		dispatcher.stateMu.Unlock()
+		return nil
+	}))
+
+	for cycle := range cycles {
+		base := int64(cycle * burst)
+		for i := range burst {
+			dispatcher.Dispatch(context.Background(), &event.Event{
+				SelfID: 1, GroupID: 42, PostType: "message", MessageID: base + int64(i),
+			})
+		}
+		if cycle == 0 {
+			// Only the first event of the first burst blocks until every event of
+			// this burst has been enqueued, growing the partition slice.
+			close(release)
+		}
+		dispatcher.Wait()
+	}
+
+	dispatcher.stateMu.Lock()
+	if dispatcher.ready != nil {
+		dispatcher.stateMu.Unlock()
+		t.Fatalf("ready queue retained after drain: len=%d cap=%d", len(dispatcher.ready), cap(dispatcher.ready))
+	}
+	if len(dispatcher.partitions) != 0 {
+		count := len(dispatcher.partitions)
+		dispatcher.stateMu.Unlock()
+		t.Fatalf("partitions retained after drain: %d", count)
+	}
+	dispatcher.stateMu.Unlock()
+	mu.Lock()
+	gotNil := sawNilQueue
+	mu.Unlock()
+	if !gotNil {
+		t.Fatal("never observed an empty partition queue reset to nil")
+	}
 }
 
 func waitFor(t *testing.T, condition func() bool) {
