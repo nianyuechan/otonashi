@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -289,8 +291,9 @@ func (c *Client) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			c.opts.Logger.Warn("OneBot dial failed", "error", err, "retry_in", delay)
-			if sleep(ctx, delay) != nil {
+			wait := jitteredDelay(delay, c.opts.ReconnectMax)
+			c.opts.Logger.Warn("OneBot dial failed", "error", err, "retry_in", wait)
+			if sleep(ctx, wait) != nil {
 				return nil
 			}
 			delay = nextBackoff(delay, c.opts.ReconnectMax)
@@ -310,8 +313,9 @@ func (c *Client) Run(ctx context.Context) error {
 			return nil
 		}
 
-		c.opts.Logger.Warn("OneBot connection lost", "error", err, "retry_in", delay)
-		if sleep(ctx, delay) != nil {
+		wait := jitteredDelay(delay, c.opts.ReconnectMax)
+		c.opts.Logger.Warn("OneBot connection lost", "error", err, "retry_in", wait)
+		if sleep(ctx, wait) != nil {
 			return nil
 		}
 		delay = nextBackoff(delay, c.opts.ReconnectMax)
@@ -368,21 +372,19 @@ func (c *Client) attach(conn *websocket.Conn) {
 
 func (c *Client) detach(conn *websocket.Conn) {
 	c.mu.Lock()
-	active := c.conn == conn
-	if active {
-		c.conn = nil
+	if c.conn != conn {
+		// This socket has already been replaced by a newer connection. Close it,
+		// but leave c.conn and c.pending alone: the pending echoes belong to the
+		// active connection and must not be failed by a stale detach.
+		c.mu.Unlock()
+		conn.CloseNow()
+		return
 	}
+	c.conn = nil
 	pending := c.pending
 	c.pending = make(map[string]chan responseResult)
 	c.mu.Unlock()
 
-	if !active {
-		conn.CloseNow()
-		for _, ch := range pending {
-			ch <- responseResult{err: ErrConnectionClosed}
-		}
-		return
-	}
 	c.selfID.Store(0)
 	c.connected.Store(false)
 	c.disconnectTotal.Add(1)
@@ -399,8 +401,8 @@ func (c *Client) notifyConnectionState(connected bool) {
 		return
 	}
 	defer func() {
-		if recover() != nil {
-			c.opts.Logger.Error("OneBot connection-state observer panicked")
+		if r := recover(); r != nil {
+			c.opts.Logger.Error("OneBot connection-state observer panicked", "panic", r, "stack", string(debug.Stack()))
 		}
 	}()
 	c.opts.OnConnectionState(connected)
@@ -414,8 +416,8 @@ func (c *Client) serve(ctx context.Context, conn *websocket.Conn) error {
 	go func() {
 		defer wg.Done()
 		defer func() {
-			if recover() != nil {
-				c.opts.Logger.Error("OneBot ping loop panicked")
+			if r := recover(); r != nil {
+				c.opts.Logger.Error("OneBot ping loop panicked", "panic", r, "stack", string(debug.Stack()))
 				conn.CloseNow()
 			}
 		}()
@@ -459,8 +461,8 @@ func (c *Client) readLoop(ctx context.Context, conn *websocket.Conn) error {
 
 func (c *Client) handleFrame(ctx context.Context, data []byte) {
 	defer func() {
-		if recover() != nil {
-			c.opts.Logger.Error("OneBot frame handling panicked")
+		if r := recover(); r != nil {
+			c.opts.Logger.Error("OneBot frame handling panicked", "panic", r, "stack", string(debug.Stack()))
 		}
 	}()
 	var response wireResponse
@@ -686,6 +688,12 @@ func (c *Client) DeleteMessage(ctx context.Context, messageID int64) error {
 // 第二个返回值是读到配对 echo 的时刻（未收到时为零值），供测量装配把「应用
 // 收到回执」与「发送调用返回」分开计量。
 func (c *Client) call(ctx context.Context, action string, params any) (json.RawMessage, time.Time, error) {
+	// A caller that is already cancelled must neither queue a pending echo nor
+	// write a frame: coder/websocket closes the whole shared socket whenever a
+	// write context is cancelled.
+	if err := ctx.Err(); err != nil {
+		return nil, time.Time{}, err
+	}
 	echo := fmt.Sprintf("m1-%d", c.echo.Add(1))
 	request := actionRequest{Action: action, Params: params, Echo: echo}
 	payload, err := json.Marshal(request)
@@ -700,20 +708,33 @@ func (c *Client) call(ctx context.Context, action string, params any) (json.RawM
 		c.mu.Unlock()
 		return nil, time.Time{}, ErrNotConnected
 	}
+	baseCtx := c.eventCtx
 	c.pending[echo] = ch
 	c.mu.Unlock()
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
 
 	requestCtx, cancel := context.WithTimeout(ctx, c.opts.RequestTimeout)
 	defer cancel()
-	if err := conn.Write(requestCtx, websocket.MessageText, payload); err != nil {
+	// The write deadline follows the connection lifetime (the client's event
+	// context), never the caller's context: a write whose context is cancelled
+	// makes coder/websocket close the shared socket, so one caller's short
+	// timeout or cancellation must not reach conn.Write. The caller's context
+	// is still honored while waiting for the echo below.
+	writeCtx, writeCancel := context.WithTimeout(baseCtx, c.opts.RequestTimeout)
+	err = conn.Write(writeCtx, websocket.MessageText, payload)
+	writeCancel()
+	if err != nil {
 		c.removePending(echo, ch)
-		if requestCtx.Err() != nil {
-			// coder/websocket closes the socket when the write context is
-			// cancelled; report the cancellation itself instead of the derived
-			// "use of closed network connection" error.
-			return nil, time.Time{}, requestCtx.Err()
-		}
 		conn.CloseNow()
+		if writeCtx.Err() != nil {
+			// The write deadline expired or the connection context ended, and
+			// coder/websocket has already torn the socket down. Report the
+			// context error instead of the derived "use of closed network
+			// connection".
+			return nil, time.Time{}, writeCtx.Err()
+		}
 		return nil, time.Time{}, fmt.Errorf("write %s: %w", action, err)
 	}
 
@@ -765,6 +786,23 @@ func nextBackoff(current, max time.Duration) time.Duration {
 		return max
 	}
 	return current * 2
+}
+
+// jitteredDelay spreads reconnect attempts so that clients which lost the same
+// upstream do not retry in lockstep. nextBackoff keeps its exact doubling
+// contract; the jitter lives here and only at sleep time. The result lies
+// within [delay - delay/4, delay] and never exceeds max.
+func jitteredDelay(delay, max time.Duration) time.Duration {
+	if delay <= 0 {
+		return delay
+	}
+	if span := delay / 4; span > 0 {
+		delay -= time.Duration(rand.Int64N(int64(span) + 1))
+	}
+	if max > 0 && delay > max {
+		return max
+	}
+	return delay
 }
 
 // redactURL keeps only scheme, host and path so credentials in userinfo or

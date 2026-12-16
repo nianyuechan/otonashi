@@ -111,6 +111,7 @@ func (s *ReverseServer) Run(ctx context.Context) error {
 	server := &http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	serveErr := make(chan error, 1)
 	go func() {
@@ -184,7 +185,10 @@ func (s *ReverseServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	if s.closed {
+	// Re-check under the same lock that inserts the connection: several
+	// handshakes can pass the pre-Accept check above while the websocket
+	// upgrade is in flight, so only this second check can hold the cap.
+	if s.closed || len(s.conns) >= MaxReverseConnections {
 		s.mu.Unlock()
 		conn.CloseNow()
 		return
@@ -206,9 +210,9 @@ func (s *ReverseServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func validBearer(header, token string) bool {
 	const prefix = "Bearer "
-	if !strings.HasPrefix(header, prefix) {
+	if len(header) < len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
 		return false
 	}
-	got := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+	got := strings.TrimSpace(header[len(prefix):])
 	return subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
 }
