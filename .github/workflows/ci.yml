@@ -1,0 +1,130 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  pull_request:
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  otonashi:
+    name: Otonashi (gofmt + vet + build + race test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Otonashi
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: Otonashi/go.mod
+          cache-dependency-path: Otonashi/go.sum
+
+      - name: Check gofmt
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt found unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        shell: bash
+        run: go vet ./...
+
+      - name: Build
+        shell: bash
+        run: go build ./cmd/Otonashi
+
+      - name: Test with race detector
+        shell: bash
+        run: go test -count=1 -race -timeout 10m ./...
+
+  go-render:
+    name: go-render (gofmt + vet + build + race test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: go-render
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go-render/go.mod
+          cache-dependency-path: go-render/go.sum
+
+      - name: Check gofmt
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt found unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        shell: bash
+        run: go vet ./...
+
+      - name: Build
+        shell: bash
+        run: go build ./cmd/renderer
+
+      - name: Test with race detector
+        shell: bash
+        run: go test -count=1 -race -timeout 10m ./...
+
+  bench:
+    name: bench + sqlite-diag (vet + test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: bench/go.mod
+          cache-dependency-path: |
+            bench/go.sum
+            bench/tools/sqlite-diag/go.sum
+
+      - name: Vet bench
+        working-directory: bench
+        run: go vet ./...
+
+      - name: Test bench
+        working-directory: bench
+        run: go test -count=1 ./...
+
+      - name: Vet sqlite-diag
+        working-directory: bench/tools/sqlite-diag
+        run: go vet ./...
+
+      - name: Test sqlite-diag
+        working-directory: bench/tools/sqlite-diag
+        run: go test -count=1 ./...

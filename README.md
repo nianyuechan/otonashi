@@ -1,5 +1,6 @@
 # Otonashi（音无）
 
+[![CI](https://github.com/nianyuechan/otonashi/actions/workflows/ci.yml/badge.svg)](https://github.com/nianyuechan/otonashi/actions/workflows/ci.yml)
 ![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)
 ![OneBot v11](https://img.shields.io/badge/OneBot-v11-2F6FEB)
 ![License: MIT](https://img.shields.io/badge/License-MIT-brightgreen)
