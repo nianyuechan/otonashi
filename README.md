@@ -1,11 +1,16 @@
 # Otonashi（音无）
 
-Otonashi 是一个面向 **OneBot v11** 的 Go 原生机器人框架，定位为可直接二次开发的“开源 1.0 框架底座”。它把原 TRSS-Yunzai / logier / deer 生态中的常用能力重写为 Go 插件，但**不是** JavaScript 插件宿主的逐行替代：主程序负责协议接入、事件分发、插件生命周期、存储与权限，复杂卡片交给独立的 `go-render` 进程。
+![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)
+![OneBot v11](https://img.shields.io/badge/OneBot-v11-2F6FEB)
+![License: MIT](https://img.shields.io/badge/License-MIT-brightgreen)
+![Pure Go](https://img.shields.io/badge/Pure%20Go-no%20Node.js%20%2F%20Chromium-4B5563)
+
+Otonashi 是一个面向 **OneBot v11** 的 Go 原生机器人框架，定位为可直接二次开发的“开源 1.0 框架底座”。它把原 TRSS-Yunzai / logier / deer 生态中的常用能力重写为 Go 插件，但**不是** JavaScript 插件宿主的逐行替代：主程序负责协议接入、事件分发、插件生命周期、存储与权限，复杂卡片交给独立的 `go-render` 进程。交付形态是一个**纯 Go 单二进制**：不捆绑 Node.js 或 Chromium，页面渲染直接复用本机已安装的 Edge / Chrome。
 
 ## 项目定位
 
 - **主程序纯 Go**：不依赖 Node.js，不在主进程内编译或拉起 Chromium。
-- **渲染物理隔离**：`go-render` 是独立二进制、独立进程，只通过 HTTP 与主程序通信；渲染失败不会阻塞消息链路，自动降级为文本。
+- **渲染物理隔离**：`go-render` 是独立二进制、独立进程，只通过 HTTP 与主程序通信；渲染失败不会阻塞消息链路，自动降级为文本。浏览器不随仓库捆绑，复用本机已安装的 Edge / Chrome（由 `-chromium` 或 `CHROMIUM_PATH` 指定）。
 - **面向二次开发**：稳定的插件 SDK、能力声明、规则仲裁、会话/任务、SQLite/Redis KV 与可选发送扩展。
 - **可单机部署**：默认 SQLite，本地图片素材只读快照，状态端点默认关闭，适合从个人机器人到多账号小规模部署。
 
@@ -79,7 +84,7 @@ Set-Location ..
   -queue-size 16
 ```
 
-`go-render` 的 `-addr` 必须与 Otonashi 配置中的 `render.url` 一致。没有 Chromium 时可通过 `CHROMIUM_PATH` 指定路径。
+`go-render` 的 `-addr` 必须与 Otonashi 配置中的 `render.url` 一致。没有 Chromium 时可通过 `CHROMIUM_PATH` 指定路径。`config.example.yaml` 与 `go-render -addr` 的默认端口均为 `8080`；一键脚本 `scripts/start-otonashi.ps1` 默认以 `-RenderAddr 127.0.0.1:18080` 启动，使用脚本时请通过 `-RenderAddr` 或 `render.url` 把两边保持一致即可。
 
 ### 3. 准备配置
 
@@ -119,8 +124,8 @@ pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-otonashi.p
 脚本会先启动 `bin\go-render.exe` 并等待 `/readyz`，再启动 `bin\otonashi.exe`；退出时清理本次启动的渲染进程。
 
 - `-AllowWebpage`：为 `go-render` 启用独立网页池，默认关闭的 `webpage*` 插件需要它，否则相关切片不可用。
-- `-StatusAddr 127.0.0.1:6061`：覆盖 `observability.status_addr`，打开只读 `/healthz`、`/readyz`、`/status`；不带则不监听，状态只能看控制面或日志。
-- `-Background`：启动后退出终端，两个进程独立常驻。
+- `-StatusAddr 127.0.0.1:6061`：覆盖 `observability.status_addr`，打开只读 `/healthz`、`/status`；不带则不监听，状态只能看控制面或日志。
+- `-Background`：启动后退出终端，两个进程独立常驻；Windows 下优先以 `CREATE_BREAKAWAY_FROM_JOB` 脱离宿主作业对象，受限时自动回退到常规启动方式。
 
 ## 配置说明
 
@@ -185,7 +190,7 @@ render:
   auth_token: ""   # 与 go-render 的 -auth-token 保持一致时启用
 ```
 
-渲染不可用、超时或请求失败时，插件会收到可读的文本降级结果，不会阻塞事件分发。
+渲染不可用、超时或请求失败时，插件会收到可读的文本降级结果，不会阻塞事件分发。示例使用默认端口 `8080`；若由 `scripts/start-otonashi.ps1` 按默认 `-RenderAddr 127.0.0.1:18080` 启动，请把 `render.url` 改为对应地址（或显式传 `-RenderAddr 127.0.0.1:8080`）。
 
 ### 存储与权限
 
@@ -204,6 +209,17 @@ plugins:
 - `#重载配置` 只重载插件配置；连接、权限策略与存储变更仍需重启。
 
 ## 内置插件
+
+默认装配加载的插件分三类：
+
+- **业务插件**：`builtin.system`、`builtin.debug`（`debug.enabled: true` 时加载）、`logier.*`、`deer.core`、`speech`。
+- **领域插件**：`memes.core`、`miao.profile`、`rconsole`、`webpage` / `webpage.github` / `webpage.auto`、`stats`、`yenai.assistant` / `yenai.state` / `yenai.nsfw`。
+- **扩展插件（10 个）**：`gomoku`、`texttools`、`reminder`、`idiom`、`minigames`、`rhythmsign`、`anime`、`notecard`、`bakery`、`party`。
+
+完整明细见下方折叠表。
+
+<details>
+<summary>内置插件明细表（业务插件、领域插件与 10 个扩展插件）</summary>
 
 默认装配加载以下业务插件（`builtin.debug` 仅在 `debug.enabled: true` 时加载）：
 
@@ -254,9 +270,25 @@ plugins:
 | `bakery` | `#面包帮助`、`#面包商店`、`#买面包`、`#啃面包`、`#面包记录`、`#面包排行` |
 | `party` | `#派对帮助`、`#大话骰`、`#你说我猜`、`#一站到底`、`#故事接龙` |
 
+</details>
+
 ## Web 控制面（ADR 0025）
 
-`control.enabled: true` 且 `control.listen` 为回环地址时，应用在 `127.0.0.1:6060` 提供内置 Web 控制面（单二进制内嵌前端，HMAC 会话）：插件套件聚合视图与弹窗内子功能切换、`plugins.settings` 的 `defaults`/`user`/`groups` 分层热生效、只读运行日志与帮助卡。`control.token` 必填（环境变量 `OTONASHI_CONTROL_TOKEN` 可覆盖），`control.session_ttl` 默认 8h（1m–168h）。机器人私聊发送 `#音无登录` 可获得一次性直达链接，前端自动兑换会话。未启用时不监听端口、不启动协程；未鉴权的 `/api/*` 一律 401。
+最小配置（参数名与 `Otonashi/config.example.yaml` 一致）：
+
+```yaml
+control:
+  enabled: true
+  listen: "127.0.0.1:6060"
+  token: "replace-with-control-token"
+  session_ttl: 8h
+```
+
+- **插件套件开关与分层热生效**：插件套件聚合视图与弹窗内子功能切换；`plugins.settings` 的 `defaults`/`user`/`groups` 分层配置热生效。
+- **只读运行日志**：单二进制内嵌前端，提供只读运行日志与帮助卡。
+- **一次性直达登录**：机器人私聊发送 `#音无登录` 可获得一次性直达链接，前端自动兑换 HMAC 会话。
+
+`control.listen` 必须为回环地址，`control.token` 必填（环境变量 `OTONASHI_CONTROL_TOKEN` 可覆盖），`control.session_ttl` 默认 8h（1m–168h）。未启用时不监听端口、不启动协程；未鉴权的 `/api/*` 一律 401。
 
 ## 指令一览
 
@@ -272,6 +304,9 @@ plugins:
 | `#重载配置` | 主人 | 重载插件配置，不重启连接与存储 |
 
 ### 常用插件指令
+
+<details>
+<summary>常用插件指令速查表</summary>
 
 | 插件 | 常用指令 |
 | --- | --- |
@@ -294,6 +329,8 @@ plugins:
 | `webpage` / `webpage.github` / `webpage.auto` | `#网页截图 <url>`、`#解析网页 <url>`、`#http状态 <url>`；GitHub 与普通裸链接自动解析（需在设置中开启） |
 | `stats` | `#指令排行`（群内，可带 `今日`/`本月`/`累计`）、`#全局指令统计`、`#指令统计 <关键词>` |
 | `yenai.assistant` / `yenai.state` | `#椰奶` / `#椰奶帮助`、`#椰奶状态` / `#椰奶状态pro`、`#取直链`、`#取face`、`#看头像`/`#取群头像`、引用式 `#撤回`、`#查看原图` 等（详见帮助卡与 ADR 0026） |
+
+</details>
 
 戳一戳回应（`logier.poke`）由 `notice.notify.poke` 事件触发；入群/退群通知由群通知事件自动触发，不是文字命令。
 
