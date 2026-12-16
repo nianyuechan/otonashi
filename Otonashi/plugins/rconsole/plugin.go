@@ -63,8 +63,8 @@ const (
 	xhhSummaryLineHeight   = 23
 	xhhSummaryUnitsPerLine = 42
 
-	// Bilibili glass poster geometry lives in glass_card.go next to the shared
-	// PosterGlassCSS constants; only the cover fetch width stays here.
+	// Bilibili crystal-glass poster geometry lives in bili_card.go on the shared
+	// 760 px canvas; the Douyin card mirrors it in douyin.go.
 	biliCardWidth = pluginkit.PosterGlassWidth
 
 	mediaCardCoverWidth          = 652
@@ -1530,13 +1530,6 @@ func (p *plugin) renderCardWithMeta(ctx context.Context, store sdk.KVStore, rend
 				} else {
 					data.Cover = template.URL(uri)
 				}
-			}
-			if data.HasCover {
-				width, height, ok := dataURICoverSize(string(data.Cover))
-				if !ok {
-					width, height = 0, 0
-				}
-				data.CoverHeight = glassCoverBandHeight(width, height)
 			}
 		}
 		card, cardErr := p.biliCardRenderer(renderer, biliCardHeight(data))

@@ -180,6 +180,16 @@ func biliCardMetaRowHeight(data cardData) (float64, bool) {
 	if len(items) == 0 {
 		return 0, false
 	}
+	return biliMetaRowHeight(items)
+}
+
+// biliMetaRowHeight simulates one flex-wrap meta row with its 9 px column gap
+// and 6 px row gap. Bilibili and Douyin cards share the crystal-glass meta
+// layout, so both measure their row through this helper.
+func biliMetaRowHeight(items []biliCardMetaItem) (float64, bool) {
+	if len(items) == 0 {
+		return 0, false
+	}
 	total := 0.0
 	used := 0.0
 	lineMax := 0.0

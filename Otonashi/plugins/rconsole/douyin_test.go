@@ -440,52 +440,235 @@ func TestDouyinParseHTMLFixture(t *testing.T) {
 	}
 }
 
-func TestDouyinCardTemplateGlassPoster(t *testing.T) {
-	instance := New(Options{TempDir: t.TempDir(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
-	plugin := instance.(*plugin)
-	meta, err := buildDouyinMeta(douyinNoteItem(), douyinRef{ID: "7643104807914401929", MediaHint: "note"})
+func douyinCardTemplate(t *testing.T) *sdk.HTMLTemplate {
+	t.Helper()
+	parsed, err := sdk.ParseHTMLTemplate("rconsole.douyin", string(douyinCardHTML))
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := buildDouyinCardData(meta)
+	return parsed
+}
+
+func douyinCardFixtureMeta() douyinMeta {
+	return douyinMeta{
+		AwemeID: "7388149561765760266", MediaType: "video",
+		Title:  "为什么飞机跑道灯一碰就碎？ #冷知识 #工程科普",
+		Author: "@奇趣科学", MusicTitle: "原声 - 奇趣科学", PublishTime: "2026.11.03", DurationSec: 21,
+		Stats: douyinStats{Likes: 9_341, Comments: 271, Favorites: 2_206, Shares: 277},
+	}
+}
+
+func TestDouyinCardTemplateCrystalGlass(t *testing.T) {
+	parsed := douyinCardTemplate(t)
+	data := buildDouyinCardData(douyinCardFixtureMeta())
 	data.Cover = template.URL(douyinLiveCover(t, 1280, 720))
 	data.HasCover = true
-	data.CoverHeight = glassCoverBandHeight(1280, 720)
-	html, err := plugin.douyinTemplate.Render(data)
+	html, err := parsed.Render(data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`class="backdrop"`, `class="container"`, `class="header"`, `class="title"`, `class="subtitle"`,
-		`class="cover-band"`, `class="stats"`, `class="stat"`, `class="footer"`, `id="ready"`,
+		`class="oto-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
+		`class="cover-wrap"`, `class="cover-frame"`,
+		`class="cover-badge badge-platform"`, `>DOUYIN<`, `class="cover-badge badge-duration">00:21<`,
+		`class="card-body"`, `class="header-block"`, `class="video-title"`, `class="meta-row"`,
+		`class="up-pill"`, `class="up-tag"`, `>作者<`, `class="meta-mono"`, `class="meta-sep"`,
+		`class="stats-strip"`, `class="stat-cell"`, `class="stat-val"`, `class="stat-head"`,
+		`class="card-footer"`, `class="footer-brand"`, `id="ready"`,
 		`OTONASHI · 音无`, `DOUYIN · MEDIA`, `src="data:image/`,
 		`grid-template-columns:repeat(4,minmax(0,1fr))`,
-		`linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%)`,
+		`linear-gradient(158deg, #fcfdff 0%, #f1f6ff 52%, #e6eeff 100%)`,
+		`border-radius: 28px`, `--indigo-900: #1b244d`, `aspect-ratio: 16 / 8.2`,
+		`-webkit-line-clamp: 3`, `opacity: 0.085`,
+		`@奇趣科学`, `♪ 原声 - 奇趣科学`, `2026.11.03 发布`,
 	} {
 		if !strings.Contains(html, want) {
-			t.Fatalf("Douyin glass template missing %q", want)
+			t.Fatalf("Douyin crystal-glass template missing %q", want)
 		}
 	}
-	if strings.Contains(html, `class="scrim-`) || strings.Contains(html, `class="brand-mark"`) {
-		t.Fatal("Douyin template still renders scrim or watermark layers")
-	}
-	// 封面只能是独立横带，不能出现在数据后面。
-	if strings.Contains(html, `url("data:image/`) || strings.Contains(html, `class="cover-window"`) {
-		t.Fatal("Douyin template still renders the cover as a backdrop or window")
-	}
-	if got := strings.Count(html, `<div class="stat">`); got != 4 {
+	if got := strings.Count(html, `class="stat-cell"`); got != 4 {
 		t.Fatalf("stat tiles = %d, want 4", got)
 	}
+	if got := strings.Count(html, `class="meta-sep"`); got != 2 {
+		t.Fatalf("meta separators = %d, want 2", got)
+	}
+	for _, label := range []string{`<span>点赞</span>`, `<span>评论</span>`, `<span>收藏</span>`, `<span>分享</span>`} {
+		if !strings.Contains(html, label) {
+			t.Fatalf("stat label %q missing", label)
+		}
+	}
+	for _, forbidden := range []string{
+		`class="backdrop"`, `class="container"`, `class="cover-band"`, `class="subtitle"`,
+		`class="header"`, `class="stat"`, `BILIBILI`, `http://`, `https://`,
+		`class="cover-frame is-portrait"`, `class="cover-bg"`, `class="cover-fg"`,
+	} {
+		if strings.Contains(html, forbidden) {
+			t.Fatalf("Douyin landscape card still contains %q", forbidden)
+		}
+	}
 
-	// 无封面时不输出横带，也不输出任何 url() 层。
-	data.HasCover = false
-	data.Cover = ""
-	html, err = plugin.douyinTemplate.Render(data)
+	// Portrait covers add the blurred backdrop and the contained foreground.
+	portrait := data
+	portrait.IsPortrait = true
+	portraitHTML, err := parsed.Render(portrait)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(html, `class="cover-band"`) || strings.Contains(html, `url("`) || strings.Contains(html, `<img`) {
-		t.Fatal("no-cover fallback still rendered a cover layer")
+	for _, want := range []string{
+		`class="cover-frame is-portrait"`, `<img class="cover-bg"`, `<img class="cover-fg"`,
+		`filter: blur(22px) saturate(1.15)`, `transform: scale(1.12)`, `opacity: 0.82`, `object-fit: contain`,
+	} {
+		if !strings.Contains(portraitHTML, want) {
+			t.Fatalf("Douyin portrait template missing %q", want)
+		}
+	}
+
+	// The duration badge is omitted when the label is empty.
+	noDuration := data
+	noDuration.DurationLabel = ""
+	noDurationHTML, err := parsed.Render(noDuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(noDurationHTML, `class="cover-badge badge-duration"`) {
+		t.Fatal("empty duration label still rendered the badge")
+	}
+
+	// No cover means no frame, no <img>, and no badges; the wash/motif stay.
+	noCover := data
+	noCover.HasCover = false
+	noCover.Cover = ""
+	noCoverHTML, err := parsed.Render(noCover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, absent := range []string{`class="cover-wrap"`, `class="cover-frame"`, `<img`, `class="cover-badge badge-platform"`} {
+		if strings.Contains(noCoverHTML, absent) {
+			t.Fatalf("no-cover card still rendered %q", absent)
+		}
+	}
+	if !strings.Contains(noCoverHTML, `class="oto-glass-wash"`) || !strings.Contains(noCoverHTML, `class="oto-motif"`) {
+		t.Fatal("no-cover card lost the crystal-glass background layers")
+	}
+}
+
+func TestDouyinCardOmitsEmptyMetaParts(t *testing.T) {
+	parsed := douyinCardTemplate(t)
+	authorOnly := buildDouyinCardData(douyinMeta{Title: "仅作者", Author: "夜行手账"})
+	html, err := parsed.Render(authorOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(html, `class="up-pill"`) || !strings.Contains(html, `>作者<`) {
+		t.Fatal("author-only card lost the author pill")
+	}
+	if strings.Contains(html, `class="meta-sep"`) || strings.Contains(html, "♪") || strings.Contains(html, "发布") {
+		t.Fatal("author-only card rendered empty music or publish items")
+	}
+
+	noAuthor := buildDouyinCardData(douyinMeta{Title: "无作者", Author: "   ", MusicTitle: "原声", PublishTime: "2026.11.03"})
+	noAuthorHTML, err := parsed.Render(noAuthor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// buildDouyinCardData fills the default author, so the pill still renders
+	// and both separators stay consistent with the template conditions.
+	if got := strings.Count(noAuthorHTML, `class="meta-sep"`); got != 2 {
+		t.Fatalf("default-author separators = %d, want 2", got)
+	}
+}
+
+func TestDouyinCardEscapesUntrustedFields(t *testing.T) {
+	parsed := douyinCardTemplate(t)
+	data := buildDouyinCardData(douyinMeta{
+		Title:       "标题<script>alert(1)</script>",
+		Author:      `作者<b>&"x"`,
+		MusicTitle:  `原声 <img src=x onerror=alert(2)> & "q"`,
+		PublishTime: `<script>alert(3)</script>`,
+		MediaType:   "video",
+	})
+	html, err := parsed.Render(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{
+		"<script>alert(1)</script>", "<script>alert(3)</script>", "<img src=x onerror=alert(2)>", `作者<b>`,
+	} {
+		if strings.Contains(html, forbidden) {
+			t.Fatalf("untrusted field rendered raw: %q", forbidden)
+		}
+	}
+	for _, want := range []string{
+		`标题&lt;script&gt;alert(1)&lt;/script&gt;`,
+		`作者&lt;b&gt;&amp;&#34;x&#34;`,
+		`原声 &lt;img src=x onerror=alert(2)&gt; &amp; &#34;q&#34;`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("escaped field missing %q", want)
+		}
+	}
+	if strings.Contains(html, "ZgotmplZ") {
+		t.Fatal("html/template rejected a value")
+	}
+}
+
+func douyinSolidPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	picture := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			picture.SetRGBA(x, y, color.RGBA{R: uint8(40 + (x*120)/width), G: 90, B: 160, A: 255})
+		}
+	}
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, picture); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func TestDouyinRenderCardDetectsPortraitCover(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		width    int
+		height   int
+		portrait bool
+	}{
+		{name: "landscape", width: 320, height: 180, portrait: false},
+		{name: "square", width: 200, height: 200, portrait: false},
+		{name: "portrait", width: 180, height: 320, portrait: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cover := douyinSolidPNG(t, tc.width, tc.height)
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				writer.Header().Set("Content-Type", "image/png")
+				_, _ = writer.Write(cover)
+			}))
+			defer server.Close()
+			plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+			renderer := &recordingRenderer{image: testCardPNG(t)}
+			meta := douyinMeta{
+				AwemeID: "7388149561765760266", MediaType: "video", Title: "竖屏封面判定",
+				CoverURL: server.URL + "/cover.png",
+				URL:      canonicalDouyinURL("7388149561765760266", "video"),
+			}
+			result, _, _ := plugin.renderDouyinCard(context.Background(), newTestStore(), renderer, 10001, meta, douyinFallback(meta))
+			if !result.Image || result.Err != nil {
+				t.Fatalf("card result = %#v", result)
+			}
+			html := renderer.html()
+			hasPortrait := strings.Contains(html, `class="cover-frame is-portrait"`)
+			if hasPortrait != tc.portrait {
+				t.Fatalf("portrait class = %v, want %v", hasPortrait, tc.portrait)
+			}
+			if tc.portrait {
+				if !strings.Contains(html, `<img class="cover-bg"`) || !strings.Contains(html, `<img class="cover-fg"`) {
+					t.Fatal("portrait cover missing blurred backdrop or contained foreground")
+				}
+			} else if !strings.Contains(html, `src="data:image/`) {
+				t.Fatal("landscape cover image missing")
+			}
+		})
 	}
 }
 
@@ -509,7 +692,7 @@ func TestDouyinCoverDataURIReportsDimensions(t *testing.T) {
 	}
 }
 
-func TestDouyinCardCacheKeyV11(t *testing.T) {
+func TestDouyinCardCacheKeyV13(t *testing.T) {
 	store := newTestStore()
 	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
 	renderer := &douyinDelayedRenderer{
@@ -529,11 +712,12 @@ func TestDouyinCardCacheKeyV11(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:douyin:card:v12:10001:7388149561765760266"
+	want := "rconsole:douyin:card:v13:10001:7388149561765760266"
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("Douyin card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
 	for _, old := range []string{
+		"rconsole:douyin:card:v12:10001:7388149561765760266",
 		"rconsole:douyin:card:v11:10001:7388149561765760266",
 		"rconsole:douyin:card:v10:10001:7388149561765760266",
 		"rconsole:douyin:card:v9:10001:7388149561765760266",
@@ -1211,7 +1395,6 @@ func TestDouyinCardLiveRenderFourThree(t *testing.T) {
 	data := buildDouyinCardData(meta)
 	data.Cover = template.URL(douyinLiveCover(t, 800, 600))
 	data.HasCover = true
-	data.CoverHeight = glassCoverBandHeight(800, 600)
 	html, err := plugin.douyinTemplate.Render(data)
 	if err != nil {
 		t.Fatal(err)
@@ -1274,7 +1457,7 @@ func TestDouyinCardLiveRenderPortrait(t *testing.T) {
 	data := buildDouyinCardData(meta)
 	data.Cover = template.URL(douyinPortraitCover(t))
 	data.HasCover = true
-	data.CoverHeight = glassCoverBandHeight(720, 1280)
+	data.IsPortrait = true
 	html, err := plugin.douyinTemplate.Render(data)
 	if err != nil {
 		t.Fatal(err)
@@ -1323,34 +1506,77 @@ func TestDouyinCardLiveRenderPortrait(t *testing.T) {
 		samples, renderMS, image.Width, image.Height, rawBytes, outBytes, format)
 }
 
-func TestDouyinGlassCardHeight(t *testing.T) {
-	meta := douyinMeta{MediaType: "note", Title: "只有文字的图文作品", ImageCount: 3}
-	data := buildDouyinCardData(meta)
+// douyinGlassRenderBudgetMS bounds one 2x live render in the opt-in browser
+// tests; the crystal-glass card captures the same 1520 px raster as Bilibili.
+const douyinGlassRenderBudgetMS = 800
+
+func TestDouyinCardHeightTracksTitleMetaAndCover(t *testing.T) {
+	shortMeta := douyinMeta{MediaType: "note", Title: "只有文字的图文作品", ImageCount: 3}
+	data := buildDouyinCardData(shortMeta)
 	if data.HasCover {
 		t.Fatal("empty metadata unexpectedly requested a cover")
 	}
 	if data.Subtitle == "" {
-		t.Fatal("subtitle must always carry the author and duration")
+		t.Fatal("legacy subtitle must always carry the author and duration")
 	}
-	want := glassLayout{TitleLines: 1, HasSubtitle: true, StatRows: 1}.Height()
-	if got := douyinCardHeight(data); got != want {
-		t.Fatalf("no-cover height = %d, want %d", got, want)
+	baseLayout := douyinCardLayoutFromData(data)
+	if baseLayout.TitleLines != 1 || !baseLayout.HasMeta || !baseLayout.HasStats || baseLayout.HasCover {
+		t.Fatalf("base layout = %+v", baseLayout)
+	}
+	if got := douyinCardHeight(data); got != baseLayout.Height() {
+		t.Fatalf("height helper drift: %d != %d", got, baseLayout.Height())
+	}
+
+	coverMeta := douyinMeta{
+		MediaType: "video", Title: "带封面的视频", Author: "夜行手账",
+		MusicTitle: "晚风原声", DurationSec: 21,
+	}
+	withCover := buildDouyinCardData(coverMeta)
+	withCover.HasCover = true
+	coverLayout := douyinCardLayoutFromData(withCover)
+	if !coverLayout.HasCover || douyinCardHeight(withCover) <= baseLayout.Height() {
+		t.Fatalf("cover frame did not add height: %+v", coverLayout)
 	}
 
 	wrapped := douyinMeta{
 		MediaType: "video", Title: strings.Repeat("长标题换行保护测试", 12),
-		Author: "这是一个超级超级长的抖音创作者账号名称", MusicTitle: "这是一首超级超级长的原声音乐名称",
+		Author: "这是一个超级超级长的抖音创作者账号名称用来撑开元信息行", MusicTitle: "这是一首超级超级长的抖音原声音乐名称用来把配乐胶囊挤到下一行去",
 		DurationSec: 85, PublishTime: "2026.11.26",
 	}
 	wrappedData := buildDouyinCardData(wrapped)
-	if lines := glassTitleLines(wrappedData.Title); lines != glassTitleMaxLines {
-		t.Fatalf("long title lines = %d, want %d", lines, glassTitleMaxLines)
+	wrappedData.HasCover = true
+	if lines := douyinCardTitleLines(wrappedData.Title); lines != douyinTitleMaxLines {
+		t.Fatalf("long title lines = %d, want clamp %d", lines, douyinTitleMaxLines)
 	}
-	wantHeight := glassLayout{TitleLines: glassTitleMaxLines, HasSubtitle: true, StatRows: 1}.Height()
-	if got := douyinCardHeight(wrappedData); got != wantHeight {
-		t.Fatalf("long title height = %d, want %d", got, wantHeight)
+	wrappedLayout := douyinCardLayoutFromData(wrappedData)
+	if wrappedLayout.TitleLines != douyinTitleMaxLines {
+		t.Fatalf("wrapped layout = %+v", wrappedLayout)
 	}
-	if got, short := douyinCardHeight(wrappedData), douyinCardHeight(data); got <= short {
-		t.Fatalf("long title height = %d, want more than the one-line height %d", got, short)
+	if got := douyinCardHeight(wrappedData); got <= douyinCardHeight(withCover) {
+		t.Fatalf("long title height = %d, want more than the one-line card %d", got, douyinCardHeight(withCover))
+	}
+	if wrappedLayout.MetaHeight <= coverLayout.MetaHeight {
+		t.Fatalf("wrapping meta row height = %v, want > %v", wrappedLayout.MetaHeight, coverLayout.MetaHeight)
+	}
+
+	// A music title alone must not grow a card whose meta row still fits once.
+	noMusicMeta := coverMeta
+	noMusicMeta.MusicTitle = ""
+	noMusic := buildDouyinCardData(noMusicMeta)
+	noMusic.HasCover = true
+	if douyinCardHeight(noMusic) != douyinCardHeight(withCover) {
+		t.Fatalf("short music title changed one-row height: %d vs %d", douyinCardHeight(noMusic), douyinCardHeight(withCover))
+	}
+
+	// Removing the stats strip drops one row and its flex gap.
+	noStatsMeta := coverMeta
+	noStats := buildDouyinCardData(noStatsMeta)
+	noStats.Stats = nil
+	noStats.HasCover = true
+	if douyinCardLayoutFromData(noStats).HasStats {
+		t.Fatal("empty stats still claimed the strip")
+	}
+	if douyinCardHeight(noStats) >= douyinCardHeight(withCover) {
+		t.Fatalf("no-stats height = %d, want less than %d", douyinCardHeight(noStats), douyinCardHeight(withCover))
 	}
 }

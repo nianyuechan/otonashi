@@ -3,6 +3,9 @@ package rconsole
 import (
 	"context"
 	"fmt"
+	"html/template"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -200,15 +203,92 @@ func TestBiliCardHeightFollowsTitleAndDesc(t *testing.T) {
 	}
 }
 
-func TestGlassCoverBandHeightForDouyinRemainsClamped(t *testing.T) {
-	if got := glassCoverBandHeight(720, 1280); got != int(glassCoverBandMax) {
-		t.Fatalf("portrait cover band = %d, want %d", got, int(glassCoverBandMax))
+// TestDouyinCardHeightMatchesChromiumLayout pins the viewport heights measured
+// from the real douyin_card.html layout in headless Chromium (760 px viewport,
+// Microsoft YaHei stack). The ceilings round up the measured card heights
+// (611.438, 223.313, 645.75, 680.063, 636.438, 537.438) so the screenshot
+// contains the whole card without leaving a spare strip below the footer.
+func TestDouyinCardHeightMatchesChromiumLayout(t *testing.T) {
+	base := douyinCardFixtureMeta()
+	withCover := buildDouyinCardData(base)
+	withCover.HasCover = true
+	if got := douyinCardHeight(withCover); got != 612 {
+		t.Fatalf("with-cover height = %d, want 612", got)
 	}
-	if got := glassCoverBandHeight(4000, 500); got != int(glassCoverBandMin) {
-		t.Fatalf("wide cover band = %d, want %d", got, int(glassCoverBandMin))
+	portrait := withCover
+	portrait.IsPortrait = true
+	if got := douyinCardHeight(portrait); got != 612 {
+		t.Fatalf("portrait height = %d, want the same fixed-ratio 612", got)
 	}
-	if got := glassCoverBandHeight(0, 0); got != int(glassCoverBandDefault) {
-		t.Fatalf("unknown cover band = %d, want %d", got, int(glassCoverBandDefault))
+	noCover := buildDouyinCardData(base)
+	if got := douyinCardHeight(noCover); got != 224 {
+		t.Fatalf("no-cover height = %d, want 224", got)
+	}
+
+	twoLine := base
+	twoLine.Title = "这是一个大约两行的抖音视频标题用来验证标题折行时卡片高度会增长一点点"
+	twoLineData := buildDouyinCardData(twoLine)
+	twoLineData.HasCover = true
+	if got := douyinCardHeight(twoLineData); got != 646 {
+		t.Fatalf("two-line title height = %d, want 646", got)
+	}
+	threeLine := base
+	threeLine.Title = "这是一个三行的抖音视频标题用来验证高度模型三行截断的行为是否正确并且不会继续增长卡片高度而是停在第三行结束的位置并且第四行后的文字被隐藏"
+	threeLineData := buildDouyinCardData(threeLine)
+	threeLineData.HasCover = true
+	if got := douyinCardHeight(threeLineData); got != 681 {
+		t.Fatalf("three-line title height = %d, want 681", got)
+	}
+	huge := base
+	huge.Title = "超长标题折行保护测试超长标题折行保护测试超长标题折行保护测试超长标题折行保护测试超长标题折行保护测试超长标题折行保护测试超长标题折行保护测试超长标题折行保护测试"
+	hugeData := buildDouyinCardData(huge)
+	hugeData.HasCover = true
+	if got := douyinCardHeight(hugeData); got != 681 {
+		t.Fatalf("clamped title height = %d, want 681 (three-line clamp)", got)
+	}
+
+	wrapping := base
+	wrapping.Title = "元信息换行"
+	wrapping.Author = "这是一个超级超级长的抖音创作者账号名称用来撑开元信息行"
+	wrapping.MusicTitle = "这是一首超级超级长的抖音原声音乐名称用来把配乐胶囊挤到下一行去"
+	wrapping.PublishTime = "2026.11.26"
+	wrappingData := buildDouyinCardData(wrapping)
+	wrappingData.HasCover = true
+	if got := douyinCardHeight(wrappingData); got != 637 {
+		t.Fatalf("wrapped meta height = %d, want 637", got)
+	}
+
+	noStats := withCover
+	noStats.Stats = nil
+	if got := douyinCardHeight(noStats); got != 538 {
+		t.Fatalf("no-stats height = %d, want 538", got)
+	}
+}
+
+func TestDouyinCardRenderUsesMeasuredViewport(t *testing.T) {
+	cover := douyinSolidPNG(t, 1280, 720)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(cover)
+	}))
+	defer server.Close()
+	plugin := newDouyinTestPlugin(t, server, server.URL, t.TempDir())
+	renderer := &optionsCaptureRenderer{image: testCardPNG(t)}
+	meta := douyinCardFixtureMeta()
+	meta.CoverURL = server.URL + "/cover.png"
+	meta.URL = canonicalDouyinURL(meta.AwemeID, "video")
+	result, _, _ := plugin.renderDouyinCard(context.Background(), newTestStore(), renderer, 10001, meta, douyinFallback(meta))
+	if !result.Image {
+		t.Fatalf("renderDouyinCard returned text fallback: %v", result.Err)
+	}
+	if got, want := renderer.width.Load(), int64(760); got != want {
+		t.Fatalf("render width = %d, want %d", got, want)
+	}
+	expected := buildDouyinCardData(meta)
+	expected.Cover = template.URL("data:image/png;base64,x")
+	expected.HasCover = true
+	if got, want := renderer.height.Load(), int64(douyinCardHeight(expected)); got != want {
+		t.Fatalf("render height = %d, want measured %d", got, want)
 	}
 }
 

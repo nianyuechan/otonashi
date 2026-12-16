@@ -38,7 +38,6 @@ func TestRConsoleCardLiveRender(t *testing.T) {
 	data := buildCardData(meta)
 	data.Cover = template.URL(cover)
 	data.HasCover = true
-	data.CoverHeight = glassCoverBandHeight(640, 360)
 	height := biliCardHeight(data)
 
 	template, err := newCardTemplate(t).Render(data)
@@ -113,11 +112,6 @@ func TestRConsoleRealBilibiliCoverLiveRender(t *testing.T) {
 	data := buildCardData(meta)
 	data.Cover = template.URL(cover)
 	data.HasCover = true
-	if width, height, ok := dataURICoverSize(cover); ok {
-		data.CoverHeight = glassCoverBandHeight(width, height)
-	} else {
-		data.CoverHeight = int(glassCoverBandDefault)
-	}
 	height := biliCardHeight(data)
 	html, err := newCardTemplate(t).Render(data)
 	if err != nil {

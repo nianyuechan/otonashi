@@ -161,7 +161,6 @@ func scrimBiliData(cover, title, owner, desc string, online bool) cardData {
 	if cover != "" {
 		data.Cover = template.URL(cover)
 		data.HasCover = true
-		data.CoverHeight = glassCoverBandHeight(1280, 720)
 	}
 	return data
 }
@@ -179,7 +178,7 @@ func scrimDouyinData(t *testing.T, cover string, coverW, coverH int) douyinCardD
 	if cover != "" {
 		data.Cover = template.URL(cover)
 		data.HasCover = true
-		data.CoverHeight = glassCoverBandHeight(coverW, coverH)
+		data.IsPortrait = coverH > coverW
 	}
 	return data
 }

@@ -1,33 +1,363 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<title>抖音作品</title>
-<style>
-{{.PosterCSS}}
-html,body{background:transparent}
-.backdrop{background-color:#242e64;background-image:radial-gradient(circle at 82% 8%,rgba(156,140,255,.24),transparent 40%),linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%);background-position:center top}
-.cover-band{margin:0 0 14px;border-radius:16px;overflow:hidden;border:1px solid var(--glass-edge);background:rgba(12,18,44,.30)}
-.cover-band img{display:block;width:100%;height:{{.CoverHeight}}px;object-fit:cover;object-position:center top}
-.title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.subtitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.stat{min-width:0}
-.stat b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.footer{margin-top:14px}
-.footer .index{color:#E6DBFF}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>抖音作品</title>
+  <style>
+    :root {
+      --indigo-900: #1b244d;
+      --indigo-800: #2b386b;
+      --indigo-600: #4f5f91;
+      --indigo-500: #6f7fab;
+      --periwinkle-500: #6a85e6;
+      --periwinkle-400: #87a0f2;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 760px;
+      background: transparent;
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--indigo-900);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .oto-card {
+      position: relative;
+      width: 760px;
+      border-radius: 28px;
+      overflow: hidden;
+      background: linear-gradient(158deg, #fcfdff 0%, #f1f6ff 52%, #e6eeff 100%);
+      border: 1px solid rgba(255, 255, 255, 0.96);
+      box-shadow: inset 0 0 0 1px rgba(106, 133, 230, 0.2);
+      isolation: isolate;
+    }
+
+    .oto-glass-wash {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 88% 8%, rgba(169, 196, 255, 0.36) 0%, rgba(169, 196, 255, 0) 46%),
+        radial-gradient(circle at 8% 92%, rgba(135, 160, 242, 0.22) 0%, rgba(135, 160, 242, 0) 48%),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(246, 250, 255, 0.84) 100%);
+      z-index: -1;
+      pointer-events: none;
+    }
+
+    /* 音无四瓣花与星芒极淡底纹 */
+    .oto-motif {
+      position: absolute;
+      right: 18px;
+      bottom: 48px;
+      width: 126px;
+      height: 126px;
+      opacity: 0.085;
+      pointer-events: none;
+      z-index: -1;
+    }
+
+    /* 顶部封面区：固定 16:8.2 画幅，竖屏封面以模糊铺底 + 居中完整前景展示 */
+    .cover-wrap {
+      padding: 14px 14px 0;
+    }
+
+    .cover-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 8.2;
+      border-radius: 20px;
+      overflow: hidden;
+      background: #dfe8fc;
+      box-shadow:
+        0 8px 22px rgba(31, 40, 82, 0.1),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+    }
+
+    .cover-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .cover-frame.is-portrait .cover-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      filter: blur(22px) saturate(1.15);
+      transform: scale(1.12);
+      opacity: 0.82;
+    }
+
+    .cover-frame.is-portrait .cover-fg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .cover-badge {
+      position: absolute;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .badge-platform {
+      top: 12px;
+      left: 12px;
+      background: rgba(255, 255, 255, 0.86);
+      color: var(--indigo-900);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      letter-spacing: 0.06em;
+    }
+
+    .badge-platform svg {
+      width: 14px;
+      height: 14px;
+      color: var(--periwinkle-500);
+    }
+
+    .badge-duration {
+      right: 12px;
+      bottom: 12px;
+      background: rgba(26, 34, 70, 0.78);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.03em;
+    }
+
+    /* 主体区：标题、元信息、统计条依次排布 */
+    .card-body {
+      padding: 20px 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .header-block {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .video-title {
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1.32;
+      color: var(--indigo-900);
+      letter-spacing: -0.015em;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 9px;
+      font-size: 13px;
+      color: var(--indigo-500);
+    }
+
+    .up-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px 3px 5px;
+      border-radius: 999px;
+      background: rgba(106, 133, 230, 0.11);
+      border: 1px solid rgba(106, 133, 230, 0.22);
+      color: var(--indigo-800);
+      font-weight: 600;
+    }
+
+    .up-tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--periwinkle-500);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .meta-sep {
+      color: rgba(106, 133, 230, 0.42);
+    }
+
+    .meta-mono {
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+    }
+
+    /* 次要信息：单排轻量统计条 */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-radius: 14px;
+      background: rgba(106, 133, 230, 0.055);
+      border: 1px solid rgba(118, 145, 232, 0.16);
+      overflow: hidden;
+    }
+
+    .stat-cell {
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      text-align: center;
+    }
+
+    .stat-cell:not(:last-child) {
+      border-right: 1px solid rgba(106, 133, 230, 0.12);
+    }
+
+    .stat-val {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--indigo-800);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+
+    .stat-head {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--indigo-500);
+    }
+
+    .stat-head svg {
+      width: 12px;
+      height: 12px;
+      color: var(--periwinkle-400);
+      flex-shrink: 0;
+    }
+
+    /* 无框贴底页脚 */
+    .card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 11px;
+      border-top: 1px solid rgba(106, 133, 230, 0.14);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--indigo-500);
+      letter-spacing: 0.11em;
+    }
+
+    .footer-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--indigo-600);
+    }
+
+    .footer-brand svg {
+      width: 14px;
+      height: 14px;
+      color: var(--periwinkle-500);
+    }
+  </style>
 </head>
 <body>
-<div class="backdrop" aria-hidden="true"></div>
-<div class="container">
-  {{if .HasCover}}<figure class="cover-band"><img src="{{.Cover}}" alt="作品封面"></figure>{{end}}
-  <div class="header">
-    <div class="title">{{.Title}}</div>
-    <div class="subtitle">{{.Subtitle}}</div>
-  </div>
-  <div class="stats">{{range .Stats}}<div class="stat"><b>{{.Value}}</b><span>{{.Label}}</span></div>{{end}}</div>
-  <div class="footer" id="ready"><span>OTONASHI · 音无</span><span class="index">DOUYIN · MEDIA</span></div>
-</div>
+  <article class="oto-card">
+    <div class="oto-glass-wash"></div>
+
+    <!-- 音无四瓣花与星芒极淡底纹 -->
+    <svg class="oto-motif" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+      <path d="M60 12 C69 34, 86 51, 108 60 C86 69, 69 86, 60 108 C51 86, 34 69, 12 60 C34 51, 51 34, 60 12 Z" stroke="#6a85e6" stroke-width="3" fill="rgba(106,133,230,0.16)" />
+      <circle cx="60" cy="60" r="8" fill="#6a85e6" />
+      <path d="M98 18 L101 25 L108 28 L101 31 L98 38 L95 31 L88 28 L95 25 Z" fill="#6a85e6" />
+    </svg>
+
+    {{if .HasCover}}<!-- 顶部封面（有封面图时渲染） -->
+    <div class="cover-wrap">
+      <div class="cover-frame{{if .IsPortrait}} is-portrait{{end}}">
+        {{if .IsPortrait}}<!-- 竖屏封面：模糊背景铺底 + 居中完整前景 -->
+        <img class="cover-bg" src="{{.Cover}}" alt="" aria-hidden="true" />
+        <img class="cover-fg" src="{{.Cover}}" alt="作品封面" />
+        {{else}}
+        <img src="{{.Cover}}" alt="作品封面" />
+        {{end}}
+        <div class="cover-badge badge-platform">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V5l12-2v13" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
+          </svg>
+          <span>DOUYIN</span>
+        </div>
+        {{if .DurationLabel}}<div class="cover-badge badge-duration">{{.DurationLabel}}</div>{{end}}
+      </div>
+    </div>
+    {{end}}
+
+    <div class="card-body">
+      <div class="header-block">
+        <h1 class="video-title">{{.Title}}</h1>
+        {{if or .Author .MusicTitle .PublishTime}}
+        <div class="meta-row">
+          {{if .Author}}<span class="up-pill">
+            <span class="up-tag">作者</span>
+            <span>{{.Author}}</span>
+          </span>{{end}}
+          {{if .MusicTitle}}{{if .Author}}<span class="meta-sep">·</span>{{end}}<span class="meta-mono">♪ {{.MusicTitle}}</span>{{end}}
+          {{if .PublishTime}}{{if or .Author .MusicTitle}}<span class="meta-sep">·</span>{{end}}<span class="meta-mono">{{.PublishTime}} 发布</span>{{end}}
+        </div>
+        {{end}}
+      </div>
+
+      {{if .Stats}}<div class="stats-strip" style="grid-template-columns:repeat({{len .Stats}},minmax(0,1fr))">
+        {{range .Stats}}<div class="stat-cell">
+          <div class="stat-val">{{.Value}}</div>
+          <div class="stat-head">
+            {{if eq .Label "点赞"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v10M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a2.5 2.5 0 0 1 3 3.88Z" /></svg>{{else if eq .Label "评论"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>{{else if eq .Label "收藏"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>{{else if eq .Label "分享"}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" /></svg>{{else}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8" /></svg>{{end}}
+            <span>{{.Label}}</span>
+          </div>
+        </div>{{end}}
+      </div>{{end}}
+
+      <footer class="card-footer" id="ready">
+        <div class="footer-brand">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2.5 C14.2 7.2, 16.8 9.8, 21.5 12 C16.8 14.2, 14.2 16.8, 12 21.5 C9.8 16.8, 7.2 14.2, 2.5 12 C7.2 9.8, 9.8 7.2, 12 2.5 Z" stroke="currentColor" stroke-width="1.8" fill="rgba(106,133,230,0.16)" />
+            <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+          </svg>
+          <span>OTONASHI · 音无</span>
+        </div>
+        <span>DOUYIN · MEDIA</span>
+      </footer>
+    </div>
+  </article>
 </body>
 </html>

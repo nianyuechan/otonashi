@@ -14,6 +14,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -838,20 +839,24 @@ type douyinCardStat struct {
 	Label string
 }
 
-// douyinCardData feeds the glass poster template: the cover becomes a bounded
-// band above the header, the meta line becomes the header subtitle and the
-// four counters become the stat tiles.
+// douyinCardData feeds the crystal-glass media card (douyin_card.html): the
+// title leads, the meta row carries the author pill plus the optional music
+// and publish-time items, the four counters become the single-row stats strip
+// and a portrait cover gets a blurred backdrop with a contained foreground.
 type douyinCardData struct {
-	Title       string
-	Subtitle    string
-	Stats       []douyinCardStat
-	Cover       template.URL
-	CoverHeight int
-	HasCover    bool
-}
-
-func (douyinCardData) PosterCSS() template.CSS {
-	return template.CSS(pluginkit.PosterGlassCSS)
+	Title string
+	// Subtitle keeps the legacy single-line summary of the old dark poster for
+	// callers that still inspect it; the crystal-glass template renders the
+	// split fields below instead.
+	Subtitle      string
+	Author        string
+	MusicTitle    string
+	PublishTime   string
+	DurationLabel string
+	IsPortrait    bool
+	Stats         []douyinCardStat
+	Cover         template.URL
+	HasCover      bool
 }
 
 func buildDouyinCardData(meta douyinMeta) douyinCardData {
@@ -863,16 +868,22 @@ func buildDouyinCardData(meta douyinMeta) douyinCardData {
 	if author == "" {
 		author = "抖音创作者"
 	}
+	music := strings.TrimSpace(meta.MusicTitle)
+	publishTime := strings.TrimSpace(meta.PublishTime)
 	parts := []string{author, meta.DurationLabel()}
-	if music := strings.TrimSpace(meta.MusicTitle); music != "" {
+	if music != "" {
 		parts = append(parts, "♪ "+music)
 	}
-	if meta.PublishTime != "" {
-		parts = append(parts, meta.PublishTime+" 发布")
+	if publishTime != "" {
+		parts = append(parts, publishTime+" 发布")
 	}
 	return douyinCardData{
-		Title:    title,
-		Subtitle: strings.Join(parts, " · "),
+		Title:         title,
+		Subtitle:      strings.Join(parts, " · "),
+		Author:        author,
+		MusicTitle:    music,
+		PublishTime:   publishTime,
+		DurationLabel: meta.DurationLabel(),
 		Stats: []douyinCardStat{
 			{Value: formatCount(meta.Stats.Likes), Label: "点赞"},
 			{Value: formatCount(meta.Stats.Comments), Label: "评论"},
@@ -884,19 +895,124 @@ func buildDouyinCardData(meta douyinMeta) douyinCardData {
 	}
 }
 
-func douyinCardHeight(data douyinCardData) int {
-	layout := glassLayout{
-		TitleLines:  glassTitleLines(data.Title),
-		HasSubtitle: data.Subtitle != "",
-		StatRows:    1,
+// douyin_card geometry: douyin_card.html mirrors card.html's crystal-glass
+// layout (fixed 760 px canvas, 16:8.2 cover frame, three-line clamped title,
+// wrapping meta row, single-row stats strip and unframed footer), so the
+// height model reuses bili_card.go's measured helpers and constants.
+const (
+	douyinTitleMaxLines = 3
+	// douyinMetaTextLine is the Chromium line box of one 13 px meta text run
+	// inside the Douyin card: the "normal" line-height of Microsoft YaHei
+	// measures 19 px, 2 px taller than the Bilibili model's meta line. It only
+	// changes the height when the meta row wraps onto a text-only line.
+	douyinMetaTextLine = 19.0
+	// douyinMetaTagText is the short label inside the author pill: two CJK
+	// glyphs at the 10 px bold tag size replace the Bilibili "UP" tag.
+	douyinMetaTagText = "作者"
+)
+
+// douyinCardLayout is the measured content of one Douyin card. MetaHeight is
+// zero when the meta row is not rendered; HasMeta distinguishes an absent row
+// from a degenerate one.
+type douyinCardLayout struct {
+	TitleLines int
+	HasMeta    bool
+	MetaHeight float64
+	HasStats   bool
+	HasCover   bool
+}
+
+// Height returns the viewport height for one Douyin card.
+func (layout douyinCardLayout) Height() int {
+	height := 2 * biliCardBorder
+	if layout.HasCover {
+		height += biliCardCoverWrapHeight()
 	}
-	if data.HasCover {
-		layout.CoverBand = data.CoverHeight
-		if layout.CoverBand <= 0 {
-			layout.CoverBand = int(glassCoverBandDefault)
+	header := float64(layout.TitleLines) * biliTitleLineHeight
+	if layout.HasMeta {
+		header += biliHeaderBlockGap + layout.MetaHeight
+	}
+	children := 1 // header-block
+	body := header
+	if layout.HasStats {
+		body += biliCardStatsStripHeight()
+		children++
+	}
+	body += biliCardFooterHeight()
+	children++ // footer
+	body += float64(children-1) * biliCardStackGap
+	height += biliCardBodyPadTop + body + biliCardBodyPadBot
+	return int(math.Ceil(height))
+}
+
+// douyinCardTitleLines counts the wrapped title lines, clamped to the
+// template's three-line box.
+func douyinCardTitleLines(title string) int {
+	normalized := strings.Join(strings.Fields(title), " ")
+	if normalized == "" {
+		return 1
+	}
+	lines := biliWrappedLines(normalized, biliTitleFontSize, biliCardContentWidth, douyinTitleMaxLines)
+	if lines < 1 {
+		return 1
+	}
+	return lines
+}
+
+func douyinCardPillHeight() float64 {
+	authorLine := biliMetaTextLine
+	tagLine := 13.0 + 2*biliMetaTagPadY
+	return 2*biliMetaPillBorder + 2*biliMetaPillPadY + math.Max(authorLine, tagLine)
+}
+
+func douyinCardPillWidth(author string) float64 {
+	tagText := biliCardMetaTextWidth(douyinMetaTagText, biliMetaTagFontSize, 0.04)
+	tagWidth := tagText + 2*biliMetaTagPadX
+	contentWidth := tagWidth + biliMetaPillTagGap + biliCardMetaTextWidth(author, biliMetaFontSize, 0)
+	return contentWidth + biliMetaPillPadLeft + biliMetaPillPadRight + 2*biliMetaPillBorder
+}
+
+// douyinCardMetaRowHeight simulates the flex-wrap meta row: the author pill,
+// the optional ♪ music title and the optional publish time joined by the
+// middle dot.
+func douyinCardMetaRowHeight(data douyinCardData) (float64, bool) {
+	items := make([]biliCardMetaItem, 0, 5)
+	author := strings.TrimSpace(data.Author)
+	music := strings.TrimSpace(data.MusicTitle)
+	publish := strings.TrimSpace(data.PublishTime)
+	if author != "" {
+		items = append(items, biliCardMetaItem{width: douyinCardPillWidth(author), height: douyinCardPillHeight()})
+	}
+	if music != "" {
+		if author != "" {
+			items = append(items, biliCardMetaItem{width: biliMetaSepWidth, height: douyinMetaTextLine})
 		}
+		items = append(items, biliCardMetaItem{width: biliCardMetaTextWidth("♪ "+music, biliMetaFontSize, 0.01), height: douyinMetaTextLine})
 	}
-	return layout.Height()
+	if publish != "" {
+		if author != "" || music != "" {
+			items = append(items, biliCardMetaItem{width: biliMetaSepWidth, height: douyinMetaTextLine})
+		}
+		items = append(items, biliCardMetaItem{width: biliCardMetaTextWidth(publish+" 发布", biliMetaFontSize, 0.01), height: douyinMetaTextLine})
+	}
+	return biliMetaRowHeight(items)
+}
+
+func douyinCardLayoutFromData(data douyinCardData) douyinCardLayout {
+	layout := douyinCardLayout{
+		TitleLines: douyinCardTitleLines(data.Title),
+		HasStats:   len(data.Stats) > 0,
+		HasCover:   data.HasCover,
+	}
+	if metaHeight, ok := douyinCardMetaRowHeight(data); ok {
+		layout.HasMeta = true
+		layout.MetaHeight = metaHeight
+	}
+	return layout
+}
+
+func douyinCardHeight(data douyinCardData) int {
+	return douyinCardLayoutFromData(data).Height()
 }
 
 func (p *plugin) douyinCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
@@ -918,7 +1034,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
-	key := fmt.Sprintf("rconsole:douyin:card:v12:%d:%s", account, meta.AwemeID)
+	key := fmt.Sprintf("rconsole:douyin:card:v13:%d:%s", account, meta.AwemeID)
 	coverFailed := false
 	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
@@ -934,7 +1050,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 				p.logger.Warn("rconsole Douyin cover failed", "account", account, "aweme", meta.AwemeID, "error", coverErr)
 			} else {
 				data.Cover = template.URL(uri)
-				data.CoverHeight = glassCoverBandHeight(imageWidth, imageHeight)
+				data.IsPortrait = imageHeight > imageWidth
 			}
 		}
 		card, cardErr := p.douyinCardRenderer(renderer, douyinCardHeight(data))
