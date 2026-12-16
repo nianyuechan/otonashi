@@ -156,7 +156,7 @@ func TestScopedQuerierEnforcesCapabilityAvailabilityAndGeneration(t *testing.T) 
 
 // GetMessage 返回的消息段必须是深拷贝：插件改写 Data 不能污染后端记录，
 // 也不能影响下一次查询。
-func TestScopedQuerierDeepCopiesMessageSegments(t *testing.T) {
+func TestScopedQuerierDeepCopiesMessageSegmentsWithNegativeID(t *testing.T) {
 	backend := &fakeQuerier{record: sdk.MessageRecord{
 		MessageType: "group", GroupID: 20001, UserID: 10001,
 		Message: []sdk.Segment{{Type: "text", Data: map[string]any{"text": "original", "nested": map[string]any{"k": "v"}}}},
@@ -168,14 +168,14 @@ func TestScopedQuerierDeepCopiesMessageSegments(t *testing.T) {
 		descriptor: sdk.Descriptor{ID: "copy-check", Version: "1", Capabilities: []sdk.Capability{sdk.CapabilityMessages}},
 		rules: func(router sdk.Router) error {
 			return router.Rule(sdk.Rule{ID: "any", Event: "message"}, func(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
-				record1, err := c.Query.GetMessage(ctx, 7)
+				record1, err := c.Query.GetMessage(ctx, -7)
 				if err != nil {
 					return sdk.Stop, err
 				}
 				first = record1.Message[0].Data["text"].(string)
 				record1.Message[0].Data["text"] = "mutated"
 				record1.Message[0].Data["nested"].(map[string]any)["k"] = "mutated"
-				record2, err := c.Query.GetMessage(ctx, 7)
+				record2, err := c.Query.GetMessage(ctx, -7)
 				if err != nil {
 					return sdk.Stop, err
 				}
@@ -470,5 +470,99 @@ func TestTaskContextGroupMemberList(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("task did not run its member list query")
+	}
+}
+
+// groupInfoQuerierFake adds the optional group-info extension on top of the
+// three original methods.
+type groupInfoQuerierFake struct {
+	fakeQuerier
+	info  sdk.GroupInfo
+	calls int
+}
+
+func (f *groupInfoQuerierFake) GetGroupInfo(_ context.Context, groupID int64) (sdk.GroupInfo, error) {
+	f.calls++
+	info := f.info
+	info.GroupID = groupID
+	return info, nil
+}
+
+// TestScopedQuerierGroupInfoRequiresOptionalBackend: the facade always exposes
+// sdk.GroupInfoQuerier, and a backend with only the three original methods
+// answers ErrQueryUnavailable instead of failing the assertion (ADR 0031).
+func TestScopedQuerierGroupInfoRequiresOptionalBackend(t *testing.T) {
+	manager := queryTestManager(t, &fakeQuerier{})
+	var asserted bool
+	var callErr error
+	var info sdk.GroupInfo
+	plugin := &fakePlugin{
+		descriptor: sdk.Descriptor{ID: "optional-group-info", Version: "1", Capabilities: []sdk.Capability{sdk.CapabilityMessages}},
+		rules: func(router sdk.Router) error {
+			return router.Rule(sdk.Rule{ID: "any", Event: "message"}, func(_ context.Context, c *sdk.Context) (sdk.Result, error) {
+				querier, ok := c.Query.(sdk.GroupInfoQuerier)
+				asserted = ok
+				if ok {
+					info, callErr = querier.GetGroupInfo(context.Background(), 20001)
+				}
+				return sdk.Stop, nil
+			})
+		},
+	}
+	if err := manager.Register(plugin); err != nil {
+		t.Fatal(err)
+	}
+	startManager(t, manager)
+	if err := manager.HandleEvent(context.Background(), queryTestEvent("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if !asserted {
+		t.Fatal("c.Query did not expose sdk.GroupInfoQuerier")
+	}
+	if !errors.Is(callErr, sdk.ErrQueryUnavailable) {
+		t.Fatalf("error = %v, want ErrQueryUnavailable", callErr)
+	}
+	if info.GroupID != 0 {
+		t.Fatalf("info = %+v, want the zero value", info)
+	}
+}
+
+// TestScopedQuerierGroupInfoForwardsAndValidates proves the extension is
+// forwarded to the backend and that a non-positive id never reaches it.
+func TestScopedQuerierGroupInfoForwardsAndValidates(t *testing.T) {
+	backend := &groupInfoQuerierFake{info: sdk.GroupInfo{GroupName: "观测站", MemberCount: 7}}
+	manager := queryTestManager(t, backend)
+	var got sdk.GroupInfo
+	var zeroErr error
+	plugin := &fakePlugin{
+		descriptor: sdk.Descriptor{ID: "group-info-forward", Version: "1", Capabilities: []sdk.Capability{sdk.CapabilityMessages}},
+		rules: func(router sdk.Router) error {
+			return router.Rule(sdk.Rule{ID: "any", Event: "message"}, func(_ context.Context, c *sdk.Context) (sdk.Result, error) {
+				querier := c.Query.(sdk.GroupInfoQuerier)
+				info, err := querier.GetGroupInfo(context.Background(), 20001)
+				if err != nil {
+					return sdk.Stop, err
+				}
+				got = info
+				_, zeroErr = querier.GetGroupInfo(context.Background(), 0)
+				return sdk.Stop, nil
+			})
+		},
+	}
+	if err := manager.Register(plugin); err != nil {
+		t.Fatal(err)
+	}
+	startManager(t, manager)
+	if err := manager.HandleEvent(context.Background(), queryTestEvent("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if got.GroupID != 20001 || got.GroupName != "观测站" || got.MemberCount != 7 {
+		t.Fatalf("info = %+v", got)
+	}
+	if zeroErr == nil {
+		t.Fatal("a zero group id was accepted")
+	}
+	if backend.calls != 1 {
+		t.Fatalf("backend calls = %d, want 1", backend.calls)
 	}
 }

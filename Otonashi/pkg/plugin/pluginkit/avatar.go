@@ -47,6 +47,8 @@ const (
 	// only a few KiB, but an unbounded map over a long-lived process is still a
 	// leak.
 	qqAvatarMaxMemoryEntries = 512
+	// GroupAvatarCachePrefix keeps group pictures in their own KV namespace.
+	GroupAvatarCachePrefix = "avatar:group:v1:"
 	// qqAvatarDefaultTimeout bounds one qlogo request including the body.
 	qqAvatarDefaultTimeout = 5 * time.Second
 )
@@ -59,9 +61,10 @@ var (
 	// defaultQQAvatarFetcher has no KV store, so its free-function form still
 	// coalesces and hot-caches in memory. Plugin callers should use
 	// FetchQQAvatarDataURIWithStore to persist the 24-hour cache.
-	defaultQQAvatarFetcher = NewAvatarFetcher(nil)
-	qqAvatarMemory         = newAvatarMemoryCache(qqAvatarMaxMemoryEntries, QQAvatarCacheTTL)
-	qqAvatarFlights        flightGroup
+	defaultQQAvatarFetcher    = NewAvatarFetcher(nil)
+	groupAvatarDefaultFetcher = NewGroupAvatarFetcher(nil)
+	qqAvatarMemory            = newAvatarMemoryCache(qqAvatarMaxMemoryEntries, QQAvatarCacheTTL)
+	qqAvatarFlights           flightGroup
 )
 
 // QQAvatarEndpoint builds the qlogo URL for one user and size. It is exposed on
@@ -79,6 +82,10 @@ type AvatarFetcher struct {
 	Endpoint QQAvatarEndpoint
 	TTL      time.Duration
 	Timeout  time.Duration
+	// KeyPrefix separates cache namespaces. The zero value keeps the historical
+	// "avatar:qq:v1:" user key; a group fetcher must use another prefix, or a
+	// group id equal to a user id would overwrite that user's cached avatar.
+	KeyPrefix string
 }
 
 // NewAvatarFetcher creates a fetcher. A nil store keeps the hot in-memory cache
@@ -102,6 +109,30 @@ func FetchQQAvatarDataURIWithStore(ctx context.Context, store sdk.KVStore, userI
 	return NewAvatarFetcher(store).Fetch(ctx, userID)
 }
 
+// GroupAvatarEndpoint builds the qlogo URL for one group and size. The group
+// picture service takes the id twice, so a fetcher cannot reuse the user form.
+func GroupAvatarEndpoint(groupID int64, size int) string {
+	return fmt.Sprintf("https://p.qlogo.cn/gh/%d/%d/%d", groupID, groupID, size)
+}
+
+// NewGroupAvatarFetcher creates a group-picture fetcher that persists under its
+// own key prefix, so the same numeric id never collides with a user avatar.
+func NewGroupAvatarFetcher(store sdk.KVStore) *AvatarFetcher {
+	return &AvatarFetcher{Store: store, Endpoint: GroupAvatarEndpoint, KeyPrefix: GroupAvatarCachePrefix}
+}
+
+// FetchGroupAvatarDataURI returns a 128 px JPEG data URI for one QQ group using
+// the process-wide hot cache and singleflight, without persistence.
+func FetchGroupAvatarDataURI(ctx context.Context, groupID int64) (string, error) {
+	return groupAvatarDefaultFetcher.Fetch(ctx, groupID)
+}
+
+// FetchGroupAvatarDataURIWithStore is the plugin path: the same result is
+// persisted in the plugin-scoped KV store for 24 hours under the group prefix.
+func FetchGroupAvatarDataURIWithStore(ctx context.Context, store sdk.KVStore, groupID int64) (string, error) {
+	return NewGroupAvatarFetcher(store).Fetch(ctx, groupID)
+}
+
 // Fetch resolves one avatar. Negative or zero ids never reach the network.
 func (f *AvatarFetcher) Fetch(ctx context.Context, userID int64) (string, error) {
 	if userID <= 0 {
@@ -111,7 +142,7 @@ func (f *AvatarFetcher) Fetch(ctx context.Context, userID int64) (string, error)
 		ctx = context.Background()
 	}
 	endpoint := f.endpoint()
-	key := qqAvatarCacheKey(userID)
+	key := f.cacheKeyFor(userID)
 	cacheKey := endpoint(userID, QQAvatarPrimarySize) + "|" + key
 	if cached, ok := qqAvatarMemory.get(cacheKey, time.Now()); ok {
 		return cached, nil
@@ -144,6 +175,15 @@ func (f *AvatarFetcher) Fetch(ctx context.Context, userID int64) (string, error)
 		return "", errQQAvatarUnavailable
 	}
 	return uri, nil
+}
+
+// cacheKeyFor keeps one namespace per avatar kind. A zero KeyPrefix preserves
+// the historical user key so existing caches keep working.
+func (f *AvatarFetcher) cacheKeyFor(id int64) string {
+	if f != nil && f.KeyPrefix != "" {
+		return f.KeyPrefix + strconv.FormatInt(id, 10)
+	}
+	return qqAvatarCacheKey(id)
 }
 
 func (f *AvatarFetcher) endpoint() QQAvatarEndpoint {

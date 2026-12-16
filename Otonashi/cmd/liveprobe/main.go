@@ -3,11 +3,14 @@
 //
 // It is deliberately separate from cmd/handshake, which is restricted to
 // read-only actions and a self-send test. This command only sends one short,
-// clearly labelled text to two hard-coded destinations: the authorised private
-// user and the authorised test group. Any other target is rejected before a
-// connection is dialled, each destination is sent at most once per invocation,
-// and the token comes only from SNOWLUMA_TOKEN so it never appears in argv or
-// in the JSON evidence printed to stdout.
+// clearly labelled text to the two destinations pinned by the
+// OTONASHI_LIVEPROBE_PRIVATE / OTONASHI_LIVEPROBE_GROUP environment variables,
+// and checks the logged-in bot against OTONASHI_LIVEPROBE_SELF_ID. Every value
+// must be a positive int64; a missing value, a non-positive value, or a
+// -private/-group flag that does not match the environment is rejected before
+// a connection is dialled. Each destination is sent at most once per
+// invocation, and the token comes only from SNOWLUMA_TOKEN so it never appears
+// in argv or in the JSON evidence printed to stdout.
 //
 // Every decision this command reports as success depends on evidence from the
 // matching response only: the identity query and the status query must both
@@ -39,29 +42,34 @@ import (
 
 const (
 	snowLumaEndpoint = "ws://127.0.0.1:3001/"
-	expectedSelfID   = int64(2081344177)
-	privateTarget    = int64(1486632609)
-	groupTarget      = int64(975187093)
 	liveLabel        = "【Otonashi 联调】"
 	privateText      = liveLabel + "受控联调私聊测试，请忽略。"
 	groupText        = liveLabel + "受控联调群测试，请忽略。"
 )
 
+const (
+	envSelfID  = "OTONASHI_LIVEPROBE_SELF_ID"
+	envPrivate = "OTONASHI_LIVEPROBE_PRIVATE"
+	envGroup   = "OTONASHI_LIVEPROBE_GROUP"
+)
+
 type settings struct {
 	token   string
+	selfID  int64
 	private int64
 	group   int64
 }
 
 // prepare validates every input before the process is allowed to dial. The
-// explicit enable flag keeps accidental runs impossible, and the target check
-// is exact rather than a range or a wildcard.
+// explicit enable flag keeps accidental runs impossible, and the allowed
+// destinations come from the environment allowlist rather than from argv
+// alone: -private/-group must repeat the same ids exactly.
 func prepare(args []string, getenv func(string) string) (settings, error) {
 	flags := flag.NewFlagSet("liveprobe", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	enable := flags.Bool("enable-live-send", false, "必须显式传入才会发送任何消息")
-	private := flags.Int64("private", 0, "授权私聊 QQ；只接受固定目标")
-	group := flags.Int64("group", 0, "授权测试群；只接受固定目标")
+	private := flags.Int64("private", 0, "授权私聊 QQ；必须与环境变量允许列表一致")
+	group := flags.Int64("group", 0, "授权测试群；必须与环境变量允许列表一致")
 	if err := flags.Parse(args); err != nil {
 		return settings{}, err
 	}
@@ -71,17 +79,43 @@ func prepare(args []string, getenv func(string) string) (settings, error) {
 	if !*enable {
 		return settings{}, errors.New("-enable-live-send 必须显式传入")
 	}
+	selfID, err := positiveEnvID(getenv, envSelfID)
+	if err != nil {
+		return settings{}, err
+	}
+	privateTarget, err := positiveEnvID(getenv, envPrivate)
+	if err != nil {
+		return settings{}, err
+	}
+	groupTarget, err := positiveEnvID(getenv, envGroup)
+	if err != nil {
+		return settings{}, err
+	}
 	if *private != privateTarget {
-		return settings{}, fmt.Errorf("-private 只允许 %d", privateTarget)
+		return settings{}, fmt.Errorf("-private 必须与 %s 一致（%d）", envPrivate, privateTarget)
 	}
 	if *group != groupTarget {
-		return settings{}, fmt.Errorf("-group 只允许 %d", groupTarget)
+		return settings{}, fmt.Errorf("-group 必须与 %s 一致（%d）", envGroup, groupTarget)
 	}
 	token := getenv("SNOWLUMA_TOKEN")
 	if strings.TrimSpace(token) == "" {
 		return settings{}, errors.New("未设置 SNOWLUMA_TOKEN")
 	}
-	return settings{token: token, private: *private, group: *group}, nil
+	return settings{token: token, selfID: selfID, private: *private, group: *group}, nil
+}
+
+// positiveEnvID reads one required allowlist entry. Empty, non-numeric,
+// zero and negative values all fail closed before any connection is dialled.
+func positiveEnvID(getenv func(string) string, name string) (int64, error) {
+	raw := strings.TrimSpace(getenv(name))
+	if raw == "" {
+		return 0, fmt.Errorf("未设置 %s", name)
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value <= 0 {
+		return 0, fmt.Errorf("%s 必须是正整数", name)
+	}
+	return value, nil
 }
 
 // sendEvidence records one attempted send. Receipt is one of:
@@ -145,8 +179,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		fmt.Fprintf(stderr, "get_login_info 返回的身份数据无效：%v；未发送任何消息。\n", err)
 		return 2
 	}
-	if selfID != expectedSelfID {
-		fmt.Fprintf(stderr, "身份不符：get_login_info 返回 %d，期望 %d；未发送任何消息。\n", selfID, expectedSelfID)
+	if selfID != options.selfID {
+		fmt.Fprintf(stderr, "身份不符：get_login_info 返回 %d，期望 %d；未发送任何消息。\n", selfID, options.selfID)
 		return 2
 	}
 

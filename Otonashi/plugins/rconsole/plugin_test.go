@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -402,8 +403,8 @@ func TestBiliCardCacheKeyIgnoresOnlineAndHashesTitle(t *testing.T) {
 	if key := biliCardCacheKey(10001, meta); key != base {
 		t.Fatalf("online counters changed the card key: %q vs %q", key, base)
 	}
-	if !strings.HasPrefix(base, "rconsole:card:v15:10001:BV1xx411c7mD:1:") {
-		t.Fatalf("card key = %q, want the v15 title-hash format", base)
+	if !strings.HasPrefix(base, "rconsole:card:v19:10001:BV1xx411c7mD:1:") {
+		t.Fatalf("card key = %q, want the v19 title-hash format", base)
 	}
 	meta.Title = "另一个标题"
 	if key := biliCardCacheKey(10001, meta); key == base {
@@ -629,12 +630,131 @@ func TestRConsoleHelpAndDisabled(t *testing.T) {
 		t.Fatalf("handleHelp = %v, %v", result, err)
 	}
 	outgoing := sender.next(t)
-	if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "text" {
-		t.Fatalf("help outbound = %#v", outgoing.Message)
+	if len(outgoing.Message) != 2 || outgoing.Message[0].Type != "at" || outgoing.Message[1].Type != "image" {
+		t.Fatalf("help card outbound = %#v", outgoing.Message)
+	}
+	if renderer.calls.Load() != 1 {
+		t.Fatalf("help card renders = %d, want 1", renderer.calls.Load())
+	}
+	// Without a renderer the complete plain menu must still answer, so a build
+	// with rendering disabled keeps the old contract.
+	textContext := testContext(sender, renderer, nil)
+	textContext.Render = nil
+	textContext.Event.Message = []sdk.Segment{sdk.Text("#R帮助")}
+	if result, err := plugin.handleHelp(context.Background(), textContext); err != nil || result != sdk.Stop {
+		t.Fatalf("text handleHelp = %v, %v", result, err)
+	}
+	textOutgoing := sender.next(t)
+	if len(textOutgoing.Message) != 1 || textOutgoing.Message[0].Type != "text" ||
+		!strings.Contains(textOutgoing.Message[0].Data["text"].(string), "#R帮助") {
+		t.Fatalf("help text fallback = %#v", textOutgoing.Message)
 	}
 	eventContext.Config = staticConfig{values: map[string]json.RawMessage{"enabled": json.RawMessage("false")}}
 	if result, err := plugin.handleHelp(context.Background(), eventContext); err != nil || result != sdk.Next {
 		t.Fatalf("disabled handleHelp = %v, %v", result, err)
+	}
+}
+
+func TestRConsoleHelpCardUsesInjectedGlassBackground(t *testing.T) {
+	server := newRConsoleTestServer(t, 0, 0)
+	defer server.Close()
+	renderer := &recordingRenderer{image: testCardPNG(t)}
+	var requested BackgroundImageRequest
+	instance := New(Options{
+		HTTPClient: server.Client(), APIBase: server.URL, TempDir: t.TempDir(),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Workers: 1, QueueSize: 8,
+		BackgroundImageWithOrigin: func(_ context.Context, request BackgroundImageRequest) BackgroundImage {
+			requested = request
+			return BackgroundImage{
+				URI: "data:image/png;base64,QUJD", Original: []byte("original"), OriginalMIME: "image/png",
+			}
+		},
+	})
+	plugin, ok := instance.(*plugin)
+	if !ok {
+		t.Fatalf("New returned %T", instance)
+	}
+	sender := newCaptureSender()
+	sender.sequence = -2
+	eventContext := testContext(sender, &captureRenderer{}, nil)
+	eventContext.Render = renderer
+	eventContext.Event.Message = []sdk.Segment{sdk.Text("#R帮助")}
+	if result, err := plugin.handleHelp(context.Background(), eventContext); err != nil || result != sdk.Stop {
+		t.Fatalf("handleHelp = %v, %v", result, err)
+	}
+	if requested.AccountID != 10001 || requested.GroupID != 20001 || requested.UserID != 30001 {
+		t.Fatalf("background request = %+v", requested)
+	}
+	html := renderer.html()
+	for _, want := range []string{
+		`url("data:image/png;base64,QUJD")`, "RCONSOLE MENU · 媒体解析与点歌索引", "#点歌", "#听N",
+		`id="ready"`, "backdrop-filter:blur(2px) saturate(1.10)", "backdrop-filter:blur(5px)",
+		"backdrop-filter:blur(7px) saturate(1.08)", "backdrop-filter:blur(3px)", "backdrop-filter:blur(9px)",
+		"border-radius:22px", "OTONASHI · 音无",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("rconsole help card misses %q", want)
+		}
+	}
+	for _, stale := range []string{"inset 0 0 0 8px #FFFFFF", ".container::after"} {
+		if strings.Contains(html, stale) {
+			t.Fatalf("legacy poster frame remains: %q", stale)
+		}
+	}
+	outgoing := sender.next(t)
+	if len(outgoing.Message) != 2 || outgoing.Message[1].Type != "image" {
+		t.Fatalf("help card outbound = %#v", outgoing.Message)
+	}
+	if renderer.calls.Load() != 1 {
+		t.Fatalf("render calls = %d, want 1", renderer.calls.Load())
+	}
+	if _, err := eventContext.Store.Get(context.Background(), pluginkit.OriginMessageKey(10001, -1)); err != nil {
+		t.Fatalf("signed help card origin receipt missing: %v", err)
+	}
+}
+
+func TestRConsoleHelpCardCacheRendersOnceAndKeepsOrigin(t *testing.T) {
+	server := newRConsoleTestServer(t, 0, 0)
+	defer server.Close()
+	var requested atomic.Int32
+	instance := New(Options{
+		HTTPClient: server.Client(), APIBase: server.URL, TempDir: t.TempDir(),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Workers: 1, QueueSize: 8,
+		BackgroundImageWithOrigin: func(context.Context, BackgroundImageRequest) BackgroundImage {
+			requested.Add(1)
+			return BackgroundImage{
+				URI: "data:image/png;base64,QUJD", Original: []byte("original"), OriginalMIME: "image/png",
+			}
+		},
+	})
+	plugin, ok := instance.(*plugin)
+	if !ok {
+		t.Fatalf("New returned %T", instance)
+	}
+	renderer := &recordingRenderer{image: testCardPNG(t)}
+	sender := newCaptureSender()
+	eventContext := testContext(sender, &captureRenderer{}, nil)
+	eventContext.Render = renderer
+	eventContext.Event.Message = []sdk.Segment{sdk.Text("#R帮助")}
+	for call := 0; call < 2; call++ {
+		if result, err := plugin.handleHelp(context.Background(), eventContext); err != nil || result != sdk.Stop {
+			t.Fatalf("handleHelp %d = %v, %v", call, result, err)
+		}
+		outgoing := sender.next(t)
+		if len(outgoing.Message) != 2 || outgoing.Message[0].Type != "at" || outgoing.Message[1].Type != "image" {
+			t.Fatalf("help reply %d = %#v", call, outgoing.Message)
+		}
+	}
+	if renderer.calls.Load() != 1 {
+		t.Fatalf("help renders = %d, want 1", renderer.calls.Load())
+	}
+	if requested.Load() != 1 {
+		t.Fatalf("hero picks = %d, want the 30m slot to pin one", requested.Load())
+	}
+	for _, messageID := range []int64{1, 2} {
+		if _, err := eventContext.Store.Get(context.Background(), pluginkit.OriginMessageKey(10001, messageID)); err != nil {
+			t.Fatalf("help reply %d missing origin receipt: %v", messageID, err)
+		}
 	}
 }
 
@@ -670,7 +790,6 @@ func TestRConsoleCardTemplateRendersDataURI(t *testing.T) {
 	data := buildCardData(meta)
 	data.Cover = template.URL("data:image/jpeg;base64,AAAA")
 	data.HasCover = true
-	data.ContentTop = biliContentTop(data)
 	html, err := plugin.template.Render(data)
 	if err != nil {
 		t.Fatal(err)
@@ -711,14 +830,17 @@ func TestRConsoleCardEmbedsRealCoverInsteadOfPlaceholder(t *testing.T) {
 		t.Fatalf("renderCard returned text fallback: %v", result.Err)
 	}
 	html := renderer.html()
-	if !strings.Contains(html, `<img src="data:image/jpeg;base64,`) {
+	if !strings.Contains(html, `src="data:image/jpeg;base64,`) {
 		t.Fatal("real cover data URI missing from card HTML")
 	}
-	if !strings.Contains(html, `class="scrim-hero"`) || !strings.Contains(html, `class="scrim-stats scrim-stats--3x2"`) {
-		t.Fatal("real cover card did not use the scrim hero and 3x2 light stats")
+	if !strings.Contains(html, `class="cover-band"`) || !strings.Contains(html, `grid-template-columns:repeat(3,minmax(0,1fr))`) {
+		t.Fatal("real cover card did not use the cover band and 3x2 stat grid")
 	}
-	if strings.Contains(html, `<div class="placeholder">`) || strings.Contains(html, `BILIBILI`) {
-		t.Fatal("card still rendered the old BILIBILI placeholder")
+	if strings.Contains(html, `<div class="placeholder">`) || strings.Contains(html, `url("data:image/`) {
+		t.Fatal("card still rendered the fallback placeholder or a cover backdrop")
+	}
+	if !strings.Contains(html, `<span class="index">BILIBILI · VIDEO</span>`) {
+		t.Fatal("real cover card missing balanced footer note")
 	}
 	cacheKey := biliCardCacheKey(10001, meta)
 	if _, err := store.Get(context.Background(), cacheKey); err != nil {
@@ -745,11 +867,11 @@ func TestRConsoleCoverFailureIsNotCached(t *testing.T) {
 		if !result.Image {
 			t.Fatalf("attempt %d returned text fallback: %v", attempt, result.Err)
 		}
-		if !strings.Contains(renderer.html(), `class="scrim-bg scrim-bg--paper"`) {
-			t.Fatalf("attempt %d did not render the paper fallback", attempt)
+		if !strings.Contains(renderer.html(), `class="backdrop"`) {
+			t.Fatalf("attempt %d did not render the gradient backdrop", attempt)
 		}
-		if strings.Contains(renderer.html(), `class="scrim-hero"`) || strings.Contains(renderer.html(), `<img src=""`) {
-			t.Fatalf("attempt %d rendered a broken cover hero", attempt)
+		if strings.Contains(renderer.html(), `class="cover-band"`) || strings.Contains(renderer.html(), `<img`) {
+			t.Fatalf("attempt %d rendered a broken cover band", attempt)
 		}
 	}
 	cacheKey := biliCardCacheKey(10001, meta)

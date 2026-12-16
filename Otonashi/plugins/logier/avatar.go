@@ -33,6 +33,23 @@ type AvatarRequest struct {
 	Store     sdk.KVStore
 }
 
+// GroupAvatarRequest identifies the QQ group whose picture is requested. It
+// reuses the same per-account/group settings view as AvatarRequest and the same
+// plugin-scoped cache, but carries no user id: a group picture never runs through
+// a user-level avatar_source template.
+type GroupAvatarRequest struct {
+	AccountID int64
+	GroupID   int64
+	Store     sdk.KVStore
+}
+
+// GroupAvatarProvider is the optional extension used by plugins that show a
+// group picture. It is separate from AvatarProvider so existing implementers and
+// fakes keep compiling (ADR 0031).
+type GroupAvatarProvider interface {
+	GroupAvatar(context.Context, GroupAvatarRequest) (Illustration, error)
+}
+
 // AvatarProvider returns one validated avatar. Implementations must not return a
 // remote URL for the browser to fetch; the caller embeds the returned bytes.
 type AvatarProvider interface {
@@ -94,6 +111,30 @@ func (p *illustrationProvider) Avatar(ctx context.Context, request AvatarRequest
 // A nil Store degrades to the in-memory hot cache without losing the card.
 func (p *illustrationProvider) qqAvatar(ctx context.Context, request AvatarRequest) (Illustration, error) {
 	uri, err := pluginkit.FetchQQAvatarDataURIWithStore(ctx, request.Store, request.UserID)
+	if err != nil || uri == "" {
+		return Illustration{}, errAvatarUnavailable
+	}
+	image, err := illustrationFromJPEGDataURI(uri)
+	if err != nil {
+		return Illustration{}, errAvatarUnavailable
+	}
+	return image, nil
+}
+
+// GroupAvatar resolves a group picture. avatar_enabled is the only switch, and
+// the shared group fetcher keeps its own KV namespace so a group whose id equals
+// a user id never returns that user's picture.
+func (p *illustrationProvider) GroupAvatar(ctx context.Context, request GroupAvatarRequest) (Illustration, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if request.GroupID <= 0 {
+		return Illustration{}, errAvatarUnavailable
+	}
+	if !illustrationSettingsFrom(p.view(request.AccountID, request.GroupID)).AvatarEnabled {
+		return Illustration{}, errAvatarUnavailable
+	}
+	uri, err := pluginkit.FetchGroupAvatarDataURIWithStore(ctx, request.Store, request.GroupID)
 	if err != nil || uri == "" {
 		return Illustration{}, errAvatarUnavailable
 	}

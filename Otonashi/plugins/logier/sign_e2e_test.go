@@ -91,12 +91,13 @@ func TestSignRoundTripThroughFakeOneBotAndRenderService(t *testing.T) {
 	defer onebot.Close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "sign.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "sign.sqlite")
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(onebot.URL, "http")
 	cfg.OneBot.AccessToken = "logier-sign-e2e"
 	cfg.Render.URL = renderServer.URL
 	cfg.Render.MaxRetries = 0
 	cfg.Render.Timeout = 5 * time.Second
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		renderServer.Close()

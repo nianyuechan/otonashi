@@ -30,6 +30,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -54,6 +55,10 @@ type SQLite struct {
 	closeOnce sync.Once
 	closeErr  error
 
+	// logger 只接收错误分类与耗时，绝不接收 SQL 参数、键或状态值；nil 时不产生
+	// 任何日志，行为与引入前完全一致。
+	logger *slog.Logger
+
 	cleanupInterval time.Duration
 	stopCleanup     chan struct{}
 	cleanupDone     chan struct{}
@@ -65,16 +70,44 @@ const (
 	defaultCleanupInterval = time.Minute
 	// cleanupTimeout 限制单轮清理的持锁时间，避免大表删除阻塞前台写入。
 	cleanupTimeout = 15 * time.Second
+	// cleanupBatchSize 把一轮清理切成多个短事务：每批最多删除这么多行，单条
+	// DELETE 的持锁时间与回滚代价都有上界，ctx 到期也不会让整轮白忙活。
+	cleanupBatchSize = 500
+	// cleanupSlowThreshold 是单轮清理的慢耗时告警线，只用于可观测性。
+	cleanupSlowThreshold = 500 * time.Millisecond
 )
+
+// SQLiteOptions 是 Open 的可选参数；零值等价于 Open 的历史默认行为。
+type SQLiteOptions struct {
+	// Logger 接收清理失败/慢耗时与存储操作失败的分类告警；nil 时不写日志。
+	Logger *slog.Logger
+	// CleanupInterval 覆盖后台过期键清理周期；<=0 时使用
+	// defaultCleanupInterval。
+	CleanupInterval time.Duration
+}
 
 // Open 按四层顺序打开 SQLite 后端：参数与文件准备 → 连接 → 迁移 → 返回可
 // 绑定命名空间的句柄。任何一步失败都会清理已取得的资源，错误分类与重构前
 // 保持一致。
 func Open(ctx context.Context, path string) (*SQLite, error) {
-	return openSQLite(ctx, path, defaultCleanupInterval)
+	return OpenWithOptions(ctx, path, SQLiteOptions{})
 }
 
+// OpenWithOptions 与 Open 语义一致，额外接受可选的日志器与清理周期。
+func OpenWithOptions(ctx context.Context, path string, opts SQLiteOptions) (*SQLite, error) {
+	interval := opts.CleanupInterval
+	if interval <= 0 {
+		interval = defaultCleanupInterval
+	}
+	return openSQLiteWithLogger(ctx, path, interval, opts.Logger)
+}
+
+// openSQLite 保留测试直接驱动清理周期的入口：非正周期不启动后台清理。
 func openSQLite(ctx context.Context, path string, cleanupInterval time.Duration) (*SQLite, error) {
+	return openSQLiteWithLogger(ctx, path, cleanupInterval, nil)
+}
+
+func openSQLiteWithLogger(ctx context.Context, path string, cleanupInterval time.Duration, logger *slog.Logger) (*SQLite, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -89,7 +122,7 @@ func openSQLite(ctx context.Context, path string, cleanupInterval time.Duration)
 	if err != nil {
 		return nil, err
 	}
-	s := &SQLite{db: db, path: abs, now: time.Now, cleanupInterval: cleanupInterval}
+	s := &SQLite{db: db, path: abs, now: time.Now, cleanupInterval: cleanupInterval, logger: logger}
 	if err := migrate(ctx, db); err != nil {
 		_ = s.Close()
 		return nil, err
@@ -153,8 +186,8 @@ func openConnection(dsn string) (*sql.DB, error) {
 	return db, nil
 }
 
-// migrate 属于迁移层：创建插件 KV 表。失败时不在这里关连接，由 Open 统一
-// 清理；上下文已取消/超时原样返回 context 错误，其余失败返回
+// migrate 属于迁移层：创建插件 KV 表与过期键部分索引。失败时不在这里关连接，
+// 由 Open 统一清理；上下文已取消/超时原样返回 context 错误，其余失败返回
 // sdk.ErrStoreUnavailable。
 func migrate(ctx context.Context, db *sql.DB) error {
 	// The DSN already selects WAL; this statement runs once per process and
@@ -167,6 +200,14 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		PRIMARY KEY (namespace, key)
 	) WITHOUT ROWID`)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return sdk.ErrStoreUnavailable
+	}
+	// 过期键清理按 expires_at 过滤并排序。部分索引只覆盖带 TTL 的行：永久键不占
+	// 索引空间，后台清理也不必再全表扫描。IF NOT EXISTS 让已存在的库幂等升级。
+	if _, err := db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_yzgo_plugin_kv_expires ON yzgo_plugin_kv(expires_at) WHERE expires_at <> 0`); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -185,6 +226,12 @@ func defaultPragmas() url.Values {
 	query.Add("_pragma", "busy_timeout(5000)")
 	query.Add("_pragma", "journal_mode(WAL)")
 	query.Add("_pragma", "synchronous(NORMAL)")
+	// wal_autocheckpoint(256) 把自动检查点阈值降到约 1 MiB：WAL 不再攒到数 MiB
+	// 才一次性回写主库，检查点造成的停顿随之变短。journal_size_limit(8388608)
+	// 给检查点后的 WAL 留 8 MiB 上限，避免文件只增不减。两者都必须在
+	// journal_mode(WAL) 之后生效，DSN 中同名参数按添加顺序执行。
+	query.Add("_pragma", "wal_autocheckpoint(256)")
+	query.Add("_pragma", "journal_size_limit(8388608)")
 	return query
 }
 
@@ -246,9 +293,23 @@ func (s *SQLite) startCleanup() {
 			case <-s.stopCleanup:
 				return
 			case <-ticker.C:
+				started := time.Now()
 				ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
-				_, _ = s.purgeExpired(ctx)
+				removed, err := s.purgeExpired(ctx)
 				cancel()
+				elapsed := time.Since(started)
+				switch {
+				case err != nil:
+					// 只记录错误分类与耗时：错误原文可能带 SQL 细节，键与状态值
+					// 更不允许进日志。
+					s.warn("plugin store cleanup failed",
+						"error_class", classifyStoreError(err),
+						"elapsed_ms", elapsed.Milliseconds())
+				case elapsed >= cleanupSlowThreshold:
+					s.warn("plugin store cleanup slow",
+						"elapsed_ms", elapsed.Milliseconds(),
+						"removed", removed)
+				}
 			}
 		}
 	}()
@@ -257,14 +318,35 @@ func (s *SQLite) startCleanup() {
 // purgeExpired deletes every row whose TTL elapsed at the store clock and
 // returns the number removed. It never deletes a zero-expiry row, so a
 // concurrent Set that replaced the TTL with "forever" is untouched.
+//
+// 删除按 cleanupBatchSize 分批进行：每批一个短事务，循环到某批不足一批或 ctx
+// 结束为止。ctx 到期时已提交的批次保留，返回已删除行数与 ctx 错误，调用方据此
+// 告警，不会出现"整轮回滚、什么都没清掉"的结果。子查询显式列出主键列，兼容
+// WITHOUT ROWID 表；ORDER BY expires_at 让 expires_at 部分索引直接提供待删行。
 func (s *SQLite) purgeExpired(ctx context.Context) (int64, error) {
-	result, err := s.db.ExecContext(ctx,
-		"DELETE FROM yzgo_plugin_kv WHERE expires_at<>0 AND expires_at<=?",
-		s.clockNow().UnixMilli())
-	if err != nil {
-		return 0, err
+	var removed int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		result, err := s.db.ExecContext(ctx,
+			`DELETE FROM yzgo_plugin_kv WHERE (namespace, key) IN (
+				SELECT namespace, key FROM yzgo_plugin_kv
+				WHERE expires_at <> 0 AND expires_at <= ?
+				ORDER BY expires_at LIMIT ?)`,
+			s.clockNow().UnixMilli(), cleanupBatchSize)
+		if err != nil {
+			return removed, err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return removed, err
+		}
+		removed += affected
+		if affected < cleanupBatchSize {
+			return removed, nil
+		}
 	}
-	return result.RowsAffected()
 }
 
 // expiryMillis converts a non-negative TTL to the stored millisecond deadline.
@@ -300,15 +382,53 @@ func (v scoped) validate(ctx context.Context, key string) error {
 	return nil
 }
 
-func (v scoped) failure(ctx context.Context) error {
+func (v scoped) failure(ctx context.Context, cause error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if v.s.closed.Load() {
 		return sdk.ErrStoreClosed
 	}
-	// Avoid logging SQL error payloads, which may contain state values.
+	// Avoid logging SQL error payloads, which may contain state values: only the
+	// fixed error class reaches the log, the caller still gets the sentinel.
+	v.s.warn("plugin store operation failed", "error_class", classifyStoreError(cause))
 	return sdk.ErrStoreUnavailable
+}
+
+// warn 是 nil 安全的日志出口：未注入 logger 时不产生任何输出。
+func (s *SQLite) warn(msg string, args ...any) {
+	if s == nil || s.logger == nil {
+		return
+	}
+	s.logger.Warn(msg, args...)
+}
+
+// classifyStoreError 把底层错误映射成固定类别（busy / locked / corrupt / io /
+// timeout / other）。返回值是常量字符串，绝不包含 SQL 文本、绑定参数、键或状态
+// 值，因此可以安全写进日志。
+func classifyStoreError(err error) string {
+	if err == nil {
+		return "other"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "timeout"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "busy"):
+		return "busy"
+	case strings.Contains(msg, "locked"):
+		return "locked"
+	case strings.Contains(msg, "corrupt"), strings.Contains(msg, "malformed"), strings.Contains(msg, "not a database"):
+		return "corrupt"
+	case strings.Contains(msg, "i/o"), strings.Contains(msg, "ioerr"), strings.Contains(msg, "disk"),
+		strings.Contains(msg, "readonly"), strings.Contains(msg, "read-only"):
+		return "io"
+	case strings.Contains(msg, "timeout"), strings.Contains(msg, "deadline"):
+		return "timeout"
+	default:
+		return "other"
+	}
 }
 
 func (v scoped) Get(ctx context.Context, key string) ([]byte, error) {
@@ -322,14 +442,14 @@ func (v scoped) Get(ctx context.Context, key string) ([]byte, error) {
 		return nil, sdk.ErrKeyNotFound
 	}
 	if err != nil {
-		return nil, v.failure(ctx)
+		return nil, v.failure(ctx, err)
 	}
 	now := v.s.clockNow().UnixMilli()
 	if expires != 0 && expires <= now {
 		// Do not delete a concurrent replacement with a later expiry or no TTL.
 		_, err = v.s.db.ExecContext(ctx, "DELETE FROM yzgo_plugin_kv WHERE namespace=? AND key=? AND expires_at<>0 AND expires_at<=?", v.namespace, key, now)
 		if err != nil {
-			return nil, v.failure(ctx)
+			return nil, v.failure(ctx, err)
 		}
 		return nil, sdk.ErrKeyNotFound
 	}
@@ -350,7 +470,7 @@ func (v scoped) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 	_, err := v.s.db.ExecContext(ctx, `INSERT INTO yzgo_plugin_kv(namespace,key,value,expires_at) VALUES(?,?,?,?)
 		ON CONFLICT(namespace,key) DO UPDATE SET value=excluded.value,expires_at=excluded.expires_at`, v.namespace, key, value, expires)
 	if err != nil {
-		return v.failure(ctx)
+		return v.failure(ctx, err)
 	}
 	return nil
 }
@@ -376,11 +496,11 @@ func (v scoped) SetNX(ctx context.Context, key string, value []byte, ttl time.Du
 		WHERE yzgo_plugin_kv.expires_at<>0 AND yzgo_plugin_kv.expires_at<=?`,
 		v.namespace, key, value, expires, now)
 	if err != nil {
-		return false, v.failure(ctx)
+		return false, v.failure(ctx, err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return false, v.failure(ctx)
+		return false, v.failure(ctx, err)
 	}
 	return rows > 0, nil
 }
@@ -416,11 +536,11 @@ func (v scoped) CompareAndSwap(ctx context.Context, key string, expectedOld, new
 			newValue, expires, v.namespace, key, expectedOld, now)
 	}
 	if err != nil {
-		return false, v.failure(ctx)
+		return false, v.failure(ctx, err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return false, v.failure(ctx)
+		return false, v.failure(ctx, err)
 	}
 	return rows > 0, nil
 }
@@ -431,7 +551,7 @@ func (v scoped) Delete(ctx context.Context, key string) error {
 	}
 	_, err := v.s.db.ExecContext(ctx, "DELETE FROM yzgo_plugin_kv WHERE namespace=? AND key=?", v.namespace, key)
 	if err != nil {
-		return v.failure(ctx)
+		return v.failure(ctx, err)
 	}
 	return nil
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
+	miaoprofile "github.com/nianyuechan/otonashi/Otonashi/plugins/miao/profile"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
@@ -686,11 +687,12 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 	renderPNG := assemblyRenderPNG(t)
 	harness := newAssemblyHarness(t, ctx, defaultAssemblyToken, renderPNG)
 
-	configPath := writeDefaultAssemblyConfig(t, harness, filepath.Join(t.TempDir(), "default-assembly.sqlite"), fixtures)
+	configPath := writeDefaultAssemblyConfig(t, harness, filepath.Join(sqliteTempDir(t), "default-assembly.sqlite"), fixtures)
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemesEnabled(t, &cfg)
 	if cfg.OneBot.URL != harness.onebotURL() {
 		t.Fatalf("config.Load did not carry the fake OneBot URL: %q", cfg.OneBot.URL)
 	}
@@ -719,6 +721,7 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 		logier.SignPluginID, logier.SuanGuaPluginID, logier.TarotPluginID,
 		logier.WelcomePluginID,
 		memes.PluginID,
+		miaoprofile.PluginID,
 		webpage.PluginID, webpage.GitHubPluginID, webpage.AutoPluginID,
 		stats.PluginID,
 	}

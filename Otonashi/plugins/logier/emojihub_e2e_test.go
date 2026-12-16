@@ -101,9 +101,10 @@ func TestEmojiHubDefaultBuildRepliesUnavailableInsteadOfPlaceholder(t *testing.T
 	defer onebot.Close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "emojihub-default.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "emojihub-default.sqlite")
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(onebot.URL, "http")
 	cfg.OneBot.AccessToken = "logier-emojihub-default-e2e"
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +229,7 @@ func TestEmojiHubInjectedProviderRoundTripThroughFakeOneBot(t *testing.T) {
 	defer onebot.Close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "emojihub-provider.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "emojihub-provider.sqlite")
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(onebot.URL, "http")
 	cfg.OneBot.AccessToken = "logier-emojihub-provider-e2e"
 	cfg.Plugins.Settings = map[string]pluginconfig.Layers{

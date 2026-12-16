@@ -38,6 +38,22 @@ func deerReplyContext(evt *sdk.Event, querier sdk.Querier) *sdk.Context {
 	return ctx
 }
 
+func TestDeerReplyTargetAcceptsNegativeMessageID(t *testing.T) {
+	p := New(Options{}).(*deerPlugin)
+	evt := &sdk.Event{
+		MessageType: "group", GroupID: 100, UserID: 20,
+		Message: []sdk.Segment{sdk.Text("添加鹿友"), sdk.Reply(-501)},
+	}
+	ctx := deerReplyContext(evt, deerIdentityQuerier{record: sdk.MessageRecord{
+		MessageID: -501, MessageType: "group", UserID: 30, GroupID: 100,
+		Sender: sdk.SenderInfo{UserID: 30, Nickname: "synthetic"},
+	}})
+	target, refusal := p.resolveCommandTarget(context.Background(), ctx, "")
+	if refusal != "" || target.UserID != 30 || target.Source != "reply" {
+		t.Fatalf("negative reply target = %+v, %q", target, refusal)
+	}
+}
+
 func TestDeerReplyTargetUnknownGroupScope(t *testing.T) {
 	p := New(Options{}).(*deerPlugin)
 	evt := &sdk.Event{

@@ -42,16 +42,18 @@ func (p *SignPlugin) Descriptor() sdk.Descriptor {
 - `CapabilityRender` 决定 `Render` 是否可用；`CapabilityMessages` 的检查分两种：普通 `SendMessage` 只有注册时的 `Policy.AllowedCapabilities` 门控（ADR 0008 §5 保留的发送历史例外，不做逐调用检查），撤回 `DeleteMessage` 才在 `scopedSender` 里逐调用检查 `CapabilityMessages`。
 - 撤回（`Context.Recall`）只在声明 `messages` 且运行代次存活时才转发，否则返回包裹 `ErrCapabilityRequired`/`ErrNotRunning` 的错误。
 - 只读展示面不要声明 `storage`：`plugins/stats` 通过注入的只读 `Provider` 消费调度中心采集的计数（ADR 0014），自身零 `internal/*` 导入、零插件键写入；需要跨切片共享只读数据时优先沿用这种「中心持有 + 构造时注入接口」的形状，而不是让展示插件自己去读别人的键空间。
-- 默认装配在 `internal/app`；`DisableBuiltinPlugins` 下所有内置业务插件都必须隔离，bench 依赖这一点。
+- 可选能力一律用独立扩展接口，按需类型断言，不往稳定接口加方法：`sdk.Querier` 保持三方法（`GetLoginInfo`/`GetMessage`/`GetGroupMemberInfo`），群成员列表与群信息走 `sdk.GroupMemberLister`（`GetGroupMemberList`）与 `sdk.GroupInfoQuerier`（`GetGroupInfo`）；核心查询门面总是实现这两个可选接口，后端不支持时调用返回 `sdk.ErrQueryUnavailable`（ADR 0011 / 0031）。发送侧的可选扩展是 `sdk.ForwardSender` 与 `sdk.PokeSender`（ADR 0012）。核心主人列表只通过 `c.Permissions.Masters` 只读读取（本事件账号、升序去重、非 nil 空切片），不得日志、回显或发布（ADR 0029）。
+- 共享服务注入：默认装配在 `internal/app`（`DisableBuiltinPlugins` 下所有内置业务插件都必须隔离，bench 依赖这一点）；`Options.ExtraPlugins` 是无依赖的外置插件入口。需要在 `cmd/Otonashi/main.go` 装配的外置插件（如 `yenai.*`、`speech`）使用通用 `Options.ExtraPluginsWithDeps`：`internal/app` 通过插件无关的 `ExtraPluginDeps` 提供共享插画 provider（`Illustration`）、只读状态快照（`Status`）与宿主采集快照（`Host`）；字段为 nil（例如 `DisableBuiltinPlugins` 下共享插画为 nil）时回调必须优雅降级，不能 panic。`internal/app` 不得出现按插件 ID/类型的特判。
 
 ## 4. 生命周期
 
 - `Register(Router)` 只登记规则、accept 钩子与后台任务，不做 I/O。
 - `Start(ctx)` 启动插件持有的后台循环（如有）；`Stop(ctx)` 必须让在途循环退出，且可重复调用。
-- 插件持有的长生命周期资源（后台补图、共享缓存）要实现 `Close()`，并让 `Close()` 等待自己的后台工作退出，而不是只发取消信号。真实顺序分两段：`Run(ctx)` 在协议循环返回后 `cancel()`、`plugins.Stop(shutdownCtx)`、`dispatcher.WaitContext(shutdownCtx)`，停的是插件循环；`App.Close()` 在 `Run` 返回后释放共享资源，先 `illustrationStop()`（停共享插画 provider 的后台补图与未认领下载），再 `renderer.Close()`，最后 `store.Close()`。不要写成 `Run` 里先关渲染器。
+- 插件持有的长生命周期资源（后台补图、共享缓存）要实现 `Close()`，并让 `Close()` 等待自己的后台工作退出，而不是只发取消信号。真实顺序分两段：`Run(ctx)` 在协议循环（`accounts.Run`）返回后 `cancel()`，先 `dispatcher.WaitContext(drainCtx)` 排空在途分发，再 `plugins.Stop(stopCtx)` 停止插件循环（各自独立的 `DefaultShutdownTimeout` 预算，前一段超时不得消耗后一段）；`App.Close()` 在 `Run` 返回后释放共享资源，先 `illustrationStop()`（停共享插画 provider 的后台补图与未认领下载），再 `renderer.Close()`，最后 `store.Close()`。不要写成 `Run` 里先关渲染器，也不要写成先停插件后排空分发器。
 - 后台任务用 `Task{ID, Every}` 声明；`Every==0` 表示启动时跑一次。任务串行执行，必须在 ctx 取消时返回。
 - 处理器内并发获取独立资源时，返回前必须取消并等待自己创建的任务，普通可选资源错误不应取消另一项。新 goroutine 的 panic 必须回到既有 handler 隔离边界，不能逃出进程或输出原始载荷；注入 provider 必须支持并发及取消，共享回调也需并发安全。签到的插画/头像准备是局部并发，不改变状态更新和寄语选择的顺序。
 - 会话（`Context.Session`）用于一次性追问；超时必须为正，过期与关停时丢弃。
+- **可重入插件的代际隔离（`rconsole` 约定）**：`Start(ctx)` 必须创建独立运行代并持有该代的 `context`/`cancel`、队列通道与 `WaitGroup`；worker、预取任务与 `Stop` 只能引用传入的当代句柄，不得跨代读写插件顶层的共享 `ctx`/`WaitGroup`/队列。`Stop(ctx)` 先在锁内摘除当前代并禁止新任务登记，再取消并等待；超时返回后旧代仍在后台收敛也只作用于孤立旧代，不得阻塞或污染下一次 `Start` 创建的新代。
 
 ## 5. 规则与事件
 
@@ -66,7 +68,8 @@ func (p *SignPlugin) Descriptor() sdk.Descriptor {
 - 键必须带账号维度：`sign:user:<account>:<user>`、`fortune:<account>:<user>`、`welcome:<account>:<group>`。同账号跨群共享或按群隔离要写清楚，不要一处共享一处隔离。
 - 缺失、损坏、读写失败要分开处理。**新存储格式**应让损坏记录返回错误并拒绝用空值覆盖，读失败隐藏可选信息（如群排名）但不阻断主流程，写失败决定是否继续发送。**旧插件状态恢复**沿用各自已发布的行为（例如签到/运势遇到无法解析的记录会按空状态重建）；不要为了对齐本文改旧数据语义，只有迁移或新格式才套用严格规则。
 - 值用带 `version` 字段的 JSON 是**新格式建议**；旧插件已有记录照旧恢复，不因本文要求改旧数据行为。
-- 配置命名空间 `plugins.settings["<pluginID>"]`，支持 `defaults`/`users`/`groups` 分层浅覆盖；数组字段整字段替换，不合并。每个事件重读配置，下一次生效。
+- 配置命名空间 `plugins.settings["<pluginID>"]`，支持 `defaults`/`user`/`groups` 分层浅覆盖；数组字段整字段替换，不合并。每个事件重读配置，下一次生效。
+- 插件在处理器/任务里通过 `sdk.ConfigView`（`Revision()` + `Get(key)` 返回 JSON 副本）读取本插件设置的不可变快照：同一事件的各阶段看到同一修订，任务每次调用拿新快照。Web 控制面（ADR 0025）的插件设置页通过 `SettingsService.LayersWithRevision`/`UpdateLayers`（兼容历史 `Save`）读写同一 `plugins.settings` 分层并热生效，下一次事件即见新值；系统配置端点（`GET /api/system/config`）只读，标记 `RestartRequired` 的项只读提示需重启，连接、权限策略与存储变更不在热生效范围内。
 - 任何进程级缓存都要按“当前账号/群可见的来源集合”过滤，不能因为进程缓存里有图就发给没配置该来源的账号。
 
 ## 7. 卡片与渲染
@@ -76,6 +79,7 @@ func (p *SignPlugin) Descriptor() sdk.Descriptor {
 - 卡片高度必须由内容推导，而不是常量：头栏行数、图片声明高度、寄语行数、底栏高度都要计入，并留 8 px 余量。否则长昵称/高图/长寄语会把寄语和底栏挤出截图。
 - 图片盒高用声明高度，不用源图自然高度撑开版面；源图比例超出图框时 `object-fit:cover` 会真实裁切，测试必须显式承认并核算裁切比例，不能把裁切当通过。
 - 渲染失败、超时、超限一律降级为与卡片同内容的纯文本，并保留可诊断提示；不要发半张图或多页只发一半。
+- **内联 `style` 分级**：静态几何一律用 class；只有随数据变化的几何（按封面宽高比推导的 hero 高度、按百分比推导的进度条宽度等）才允许内联 `style`，且每一处必须在测试中登记（例如 `plugins/stats` 的 `stats_card.html` 进度条由 `plugin_test.go` 断言渲染后 `style="` 恰好出现一次且匹配 `width:{{.Percent}}%`，rconsole 的米游社/小红书 hero 高度由各自既有测试断言）。卡片禁止 `<script>`，动态几何不得为规避规则改成脚本；玻璃卡家族（`minigames` / `party` / `bakery` / `rhythmsign` / `anime` / `yenai` 帮助卡）继续零内联 `style`。
 
 ## 8. 有界缓存与并发
 
@@ -84,6 +88,7 @@ func (p *SignPlugin) Descriptor() sdk.Descriptor {
 - 同一资源的并发获取用 single-flight；键要包含会影响结果的策略（网络策略、来源、渲染参数），否则一个调用者的权限会泄漏给另一个。
 - 每个下载/渲染都要有独立超时；后台补图要有节流、单飞、可取消，并在 `Close` 时退出。
 - 缓存只存结果字节，不存回复、At 目标、账号或菜单；命中后仍要重新计算可见性。
+- 后台预取/回填若登记到运行代的 `WaitGroup`，必须与 `Stop` 摘代共用同一把锁（或在锁内检查未停止并完成 `Add(1)`），严禁在 `Stop` 已开始 `Wait` 后再 `Add`；跨代任务通过独立句柄收口，避免 `WaitGroup` 复用 panic 与跨代数据竞争。
 
 ## 9. 网络与安全
 
@@ -123,9 +128,10 @@ func (p *SignPlugin) Descriptor() sdk.Descriptor {
 ## 13. 新插件检查清单
 
 - [ ] `Descriptor` 的 ID/Events/Capabilities 与实际行为一致，缺能力时注册失败
+- [ ] 可选能力走独立扩展接口（`ForwardSender`/`PokeSender`/`GroupMemberLister`/`GroupInfoQuerier`），不往稳定 `Sender`/`Querier` 加方法；共享服务走 `ExtraPluginsWithDeps`，依赖为 nil 时优雅降级
 - [ ] 处理器先过滤账号/群/用户/自身，再做 I/O
 - [ ] 所有 KV 键带账号维度，损坏与失败分支有测试
-- [ ] 配置走 `ConfigView` 分层，每事件重读；数组字段语义写明“替换”
+- [ ] 配置走 `ConfigView` 分层，每事件重读；数组字段语义写明“替换”；控制面插件设置页热生效同一分层，`RestartRequired` 项只读提示
 - [ ] 卡片内联、离线、低于 4 MiB/8 MiB 限制；高度由内容推导
 - [ ] 缓存有 entries/bytes/TTL/LRU，元数据与数据同删；预算分单路径与进程级
 - [ ] 网络请求按策略隔离，超时/重定向/类型/尺寸校验齐全

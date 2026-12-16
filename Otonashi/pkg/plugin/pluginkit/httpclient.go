@@ -54,27 +54,40 @@ func NewHTTPClient(maxRedirects int) *http.Client {
 		ExpectContinueTimeout: time.Second,
 	}
 	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects {
-				return errors.New("pluginkit: redirect limit reached")
-			}
-			if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
-				return errors.New("pluginkit: redirect must stay on http or https")
-			}
-			if request.URL.User != nil {
-				return errors.New("pluginkit: redirect must not carry credentials")
-			}
-			if len(via) > 0 && !sameHost(via[len(via)-1].URL.Host, request.URL.Host) {
-				// Go copies the original headers onto redirect requests. Strip
-				// credentials when the destination host changes; Referer stays
-				// because public CDNs commonly require it.
-				request.Header.Del("Authorization")
-				request.Header.Del("Cookie")
-				request.Header.Del("Proxy-Authorization")
-			}
-			return nil
-		},
+		Transport:     transport,
+		CheckRedirect: RedirectPolicy(maxRedirects),
+	}
+}
+
+// RedirectPolicy is the shared redirect guard for any plugin-owned HTTP client:
+// at most maxRedirects hops (zero rejects every redirect), http/https only, no
+// credentials in the target URL, and Authorization/Cookie/Proxy-Authorization
+// stripped when the host changes. Referer is preserved because public CDNs
+// commonly require it. Use it when a client needs its own Transport (timeouts,
+// proxy, connection pool) but must not lose the redirect hardening.
+func RedirectPolicy(maxRedirects int) func(*http.Request, []*http.Request) error {
+	if maxRedirects < 0 {
+		maxRedirects = 0
+	}
+	return func(request *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return errors.New("pluginkit: redirect limit reached")
+		}
+		if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
+			return errors.New("pluginkit: redirect must stay on http or https")
+		}
+		if request.URL.User != nil {
+			return errors.New("pluginkit: redirect must not carry credentials")
+		}
+		if len(via) > 0 && !sameHost(via[len(via)-1].URL.Host, request.URL.Host) {
+			// Go copies the original headers onto redirect requests. Strip
+			// credentials when the destination host changes; Referer stays
+			// because public CDNs commonly require it.
+			request.Header.Del("Authorization")
+			request.Header.Del("Cookie")
+			request.Header.Del("Proxy-Authorization")
+		}
+		return nil
 	}
 }
 

@@ -3,6 +3,8 @@
 本文件记录 `plugins/logier` 新增的可复用插画 provider：选择链、配置、缓存预算、失效规则与验证边界。它服务于 `logier.sign` 与 `logier.jrys` 的卡片插画，后续卡片可直接复用同一个 provider。
 
 > 2026-11-25（工单 #011）更新：自绘 SVG、内置 JPEG 与内置插画池已全部删除，不再作为任何兜底。当前只有两种真实图源：`illustration_dir` 本地图库（默认 `./data/illustrations`，按账号+用户轮换），以及 `remote_illustration_enabled: true` + `illustration_urls` 的远程随机图接口（远程优先，失败降级本地真实图库）。两处都没有可用图片时，卡片顶部只保留主题渐变与手账边框。下文涉及“内置图/内置池/SVG”的历史描述均以此为准。
+>
+> 2026-12-03 更新：远端优先模式的请求路径不再同步等待远端。手工图库 + 已校验落盘的 `.remote-batch` 批次直接服务，远端每 48 小时在后台换一批；只有合并池与内存验证缓存都为空时才做一次兜底下载。详见 §11 与 ADR 0018。
 
 ## 1. 为什么要有这一层
 
@@ -23,6 +25,7 @@
 | `sources` | 字符串列表 | 空 | 本地绝对路径（文件或目录）或 `http(s)://` URL；最多 4 条本地 + 8 条远程，超出部分忽略 |
 | `remote_enabled` | 布尔或 `true/false/yes/no/on/off/1/0` 字符串 | `false` | 远程源总开关；为 `false` 时只读本地素材与缓存 |
 | `allow_private_hosts` | 同上 | `false` | 允许回环/私网/link-local 等非公网地址；仅供本机假服务与受控内网使用 |
+| `remote_batch_interval` | 时长字符串或秒数 | `48h` | 后台批次刷新间隔；`"36h"` 或 `129600` 均可，钳制在 1 小时–30 天，非法/非正值回落 48 小时 |
 | `avatar_enabled` | 同上 | `false` | 签到 QQ 头像开关；必须与 `remote_enabled: true` 同时开启，否则不请求网络 |
 | `avatar_source` | 字符串 | `https://q1.qlogo.cn/g?b=qq&nk={user_id}&s=640` | 头像 URL 模板；必须且只能含一个 `{user_id}`，实际账号只替换该占位符 |
 
@@ -172,3 +175,78 @@ plugins:
 对应回归测试：`TestIllustrationRedirectProvenanceKeepsAllHops`、`TestIllustrationSingleRandomURLRotatesWithinTTL`（15 次选图/9m20s，3 张不同图/3 次 HTTP，之后 5 次暖调用不再下载）、`TestIllustrationFailureBackoffDoesNotCrossPolicy`、`TestIllustrationPublicProvenanceIsReused`（合法公网 peer 字节跨账号复用）、`TestIllustrationActiveMetadataStaysBounded`、`TestIllustrationRefillRespectsProbeInterval`（31 秒内失败源只探测 1 次）、`TestIllustrationCloseWaitsForRefillExit`。
 
 默认离线与来源优先级未变：本地素材或有效缓存优先，冷缺失才尝试显式启用的远程源，失败回退内置图；账号/群配置隔离与图片预算保持不变。网络用例仍全部使用本机 `httptest`。
+
+## 11. 2026-12-03 本地批缓存优先与隔日换批
+
+### 11.1 问题
+
+现网日志（2026-12-02）显示开启 `remote_illustration_enabled` 后，`#帮助`、`#R帮助`、`#面板帮助` 多次落在 10–11.5 秒；单次 `t.mwm.moe` 请求要等满 4 秒超时才回退本地。`data/illustrations/` 明明有 `01..08.webp`，请求路径却仍先同步访问远端，导致“有图也慢”。
+
+### 11.2 请求路径
+
+`Illustration()` 的远端优先分支改为：
+
+1. 调用 `maybeBatchRefresh`，只判断是否需要后台换批，**不做任何网络 IO**；
+2. `localPool` 合并手工图库与当前策略的已落盘批次，有图立即按用户避重返回；
+3. 合并池为空时先查内存验证缓存（10 分钟 TTL），命中直接返回；
+4. 仍为空才做一次继承调用方 `ctx` 的同步兜底下载；
+5. 兜底也失败，返回 `errIllustrationUnavailable`，卡片走纯渐变。
+
+因此只要本地有任意一张可用图，`#帮助` 不再承担远端超时；只有“全新安装、无本地目录、首次冷启动”才付一次兜底下载。
+
+### 11.3 批次布局与策略隔离
+
+```
+<illustration_dir>/
+  01.webp ... 08.webp            # 手工图库，provider 只读，绝不修改/删除
+  .remote-batch/
+    <policy-key>/
+      state.json                  # {"version":1,"policy":...,"updated":...,"batch":"batch-<ns>","files":[...]}
+      batch-<unixnano>/001.jpg ... 010.jpg
+      .staging-<unixnano>/        # 仅在刷新期间存在
+```
+
+- `<policy-key>` = `sha256("otonashi.illustration.batch.v1\n" + allow_private + 每个有效 source 的 `pluginkit:`/`source:` 标记与 URL)[:32]`。源列表或 `allow_private_hosts` 任一变化都会得到新桶，内网源与公网源不共享目录、不共享字节。
+- 批次目录是隐藏子目录；`loadIllustrationPath` 的递归扫描只对**根目录**放行隐藏文件，非根隐藏目录一律跳过。批次只由 `localPool` 按当前设置读取，不会被别的账号的通用图库扫描带出。
+- 读取清单时校验 policy、批次目录名必须是 `batch-` 前缀的 basename、文件名必须是 `.jpg` basename；`Lstat` 拒绝符号链接。任何不合法条目静默跳过，不影响手工图库。
+
+### 11.4 刷新与原子切换
+
+| 维度 | 值 |
+|---|---|
+| 默认间隔 | 48 小时 |
+| 间隔解析 | `remote_batch_interval`；Go duration 字符串或秒数；clamp 1h–30d；0/非法回落 48h |
+| 失败退避 | 15 分钟 |
+| 目标/上限 | 10 张；多固定源时不超过源数；绝对上限 12 张 |
+| 单桶磁盘上限 | 24 MiB |
+| 单张处理 | 现有 SSRF 地址检查 → 1 MiB 字节上限 → 8192 边 / 16M 像素解码校验 → `normalizeIllustrationJPEG`（宽 ≤700，JPEG，≤1 MiB） |
+
+流程：`.staging-<ns>` 下载 → 至少 1 张成功 → 重命名为 `batch-<ns>` → 临时文件写 `state.json` 并原子重命名 → 清理旧 `batch-*`。远端全失败、全部图片无效或 `state.json` 写入失败时，staging 删除，旧批次与手工图库原样保留；失败只推进退避时间，不影响服务。
+
+进程启动后第一次读取设置即从 `state.json.updated` 判断窗口；不到 48 小时不会重复请求。清单存在但批次目录丢失时视为未成功，立刻允许修复，避免整个窗口无图。
+
+### 11.5 生命周期
+
+批次刷新是单飞后台任务，绑定 `illustrationProvider.bgCtx` 与 `bgWork`：
+
+- `Illustration()` 只调度，不等待；
+- `Close()` 先 `bgCancel()` 取消请求，再等 `bgWork.Wait()` 排空，最后关闭 `closeDone`；`refillMu` 同时保护 `closed` 与 `bgWork.Add`，避免 `WaitGroup.Add` 与 `Wait` 竞态；
+- 旧的内存补图 `refillExit` 仍在 `bgWork` 之前等待，`app.go` 的 `illustrationStop` 顺序不变。
+
+### 11.6 回归测试
+
+- `TestIllustrationRemoteModeServesLocalWithoutBlockingAndLocalModeStaysOffline`：有本地图时 500 ms 内返回本地；后台批次随后探测远端；`.remote-batch` 建立；手工 `local.png` 字节不变；关闭远端的账号看不到批次图。
+- `TestIllustrationRequestsDoNotWaitForBlockedRemoteBatch`：远端 handler 阻塞到请求 ctx 取消，连续 3 次取图均 <500 ms。
+- `TestIllustrationBatchRotatesEveryIntervalAndSurvivesFailures`：首次 10 张；47 小时不刷新；48 小时后换批且旧目录删除；远端全 503 时旧批与手工 `01..08.webp` 完好。
+- `TestIllustrationBatchPoliciesOwnSeparateBuckets`：public / private / 不同 URL 三个 bucket 互不相同；private 批次对 public 桶与通用扫描均不可见。
+- `TestIllustrationBatchIntervalClampsAndParses`：0→48h、5m→1h、60d→30d、`"36h"`、`7200`→2h、非法→0。
+- `TestIllustrationCloseCancelsBlockedBatchFetch`：`Close` 在 2 秒内取消阻塞拉取并 join，`batchBusy=false`、`closeDone` 已关闭。
+
+### 11.7 帮助卡成品 PNG 缓存
+
+同一批次还为 `#面板帮助`（`plugins/miao/profile`）与 `#R帮助`（`plugins/rconsole`）补了成品 PNG 缓存，细节见 ADR 0018：
+
+- 底图按 `(account, group)` 在 30 分钟固定槽位内钉住，单飞加载；加载失败不落槽；
+- 最终 PNG 以 `pluginkit.CardPNGKey(cardType, version, heroURI)` 为键，4 条 / 16 MiB / 30 分钟，有界 LRU；
+- 命中直接回复缓存字节，仍调用 `StoreCardOrigin` 写入原图回执，`#查看原图` 不受影响；
+- `Stop()` 同时停止槽位与 PNG 缓存，不跨代泄漏。

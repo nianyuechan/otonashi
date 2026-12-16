@@ -20,7 +20,15 @@ var (
 	errDeerFriendsCorrupt = errors.New("deer friends record corrupt")
 	// errDeerFriendsStore separates a failed Get/Set from a missing key.
 	errDeerFriendsStore = errors.New("deer friends store unavailable")
+	// errDeerFriendsConflict reports that every compare-and-swap attempt lost;
+	// the caller surfaces it as "store unavailable" rather than silently
+	// dropping the change.
+	errDeerFriendsConflict = errors.New("deer friends update conflict")
 )
+
+// deerFriendsCASAttempts bounds the compare-and-swap retries for one owner's
+// list; the local lock only removes same-process contention.
+const deerFriendsCASAttempts = 16
 
 // deerFriendsRecord is one owner's authorization list. Trusted contains only
 // canonical user ids, never group cards or nicknames, so a rename cannot change
@@ -39,19 +47,23 @@ func deerEmptyFriends(ownerID int64) deerFriendsRecord {
 	return deerFriendsRecord{Version: deerFriendsVersion, Owner: ownerID, Trusted: []int64{}}
 }
 
-func deerLoadFriends(ctx context.Context, store sdk.KVStore, key string, ownerID int64) (deerFriendsRecord, bool, error) {
+// deerLoadFriends returns the decoded record, the raw bytes a compare-and-swap
+// must expect (nil only when the key is absent), whether the key exists, and an
+// error. A corrupt value keeps found=true and its raw bytes so callers refuse
+// to overwrite it while still being able to compare against it (AGENTS.md §2).
+func deerLoadFriends(ctx context.Context, store sdk.KVStore, key string, ownerID int64) (deerFriendsRecord, []byte, bool, error) {
 	raw, err := store.Get(ctx, key)
 	if errors.Is(err, sdk.ErrKeyNotFound) {
-		return deerEmptyFriends(ownerID), false, nil
+		return deerEmptyFriends(ownerID), nil, false, nil
 	}
 	if err != nil {
-		return deerFriendsRecord{}, false, fmt.Errorf("%w: %v", errDeerFriendsStore, err)
+		return deerFriendsRecord{}, nil, false, fmt.Errorf("%w: %v", errDeerFriendsStore, err)
 	}
 	record, err := deerParseFriends(raw, ownerID)
 	if err != nil {
-		return deerFriendsRecord{}, true, err
+		return deerFriendsRecord{}, raw, true, err
 	}
-	return record, true, nil
+	return record, raw, true, nil
 }
 
 func deerParseFriends(raw []byte, ownerID int64) (deerFriendsRecord, error) {
@@ -103,17 +115,17 @@ func deerParseFriends(raw []byte, ownerID int64) (deerFriendsRecord, error) {
 	return record, nil
 }
 
-func deerSaveFriends(ctx context.Context, store sdk.KVStore, key string, record deerFriendsRecord) error {
+// deerEncodeFriends normalizes the record into its canonical wire form. Writes
+// go through CompareAndSwap with the bytes read in the same attempt, so the
+// encode step must be deterministic.
+func deerEncodeFriends(record deerFriendsRecord) ([]byte, error) {
 	record.Version = deerFriendsVersion
 	sort.Slice(record.Trusted, func(left, right int) bool { return record.Trusted[left] < record.Trusted[right] })
 	raw, err := json.Marshal(record)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errDeerFriendsStore, err)
+		return nil, fmt.Errorf("%w: %v", errDeerFriendsStore, err)
 	}
-	if err := store.Set(ctx, key, raw, 0); err != nil {
-		return fmt.Errorf("%w: %v", errDeerFriendsStore, err)
-	}
-	return nil
+	return raw, nil
 }
 
 func deerFriendTrusted(record deerFriendsRecord, userID int64) bool {

@@ -195,3 +195,102 @@ func TestLoaderWaiterCancellation(t *testing.T) {
 	}
 	close(release)
 }
+
+// TestLoaderFlightOutlivesCanceledLeader proves the cache fill belongs to the
+// shared flight, not to the caller that started it: a leader that cancels must
+// neither fail a remaining waiter nor lose the result it was waiting for.
+func TestLoaderFlightOutlivesCanceledLeader(t *testing.T) {
+	store := newMemoryStore()
+	loader := NewLoader(store, time.Minute)
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leader := make(chan error, 1)
+	go func() {
+		_, err := loader.Load(leaderCtx, "orphan", func(context.Context) ([]byte, error) {
+			close(started)
+			<-release
+			return []byte("value"), nil
+		})
+		leader <- err
+	}()
+	<-started
+
+	type waiterResult struct {
+		data []byte
+		err  error
+	}
+	waited := make(chan waiterResult, 1)
+	go func() {
+		data, err := loader.Load(context.Background(), "orphan", func(context.Context) ([]byte, error) {
+			return nil, errors.New("waiter started its own load")
+		})
+		waited <- waiterResult{data: data, err: err}
+	}()
+	// Let the waiter join the flight before the leader leaves it.
+	time.Sleep(50 * time.Millisecond)
+
+	cancelLeader()
+	select {
+	case err := <-leader:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("leader error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("leader did not return after cancellation")
+	}
+	close(release)
+
+	select {
+	case got := <-waited:
+		if got.err != nil || string(got.data) != "value" {
+			t.Fatalf("waiter = %q, %v, want the shared result", got.data, got.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter did not receive the shared result")
+	}
+
+	// The flight, not the departed leader, must have filled the cache.
+	stored, err := store.Get(context.Background(), "orphan")
+	if err != nil || string(stored) != "value" {
+		t.Fatalf("cache after leader cancellation = %q, %v", stored, err)
+	}
+}
+
+// TestLoaderAbandonedFlightIsCancelled proves a flight with no waiters left
+// stops instead of touching the store after its owning plugin stopped.
+func TestLoaderAbandonedFlightIsCancelled(t *testing.T) {
+	store := newMemoryStore()
+	loader := NewLoader(store, time.Minute)
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := loader.Load(ctx, "abandoned", func(loadCtx context.Context) ([]byte, error) {
+			close(started)
+			<-loadCtx.Done()
+			close(cancelled)
+			return nil, loadCtx.Err()
+		})
+		done <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("abandoned flight kept running after its last waiter left")
+	}
+	if _, err := store.Get(context.Background(), "abandoned"); !errors.Is(err, sdk.ErrKeyNotFound) {
+		t.Fatalf("abandoned flight wrote the cache: %v", err)
+	}
+	<-done
+	loader.group.mu.Lock()
+	remaining := len(loader.group.calls)
+	loader.group.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("flight registry still holds %d calls", remaining)
+	}
+}

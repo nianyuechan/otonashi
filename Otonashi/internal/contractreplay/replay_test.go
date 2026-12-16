@@ -39,7 +39,7 @@ func TestManifestCaseCounts(t *testing.T) {
 	want := map[string]int{
 		"decoder-manifest.json":   6,
 		"b1-core-manifest.json":   16,
-		"b1-plugin-manifest.json": 15,
+		"b1-plugin-manifest.json": 30,
 	}
 	for name, expected := range want {
 		manifest, err := Load(filepath.Join("testdata", name))

@@ -14,7 +14,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"math"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -34,46 +33,22 @@ import (
 )
 
 const (
-	douyinPageTimeout         = 3500 * time.Millisecond
-	douyinPrimaryTimeout      = 2 * time.Second
-	douyinRaceTimeout         = 3500 * time.Millisecond
-	douyinHedgeDelay          = 350 * time.Millisecond
-	douyinShellRetryDelay     = 120 * time.Millisecond
-	douyinCoverTimeout        = 2500 * time.Millisecond
-	douyinVideoTimeout        = 5 * time.Minute
-	douyinMaxRedirects        = 8
-	douyinMetadataTimeout     = 20 * time.Second
-	douyinMetadataTTL         = 30 * time.Minute
-	douyinPageBytes           = 2 << 20
-	douyinImageBytes          = 5 << 20
-	douyinVideoBytes          = 50 << 20
-	douyinGalleryMax          = 9
-	douyinGalleryWorkers      = 3
-	douyinCardWidth           = pluginkit.DefaultCardWidth
-	douyinCoverWidth          = 678
-	douyinCoverDefault        = 381
-	douyinCoverMinHeight      = 260
-	douyinCoverMaxHeight      = 480
-	douyinCoverPortraitHeight = 440
-	douyinCoverTextGap        = -12
-	douyinPlainContentTop     = 44
-	douyinContentPaddingX     = 34.0
-	douyinContentWidth        = float64(douyinCardWidth) - 22 - 2*douyinContentPaddingX
-	douyinTitleFontSize       = 22.5
-	douyinTitleLineHeight     = 30.0
-	douyinTitleMaxLines       = 2
-	douyinPlainTitleLines     = 3
-	douyinMetaMarginTop       = 9.0
-	douyinMetaFontSize        = 12.0
-	douyinMetaLineHeight      = 19.0
-	douyinMetaRowGap          = 3.0
-	douyinMetaColumnGap       = 8.0
-	douyinMetaDotWidth        = 6.0
-	douyinStatsMarginTop      = 22.0
-	douyinStatsHeight         = 54.0
-	douyinFooterMarginTop     = 28.0
-	douyinFooterHeight        = 34.0
-	douyinBottomPadding       = 24.0
+	douyinPageTimeout     = 3500 * time.Millisecond
+	douyinPrimaryTimeout  = 2 * time.Second
+	douyinRaceTimeout     = 3500 * time.Millisecond
+	douyinHedgeDelay      = 350 * time.Millisecond
+	douyinShellRetryDelay = 120 * time.Millisecond
+	douyinCoverTimeout    = 2500 * time.Millisecond
+	douyinVideoTimeout    = 5 * time.Minute
+	douyinMaxRedirects    = 8
+	douyinMetadataTimeout = 20 * time.Second
+	douyinMetadataTTL     = 30 * time.Minute
+	douyinPageBytes       = 2 << 20
+	douyinImageBytes      = 5 << 20
+	douyinVideoBytes      = 50 << 20
+	douyinGalleryMax      = 9
+	douyinGalleryWorkers  = 3
+	douyinCardWidth       = pluginkit.DefaultCardWidth
 )
 
 const douyinReferer = "https://www.douyin.com/"
@@ -858,26 +833,25 @@ func cleanDouyinText(value string) string {
 	return strings.TrimSpace(value)
 }
 
+type douyinCardStat struct {
+	Value string
+	Label string
+}
+
+// douyinCardData feeds the glass poster template: the cover becomes a bounded
+// band above the header, the meta line becomes the header subtitle and the
+// four counters become the stat tiles.
 type douyinCardData struct {
 	Title       string
-	Author      string
-	Media       string
-	Music       string
-	Published   string
+	Subtitle    string
+	Stats       []douyinCardStat
 	Cover       template.URL
 	CoverHeight int
-	IsPortrait  bool
-	ContentTop  int
-	Likes       string
-	Comments    string
-	Favorites   string
-	Shares      string
-	ThemeClass  string
-	DesignCSS   template.CSS
-	ScrimCSS    template.CSS
-	BrandCSS    template.CSS
-	BrandFooter template.HTML
 	HasCover    bool
+}
+
+func (douyinCardData) PosterCSS() template.CSS {
+	return template.CSS(pluginkit.PosterGlassCSS)
 }
 
 func buildDouyinCardData(meta douyinMeta) douyinCardData {
@@ -889,100 +863,40 @@ func buildDouyinCardData(meta douyinMeta) douyinCardData {
 	if author == "" {
 		author = "抖音创作者"
 	}
-	published := ""
+	parts := []string{author, meta.DurationLabel()}
+	if music := strings.TrimSpace(meta.MusicTitle); music != "" {
+		parts = append(parts, "♪ "+music)
+	}
 	if meta.PublishTime != "" {
-		published = meta.PublishTime + " 发布"
+		parts = append(parts, meta.PublishTime+" 发布")
 	}
-	hasCover := strings.TrimSpace(meta.CoverURL) != ""
-	data := douyinCardData{
-		Title: title, Author: author, Media: meta.DurationLabel(), Music: meta.MusicTitle,
-		Published: published, Cover: template.URL(meta.CoverURL), CoverHeight: douyinCoverDefault,
-		HasCover: hasCover,
-		Likes:    formatCount(meta.Stats.Likes), Comments: formatCount(meta.Stats.Comments),
-		Favorites: formatCount(meta.Stats.Favorites), Shares: formatCount(meta.Stats.Shares),
-		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
-		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
-		ScrimCSS:    template.CSS(pluginkit.CoverScrimCSS()),
-		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+	return douyinCardData{
+		Title:    title,
+		Subtitle: strings.Join(parts, " · "),
+		Stats: []douyinCardStat{
+			{Value: formatCount(meta.Stats.Likes), Label: "点赞"},
+			{Value: formatCount(meta.Stats.Comments), Label: "评论"},
+			{Value: formatCount(meta.Stats.Favorites), Label: "收藏"},
+			{Value: formatCount(meta.Stats.Shares), Label: "分享"},
+		},
+		Cover:    template.URL(meta.CoverURL),
+		HasCover: strings.TrimSpace(meta.CoverURL) != "",
 	}
-	data.ContentTop = douyinContentTop(data, hasCover)
-	return data
 }
 
-// douyinCoverLayout is intentionally independent from the shared XHS/Miyoushe
-// media layout: this redesign uses the 678 px scrim frame and a taller contain
-// band for portrait covers, while the untouched cards keep their old geometry.
-func douyinCoverLayout(imgW, imgH int) (height int, portrait bool) {
-	if imgW <= 0 || imgH <= 0 {
-		return douyinCoverDefault, false
+func douyinCardHeight(data douyinCardData) int {
+	layout := glassLayout{
+		TitleLines:  glassTitleLines(data.Title),
+		HasSubtitle: data.Subtitle != "",
+		StatRows:    1,
 	}
-	if imgH > imgW {
-		return douyinCoverPortraitHeight, true
-	}
-	height = int(math.Round(float64(douyinCoverWidth) * float64(imgH) / float64(imgW)))
-	if height < douyinCoverMinHeight {
-		return douyinCoverMinHeight, false
-	}
-	if height > douyinCoverMaxHeight {
-		return douyinCoverMaxHeight, false
-	}
-	return height, false
-}
-
-func coverLayout(imgW, imgH int) (height int, portrait bool) {
-	return douyinCoverLayout(imgW, imgH)
-}
-
-func douyinContentTop(data douyinCardData, cover bool) int {
-	if !cover {
-		return douyinPlainContentTop
-	}
-	coverHeight := data.CoverHeight
-	if coverHeight <= 0 {
-		coverHeight = douyinCoverDefault
-	}
-	return coverHeight + douyinCoverTextGap
-}
-
-func douyinMetaRowCount(data douyinCardData) int {
-	widths := []float64{
-		biliTextWidth(data.Author, douyinMetaFontSize),
-		douyinMetaDotWidth,
-		biliTextWidth(data.Media, douyinMetaFontSize),
-	}
-	if strings.TrimSpace(data.Music) != "" {
-		widths = append(widths, douyinMetaDotWidth,
-			biliTextWidth("♪ "+data.Music, douyinMetaFontSize))
-	}
-	if strings.TrimSpace(data.Published) != "" {
-		widths = append(widths, douyinMetaDotWidth,
-			biliTextWidth(data.Published, douyinMetaFontSize))
-	}
-	return mediaMetaRowCount(widths, douyinContentWidth, douyinMetaColumnGap)
-}
-
-func douyinCardHeight(data douyinCardData, cover bool) int {
-	maxLines := douyinTitleMaxLines
-	if !cover {
-		maxLines = douyinPlainTitleLines
-	}
-	titleLines := biliWrappedLines(data.Title, douyinTitleFontSize, douyinContentWidth, maxLines)
-	metaRows := douyinMetaRowCount(data)
-	contentTop := float64(douyinPlainContentTop)
-	if cover {
-		coverHeight := data.CoverHeight
-		if coverHeight <= 0 {
-			coverHeight = douyinCoverDefault
+	if data.HasCover {
+		layout.CoverBand = data.CoverHeight
+		if layout.CoverBand <= 0 {
+			layout.CoverBand = int(glassCoverBandDefault)
 		}
-		contentTop = float64(coverHeight) + douyinCoverTextGap
 	}
-	height := 22 + contentTop +
-		float64(titleLines)*douyinTitleLineHeight +
-		douyinMetaMarginTop + float64(metaRows)*douyinMetaLineHeight + float64(metaRows-1)*douyinMetaRowGap +
-		douyinStatsMarginTop + douyinStatsHeight +
-		douyinFooterMarginTop + douyinFooterHeight + douyinBottomPadding
-	return int(math.Ceil(height))
+	return layout.Height()
 }
 
 func (p *plugin) douyinCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
@@ -990,11 +904,11 @@ func (p *plugin) douyinCardRenderer(renderer sdk.Renderer, height int) (*plugink
 		return nil, sdk.ErrRenderUnavailable
 	}
 	if height <= 0 {
-		height = douyinCardHeight(douyinCardData{}, false)
+		height = douyinCardHeight(douyinCardData{})
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.douyinTemplate, pluginkit.CardOptions{
-		Width: douyinCardWidth, Height: height,
-		Timeout: 12 * time.Second, WaitUntil: "load", WaitSelector: "#ready",
+		Width: douyinCardWidth, Height: height, DeviceScaleFactor: 2,
+		Timeout: 12 * time.Second, WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready",
 	})
 }
 
@@ -1004,30 +918,26 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
-	key := fmt.Sprintf("rconsole:douyin:card:v7:%d:%s", account, meta.AwemeID)
+	key := fmt.Sprintf("rconsole:douyin:card:v11:%d:%s", account, meta.AwemeID)
 	coverFailed := false
 	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
 		rendered.Store(true)
-		hasCover := data.HasCover
-		if hasCover {
+		if data.HasCover {
 			coverCtx, cancel := context.WithTimeout(loadCtx, douyinCoverTimeout)
 			uri, imageWidth, imageHeight, coverErr := p.douyinCoverDataURI(coverCtx, string(data.Cover), douyinCardWidth)
 			cancel()
 			if coverErr != nil {
 				coverFailed = true
-				hasCover = false
 				data.HasCover = false
 				data.Cover = ""
-				data.ContentTop = douyinContentTop(data, false)
 				p.logger.Warn("rconsole Douyin cover failed", "account", account, "aweme", meta.AwemeID, "error", coverErr)
 			} else {
 				data.Cover = template.URL(uri)
-				data.CoverHeight, data.IsPortrait = coverLayout(imageWidth, imageHeight)
-				data.ContentTop = douyinContentTop(data, true)
+				data.CoverHeight = glassCoverBandHeight(imageWidth, imageHeight)
 			}
 		}
-		card, cardErr := p.douyinCardRenderer(renderer, douyinCardHeight(data, hasCover))
+		card, cardErr := p.douyinCardRenderer(renderer, douyinCardHeight(data))
 		if cardErr != nil {
 			return nil, cardErr
 		}
@@ -1246,22 +1156,13 @@ type douyinPrefetch struct {
 // derives from the plugin context, not the event handler context: the handler
 // returns as soon as the card is sent, while media must keep downloading.
 func (p *plugin) startDouyinPrefetch(parent context.Context, meta douyinMeta) *douyinPrefetch {
-	base := parent
-	p.startMu.Lock()
-	pluginCtx := p.ctx
-	p.startMu.Unlock()
-	if pluginCtx != nil {
-		base = pluginCtx
-	} else if parent != nil {
-		base = context.WithoutCancel(parent)
-	} else {
-		base = context.Background()
-	}
+	base, gen := p.prefetchGeneration(parent)
 	prefetchCtx, cancel := context.WithTimeout(base, douyinVideoTimeout)
 	prefetch := &douyinPrefetch{done: make(chan struct{}), cancel: cancel}
-	p.workers.Add(1)
 	go func() {
-		defer p.workers.Done()
+		if gen != nil {
+			defer gen.wg.Done()
+		}
 		defer cancel()
 		defer close(prefetch.done)
 		if p.douyin == nil {

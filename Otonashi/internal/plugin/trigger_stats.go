@@ -29,6 +29,12 @@ const (
 	// defaultMaxPendingBuckets bounds unscheduled deltas when the backend stays
 	// unavailable for a long time.
 	defaultMaxPendingBuckets = 4096
+	// defaultMaxPersistedBuckets bounds the in-memory persisted read cache. It
+	// only limits memory: evicted entries reload from the KV store on demand.
+	defaultMaxPersistedBuckets = 1024
+	// persistedPinnedKey is the global cumulative bucket; the eviction policy
+	// keeps it in the read cache ahead of historical day/month/group buckets.
+	persistedPinnedKey = "global:total"
 	// maxTriggerFlushAttempts bounds the CAS retry loop of one bucket.
 	maxTriggerFlushAttempts = 8
 	// triggerDayBucketTTL keeps 90 days of daily buckets, matching the range
@@ -102,16 +108,20 @@ type TriggerStatsOptions struct {
 	MaxEntriesPerBucket int
 	// MaxPendingBuckets bounds unscheduled deltas. Zero uses the default.
 	MaxPendingBuckets int
+	// MaxPersistedBuckets bounds the in-memory persisted read cache. Zero
+	// uses the default; eviction never touches the KV store.
+	MaxPersistedBuckets int
 }
 
 // TriggerStats aggregates dispatch outcomes in memory and merges them into the
 // scoped KV store with SetNX/CompareAndSwap. The hot path never touches disk.
 type TriggerStats struct {
-	kvs        sdk.KVStore
-	now        func() time.Time
-	logger     *slog.Logger
-	maxEntries int
-	maxPending int
+	kvs          sdk.KVStore
+	now          func() time.Time
+	logger       *slog.Logger
+	maxEntries   int
+	maxPending   int
+	maxPersisted int
 
 	// flushMu serializes whole flushes so a periodic sweep, a plugin task and
 	// the shutdown flush never re-send the same delta.
@@ -119,9 +129,15 @@ type TriggerStats struct {
 
 	mu        sync.Mutex
 	pending   map[string]map[string]uint64
+	flushing  map[string]map[string]uint64
 	persisted map[string]map[string]uint64
-	summary   TriggerSummary
-	seeded    bool
+	// persistedOrder records persisted insertion order for FIFO eviction.
+	persistedOrder []string
+	// persistEpoch increments on every persisted cache publication so an
+	// in-flight cold read cannot overwrite a newer snapshot.
+	persistEpoch uint64
+	summary      TriggerSummary
+	seeded       bool
 	// Diagnostic counters for the guard rails. They are deliberately not part
 	// of the status payload: they describe internal pressure, not user activity.
 	overflow       uint64
@@ -147,10 +163,16 @@ func NewTriggerStats(options TriggerStatsOptions) *TriggerStats {
 	if maxPending <= 0 {
 		maxPending = defaultMaxPendingBuckets
 	}
+	maxPersisted := options.MaxPersistedBuckets
+	if maxPersisted <= 0 {
+		maxPersisted = defaultMaxPersistedBuckets
+	}
 	stats := &TriggerStats{
 		now: now, logger: logger, maxEntries: maxEntries, maxPending: maxPending,
-		pending: make(map[string]map[string]uint64), persisted: make(map[string]map[string]uint64),
-		summary: TriggerSummary{Plugins: make(map[string]uint64)},
+		maxPersisted: maxPersisted,
+		pending:      make(map[string]map[string]uint64), flushing: make(map[string]map[string]uint64),
+		persisted: make(map[string]map[string]uint64),
+		summary:   TriggerSummary{Plugins: make(map[string]uint64)},
 	}
 	if options.Store != nil {
 		stats.kvs = options.Store.Scope(TriggerStatsNamespace)
@@ -203,12 +225,29 @@ func (s *TriggerStats) Record(accountID, groupID int64, pluginID, ruleID string,
 	s.mu.Unlock()
 }
 
+// dirtyBucketCountLocked returns the number of distinct buckets that carry
+// unflushed state across pending and flushing. In the steady state (flushing
+// empty) it is O(1). It requires s.mu held.
+func (s *TriggerStats) dirtyBucketCountLocked() int {
+	if len(s.flushing) == 0 {
+		return len(s.pending)
+	}
+	total := len(s.pending)
+	for key := range s.flushing {
+		if _, inPending := s.pending[key]; !inPending {
+			total++
+		}
+	}
+	return total
+}
+
 // incrementLocked adds one count for entry and enforces both guard rails. It
 // requires s.mu held.
 func (s *TriggerStats) incrementLocked(key, entry string) {
 	bucket, ok := s.pending[key]
 	if !ok {
-		if len(s.pending) >= s.maxPending {
+		_, inFlushing := s.flushing[key]
+		if !inFlushing && s.dirtyBucketCountLocked() >= s.maxPending {
 			s.droppedBuckets++
 			return
 		}
@@ -235,7 +274,8 @@ func (s *TriggerStats) Seed(ctx context.Context) error {
 	}
 	s.seeded = true
 	s.mu.Unlock()
-	raw, err := s.kvs.Get(ctx, globalBucketKey(TriggerWindowTotal, s.now()))
+	key := globalBucketKey(TriggerWindowTotal, s.now())
+	raw, err := s.kvs.Get(ctx, key)
 	if errors.Is(err, sdk.ErrKeyNotFound) {
 		return nil
 	}
@@ -258,7 +298,7 @@ func (s *TriggerStats) Seed(ctx context.Context) error {
 		}
 	}
 	s.mu.Lock()
-	s.persisted[globalBucketKey(TriggerWindowTotal, s.now())] = counts
+	s.cachePersistedLocked(key, counts)
 	s.summary.Triggered += total
 	for pluginID, count := range plugins {
 		s.summary.Plugins[pluginID] += count
@@ -282,7 +322,17 @@ func (s *TriggerStats) Flush(ctx context.Context) error {
 	}
 	batch := s.pending
 	s.pending = make(map[string]map[string]uint64, len(batch))
+	// Mirror the extracted delta into flushing (a separate map sharing the
+	// immutable per-key delta maps) so Bucket() keeps seeing persisted +
+	// flushing + pending with no gap while CAS is in flight.
+	s.flushing = make(map[string]map[string]uint64, len(batch))
+	for key, delta := range batch {
+		if len(delta) > 0 {
+			s.flushing[key] = delta
+		}
+	}
 	s.mu.Unlock()
+	defer s.flushLeftovers()
 
 	keys := make([]string, 0, len(batch))
 	for key, delta := range batch {
@@ -310,17 +360,120 @@ func (s *TriggerStats) Flush(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// requeue returns an unflushed delta to pending so the next flush retries it.
+// requeue returns an unflushed delta to pending so the next flush retries it,
+// dropping it from the flushing shadow in the same critical section so the
+// count moves from flushing to pending without a visible gap.
 func (s *TriggerStats) requeue(key string, delta map[string]uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.flushing, key)
+	s.mergePendingLocked(key, delta)
+}
+
+func (s *TriggerStats) mergePendingLocked(key string, delta map[string]uint64) {
+	if len(delta) == 0 {
+		return
+	}
 	bucket, ok := s.pending[key]
 	if !ok {
-		bucket = make(map[string]uint64, len(delta))
+		if s.dirtyBucketCountLocked() >= s.maxPending {
+			s.droppedBuckets++
+			return
+		}
+		hasNonZero := false
+		for _, count := range delta {
+			if count > 0 {
+				hasNonZero = true
+				break
+			}
+		}
+		if !hasNonZero {
+			return
+		}
+		capacity := len(delta)
+		if capacity > s.maxEntries {
+			capacity = s.maxEntries
+		}
+		bucket = make(map[string]uint64, capacity)
 		s.pending[key] = bucket
 	}
+	entries := make([]string, 0, len(delta))
 	for entry, count := range delta {
+		if count == 0 {
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	sort.Strings(entries)
+	for _, entry := range entries {
+		count := delta[entry]
+		if _, exists := bucket[entry]; !exists && len(bucket) >= s.maxEntries {
+			s.overflow++
+			continue
+		}
 		bucket[entry] += count
+	}
+}
+
+// flushLeftovers is the Flush defer: any delta still marked as flushing
+// (for example a path that returned before flushBucket/requeue ran) goes back
+// to pending so no count is lost, and the shadow is left empty.
+func (s *TriggerStats) flushLeftovers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, delta := range s.flushing {
+		// Delete from flushing before merging so the union capacity check in
+		// mergePendingLocked does not double-count this bucket.
+		delete(s.flushing, key)
+		s.mergePendingLocked(key, delta)
+	}
+	s.flushing = make(map[string]map[string]uint64)
+}
+
+// liveCountsLocked merges persisted + flushing + pending for one key. It
+// requires s.mu held.
+func (s *TriggerStats) liveCountsLocked(key string) map[string]uint64 {
+	merged := mergeTriggerCounts(s.persisted[key], s.flushing[key], 0, nil)
+	return mergeTriggerCounts(merged, s.pending[key], 0, nil)
+}
+
+// cachePersistedLocked stores one bucket in the bounded read cache and bumps
+// persistEpoch so an in-flight cold read cannot clobber it with an older KV
+// snapshot. It never touches the KV store and requires s.mu held.
+func (s *TriggerStats) cachePersistedLocked(key string, counts map[string]uint64) {
+	if _, exists := s.persisted[key]; !exists {
+		s.persistedOrder = append(s.persistedOrder, key)
+	}
+	s.persisted[key] = counts
+	s.persistEpoch++
+	s.evictPersistedLocked()
+}
+
+// evictPersistedLocked enforces MaxPersistedBuckets in insertion order. The
+// global cumulative bucket is pinned and buckets with an in-flight flush are
+// skipped; every other cached bucket is evictable. Eviction only drops the
+// in-memory entry: KV rows are never deleted and reload on the next query.
+// Requires s.mu held.
+func (s *TriggerStats) evictPersistedLocked() {
+	for len(s.persisted) > s.maxPersisted && len(s.persistedOrder) > 0 {
+		victim := -1
+		for index, key := range s.persistedOrder {
+			if key == persistedPinnedKey {
+				continue
+			}
+			if _, flushing := s.flushing[key]; flushing {
+				continue
+			}
+			victim = index
+			break
+		}
+		if victim < 0 {
+			// Everything is pinned or flushing; drop the oldest to stay bounded.
+			victim = 0
+		}
+		key := s.persistedOrder[victim]
+		s.persistedOrder = append(s.persistedOrder[:victim], s.persistedOrder[victim+1:]...)
+		delete(s.persisted, key)
 	}
 }
 
@@ -350,6 +503,14 @@ func (s *TriggerStats) flushBucket(ctx context.Context, key string, delta map[st
 				return err
 			}
 		}
+		// Publish the KV baseline to the read cache while the flush is in
+		// flight: Bucket() then sees baseline + flushing delta instead of
+		// dipping during the CAS window on a bucket that was never cached.
+		s.mu.Lock()
+		if _, cached := s.persisted[key]; !cached {
+			s.cachePersistedLocked(key, current)
+		}
+		s.mu.Unlock()
 		merged := mergeTriggerCounts(current, delta, s.maxEntries, func() {
 			s.mu.Lock()
 			s.overflow++
@@ -377,15 +538,17 @@ func (s *TriggerStats) flushBucket(ctx context.Context, key string, delta map[st
 			}
 		}
 		s.mu.Lock()
-		s.persisted[key] = merged
+		s.cachePersistedLocked(key, merged)
+		delete(s.flushing, key)
 		s.mu.Unlock()
 		return nil
 	}
 	return fmt.Errorf("compare-and-swap retries exhausted")
 }
 
-// Bucket returns the merged (persisted + pending) entries of one bucket sorted
-// by count desc, then plugin id and rule id. groupID==0 reads the global scope.
+// Bucket returns the merged (persisted + flushing + pending) entries of one
+// bucket sorted by count desc, then plugin id and rule id. groupID==0 reads
+// the global scope.
 func (s *TriggerStats) Bucket(ctx context.Context, window TriggerWindow, accountID, groupID int64) ([]TriggerCount, error) {
 	if s == nil {
 		return nil, nil
@@ -397,13 +560,19 @@ func (s *TriggerStats) Bucket(ctx context.Context, window TriggerWindow, account
 func (s *TriggerStats) bucketCounts(ctx context.Context, key string) ([]TriggerCount, error) {
 	s.mu.Lock()
 	cached, cachedOK := s.persisted[key]
-	merged := mergeTriggerCounts(cached, s.pending[key], 0, nil)
+	epoch := s.persistEpoch
+	merged := mergeTriggerCounts(cached, s.flushing[key], 0, nil)
+	merged = mergeTriggerCounts(merged, s.pending[key], 0, nil)
 	s.mu.Unlock()
 	if !cachedOK && s.kvs != nil {
 		raw, err := s.kvs.Get(ctx, key)
 		switch {
 		case errors.Is(err, sdk.ErrKeyNotFound):
-			// Absent bucket is an empty result, not an error.
+			// Absent bucket is an empty result, not an error. Recompute from the
+			// live memory state in case a flush or record moved while we read.
+			s.mu.Lock()
+			merged = s.liveCountsLocked(key)
+			s.mu.Unlock()
 		case err != nil:
 			return nil, err
 		default:
@@ -415,8 +584,29 @@ func (s *TriggerStats) bucketCounts(ctx context.Context, key string) ([]TriggerC
 				return nil, decodeErr
 			}
 			s.mu.Lock()
-			s.persisted[key] = persisted
-			merged = mergeTriggerCounts(persisted, s.pending[key], 0, nil)
+			if _, newer := s.persisted[key]; newer {
+				// A cached baseline already exists (published by a flush or a
+				// sibling reader while this cold read was in flight): answer from
+				// the live merged view and never overwrite it with the older KV
+				// snapshot we just read.
+				merged = s.liveCountsLocked(key)
+			} else if s.persistEpoch != epoch {
+				// The global cache epoch moved while this read was in flight (for
+				// example another bucket finished flushing, or this bucket was
+				// flushed then evicted). Do not poison the read cache with a
+				// potentially stale snapshot, but keep the KV baseline we just
+				// read and merge live flushing/pending deltas on top of it so a
+				// cold read never drops the stored baseline in favor of the
+				// in-flight flushing delta alone.
+				merged = mergeTriggerCounts(persisted, s.flushing[key], 0, nil)
+				merged = mergeTriggerCounts(merged, s.pending[key], 0, nil)
+			} else {
+				// No cached baseline exists and the epoch did not move, so this
+				// bucket cannot have committed a newer value while we read. Cache
+				// the baseline and answer from the live merged view.
+				s.cachePersistedLocked(key, persisted)
+				merged = s.liveCountsLocked(key)
+			}
 			s.mu.Unlock()
 		}
 	}

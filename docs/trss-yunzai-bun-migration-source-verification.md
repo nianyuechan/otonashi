@@ -1,7 +1,7 @@
 # TRSS-Yunzai Bun 迁移评估：外部来源与事实核对
 
 核对日期：2026-11-13  
-核对对象：[trss-yunzai-bun-migration-assessment.md](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/outputs/trss-yunzai-bun-migration-assessment.md)  
+核对对象：[trss-yunzai-bun-migration-assessment.md](file:///[workspace]/2026-11-12/bun-migration/outputs/trss-yunzai-bun-migration-assessment.md)
 本机运行时：`bun --version` 返回 **1.4.2**；Hummus 对照复现时 Node.js 为 **v24.10.0**。  
 核对范围：19 条外部来源、Bun 1.4.x 官方发布说明、指定本地实测记录及 Hummus 安装状态。只核对，不重写原评估。
 
@@ -10,7 +10,7 @@
 - 原报告列出的 **19 条来源均真实存在且可以打开**，没有链接失效。按“来源是否支持报告对它的具体表述”判定：**16 条成立，3 条表述偏差，0 条链接失效，0 条与结论无关**。
 - 三处表述偏差分别是：[cite:1] 当前官方兼容页未列 `process.execve`；[cite:8] 的原始环境是 Linux aarch64 / Bun 1.4.4，不是 Windows / Bun 1.4.2；[cite:15] 的 issue 本身没有提到 `bun pm migrate`，且 Bun 1.4.4 已发布相对 `link:` 子项支持，不能继续把整个 issue 概括成该子项尚未支持。
 - 官方 1.4.x 发布说明共五版：1.4.0、1.4.1、1.4.2、1.4.3、1.4.4。[cite:20] 本机 1.4.2 不是该系列最新版；**1.4.2 发布说明对本任务五项专题均未提及**。1.4.4 的相对 `link:` 支持不能倒推到 1.4.2；1.4.0–1.4.3 的 N-API/V8 改进是具体范围扩展，不等于完整 V8 C++ 兼容；五版均没有 Puppeteer 在 Bun 上的启动或长期稳定性保证。
-- [work](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work) 中找到了覆盖所述项目的探针脚本，Sharp 与 LevelDB 另有产物；但**没有找到当时运行的完整命令、stdout/stderr、退出码或结果日志**。因此，“有可复现脚本”不等于“当时 Bun 运行成功已有可审计记录”。缺少执行结果的项目，其“实测通过”仅为报告陈述。
+- [work](file:///[workspace]/2026-11-12/bun-migration/work) 中找到了覆盖所述项目的探针脚本，Sharp 与 LevelDB 另有产物；但**没有找到当时运行的完整命令、stdout/stderr、退出码或结果日志**。因此，“有可复现脚本”不等于“当时 Bun 运行成功已有可审计记录”。缺少执行结果的项目，其“实测通过”仅为报告陈述。
 - Hummus 的包文件存在，但声明的 `binding/hummus.node` 确实不存在。使用现有探针只读复现后，Node.js 24.10.0 与 Bun 1.4.2 均因该文件缺失而加载失败，和原报告一致；这不是 Bun 独有故障。
 
 ## 判定口径与方法
@@ -79,47 +79,47 @@
 | 专题 | 官方发布说明中的查证事实 | 核对结论 |
 |---|---|---|
 | PM2 与顶层 await（#19942） | 五版发布说明均未声明修复 PM2 + 顶层 await 或引用 #19942。1.4.0 有其他 `await` / Worker 改进，不能归成 PM2 修复。#19942 当前仍开放，原始版本为 1.2.14。[cite:18][cite:21][cite:22][cite:23][cite:24][cite:25] | **1.4.x 未提及，1.4.2 也无官方修复依据。** 报告保留 PM2 风险、绕过 PM2 先做试验的谨慎结论与现有证据一致；本核对没有实际启动 PM2。 |
-| `file:` URL query（#46900） | 五版均未声明此修复。#46900 创建于 2026-10-25，晚于最后一版 1.4.4 的 2026-10-22；原始环境为 Linux aarch64 / Bun 1.4.4，仍开放。[cite:8][cite:20][cite:25] | **未提及，也没有官方修复声明。** 不能把该 Linux / 1.4.4 issue 直接当作 Windows / 1.4.2 实测；Windows 行为需要本地结果，而现有 [work](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work) 没有保存该次输出。 |
+| `file:` URL query（#46900） | 五版均未声明此修复。#46900 创建于 2026-10-25，晚于最后一版 1.4.4 的 2026-10-22；原始环境为 Linux aarch64 / Bun 1.4.4，仍开放。[cite:8][cite:20][cite:25] | **未提及，也没有官方修复声明。** 不能把该 Linux / 1.4.4 issue 直接当作 Windows / 1.4.2 实测；Windows 行为需要本地结果，而现有 [work](file:///[workspace]/2026-11-12/bun-migration/work) 没有保存该次输出。 |
 | 相对 `link:` 与 migrate（#23026） | 1.4.4 新增“`link:` supports paths”，原文：“`link:./dir` symlinks a directory into `node_modules`”，路径相对声明它的 `package.json`。[cite:25] #40025 本身为 CLOSED、未直接合并，但被纳入 2026-10-14 已 MERGED 的 #44968；#40025 明确描述 path-style `link:`，并写有 pnpm lockfile 中 `link:` target 的迁移。[cite:26][cite:27] 项目所用的无前缀 `link:lib/modules/*` 对应 #40025 所述 `link:lib/x` 形式；官方博客直接展示的是 `./` / `../`，本核对没有实测无前缀形式。发布说明没有点名 `bun pm migrate` 命令。#23026 还包含 non-existent workspaces，仍开放。 | **1.4.4 已明确支持相对 `link:` 子项；1.4.2 没有这项发布依据。** “整个 #23026 仍开放”不等于“相对 link 在所有 1.4.x 都不支持”。PR 的 pnpm 迁移说明也不等于本项目 `bun pm migrate` 已实测通过。 |
 | V8 C++ API / N-API（#4290） | 1.4.0 明确写入 Node-API version 10；Datadog 段落明确实现 `nan ObjectWrap` 模板模式及 pprof 预编译所需的 89 个 V8/Node symbols，同时另一项仍写“V8 C++ APIs Bun doesn't yet support (currently better-sqlite3)”。[cite:21] 1.4.1 修复多项 N-API finalizer 崩溃和 `better-sqlite3@13` 加载；1.4.3 修复 N-API 清理与 `v8::Function::GetScriptOrigin()` 等具体调用。[cite:22][cite:24] 1.4.2、1.4.4 未提及本专题；#4290 仍开放。[cite:19][cite:23][cite:25] | **支持范围在扩大，但不是完整 V8 C++ 兼容。** 不能把 N-API 与 V8 C++ API 混为一谈，也不能仅凭 Hummus 使用 `node::ObjectWrap` 就判定它不受支持；Hummus 的完整符号需求和重建后行为仍未验证。报告的“高风险、不能默认兼容”可以保留为风险判断，不能写成已证明不兼容。 |
-| Puppeteer 启动与长期稳定性 | 五版均没有 Puppeteer 在 Bun 上的启动或长期稳定性声明。1.4.0 的 Puppeteer 字样用于“`Bun.WebView` without Puppeteer or Playwright”；同页的 Playwright 支持不是 Puppeteer 证据。[cite:21] 1.4.3 的 `puppeteer/puppeteer` 只出现在 `bun check` 的仓库类型检查统计中，不是运行时验收。[cite:24] Puppeteer 安装页给出 Bun 安装命令；所读取的[系统要求](https://pptr.dev/guides/system-requirements)页面标记为 Version 23.11.1，列出 Node 18+，未给 Bun 运行时保证。[cite:3][cite:28] #15683 仍开放。[cite:10] | **没有官方启动或长期稳定性保证。** 安装命令不等于 Bun 运行时验收；该 23.11.1 要求页也不能用来否定项目的 24.43.0。[runtime-probe](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe) 中没有 Puppeteer launch/connect/screenshot 或长时间运行探针，和报告“未做启动验收”一致。 |
+| Puppeteer 启动与长期稳定性 | 五版均没有 Puppeteer 在 Bun 上的启动或长期稳定性声明。1.4.0 的 Puppeteer 字样用于“`Bun.WebView` without Puppeteer or Playwright”；同页的 Playwright 支持不是 Puppeteer 证据。[cite:21] 1.4.3 的 `puppeteer/puppeteer` 只出现在 `bun check` 的仓库类型检查统计中，不是运行时验收。[cite:24] Puppeteer 安装页给出 Bun 安装命令；所读取的[系统要求](https://pptr.dev/guides/system-requirements)页面标记为 Version 23.11.1，列出 Node 18+，未给 Bun 运行时保证。[cite:3][cite:28] #15683 仍开放。[cite:10] | **没有官方启动或长期稳定性保证。** 安装命令不等于 Bun 运行时验收；该 23.11.1 要求页也不能用来否定项目的 24.43.0。[runtime-probe](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe) 中没有 Puppeteer launch/connect/screenshot 或长时间运行探针，和报告“未做启动验收”一致。 |
 
 **总边界：官方发布说明未提及，不等于问题不存在；issue 仍开放，也不等于其每个子项在所有版本都未修复。版本号、平台、具体 API 和实际运行结果必须分别对应。**
 
 ## 本地“实测通过”记录核对
 
-本地目录：[work](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work)、[runtime-probe](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe)。
+本地目录：[work](file:///[workspace]/2026-11-12/bun-migration/work)、[runtime-probe](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe)。
 
 截至核对时，目录中未找到保存当时完整命令、stdout/stderr、退出码或运行时结果的日志。下表把“脚本/产物存在”与“成功结果已留存”分开判定；本次没有重跑这些项目。
 
 | 报告所述项目 | 留存材料与覆盖范围 | 对“实测通过”的核对结论 |
 |---|---|---|
-| `level` / `classic-level` | [native-probe.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/native-probe.js#L14-L22) 包含 open、put/get、iterator、close；另有 [leveldb](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/leveldb) 数据文件。脚本按 `level-pnpm` 分支读取实际 `.pnpm` 包路径。 | **有复现脚本和数据库产物；无留存执行结果。** 产物不记录运行时，不能独立证明由 Bun 1.4.2 生成；“全部通过”仅为报告陈述。 |
-| `@karinjs/sqlite3` | [native-probe.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/native-probe.js#L23-L33) 包含 `:memory:` 打开、`SELECT 42 AS value` 和 close。 | **有复现脚本；无留存执行结果。** 内存数据库没有持久产物，“返回 42 并通过”仅为报告陈述。 |
-| `sharp@0.33.5` | [native-probe.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/native-probe.js#L34-L42) 包含 PNG 写入和 metadata 读取；存在 [sharp33-pnpm-output.png](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/sharp33-pnpm-output.png)，91 字节，时间为 2026-11-12 22:23:12。 | **有复现脚本和 PNG 产物；无留存执行结果。** PNG 本身不记录生成运行时，Bun 写入成功及 metadata 结果仅为报告陈述。 |
-| `sharp@0.34.5` | 同一脚本分支；存在 [sharp34-pnpm-output.png](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/sharp34-pnpm-output.png)，91 字节，时间为 2026-11-12 22:23:41。 | **有复现脚本和 PNG 产物；无留存执行结果。** 不能仅凭 PNG 归因于 Bun；成功结论仅为报告陈述。 |
-| `bufferutil` | [native-probe.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/native-probe.js#L46-L53) 包含 mask/unmask 和结果数组输出。 | **有复现脚本；无留存执行结果。** “mask/unmask 通过”仅为报告陈述。 |
-| 相对路径 + query 热重载 | [probe.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/probe.js#L4-L5) 与 [counter.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/counter.js#L1) 检查两个相对 query 是否形成不同模块实例。 | **有复现脚本；无留存执行结果。** 该脚本只覆盖动态 import 的缓存语义，不是 chokidar“文件变更 → 插件重载”全链验收；“通过”仅为报告陈述。 |
-| `package.json#imports` | [package.json](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/package.json#L1-L6) 定义 `#probe`，[probe.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/probe.js#L27) 导入它，[alias.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/alias.js#L1) 提供返回值。 | **有复现脚本；无留存执行结果。** “解析通过”仅为报告陈述。 |
-| `createRequire` | [probe.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/probe.js#L1-L3) 创建 require，并在[第 26 行](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/probe.js#L26)检查 `require.resolve("./alias.js")`。 | **有复现脚本；无留存执行结果。** “解析通过”仅为报告陈述。 |
+| `level` / `classic-level` | [native-probe.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/native-probe.js#L14-L22) 包含 open、put/get、iterator、close；另有 [leveldb](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/leveldb) 数据文件。脚本按 `level-pnpm` 分支读取实际 `.pnpm` 包路径。 | **有复现脚本和数据库产物；无留存执行结果。** 产物不记录运行时，不能独立证明由 Bun 1.4.2 生成；“全部通过”仅为报告陈述。 |
+| `@karinjs/sqlite3` | [native-probe.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/native-probe.js#L23-L33) 包含 `:memory:` 打开、`SELECT 42 AS value` 和 close。 | **有复现脚本；无留存执行结果。** 内存数据库没有持久产物，“返回 42 并通过”仅为报告陈述。 |
+| `sharp@0.33.5` | [native-probe.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/native-probe.js#L34-L42) 包含 PNG 写入和 metadata 读取；存在 [sharp33-pnpm-output.png](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/sharp33-pnpm-output.png)，91 字节，时间为 2026-11-12 22:23:12。 | **有复现脚本和 PNG 产物；无留存执行结果。** PNG 本身不记录生成运行时，Bun 写入成功及 metadata 结果仅为报告陈述。 |
+| `sharp@0.34.5` | 同一脚本分支；存在 [sharp34-pnpm-output.png](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/sharp34-pnpm-output.png)，91 字节，时间为 2026-11-12 22:23:41。 | **有复现脚本和 PNG 产物；无留存执行结果。** 不能仅凭 PNG 归因于 Bun；成功结论仅为报告陈述。 |
+| `bufferutil` | [native-probe.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/native-probe.js#L46-L53) 包含 mask/unmask 和结果数组输出。 | **有复现脚本；无留存执行结果。** “mask/unmask 通过”仅为报告陈述。 |
+| 相对路径 + query 热重载 | [probe.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/probe.js#L4-L5) 与 [counter.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/counter.js#L1) 检查两个相对 query 是否形成不同模块实例。 | **有复现脚本；无留存执行结果。** 该脚本只覆盖动态 import 的缓存语义，不是 chokidar“文件变更 → 插件重载”全链验收；“通过”仅为报告陈述。 |
+| `package.json#imports` | [package.json](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/package.json#L1-L6) 定义 `#probe`，[probe.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/probe.js#L27) 导入它，[alias.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/alias.js#L1) 提供返回值。 | **有复现脚本；无留存执行结果。** “解析通过”仅为报告陈述。 |
+| `createRequire` | [probe.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/probe.js#L1-L3) 创建 require，并在[第 26 行](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/probe.js#L26)检查 `require.resolve("./alias.js")`。 | **有复现脚本；无留存执行结果。** “解析通过”仅为报告陈述。 |
 
-补充边界：[v8-probe.js](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/v8-probe.js) 与 [v8-node.bin](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/runtime-probe/v8-node.bin) 也存在，但同样没有保存 Bun 反序列化时的错误输出。本次未把该报告陈述当作已独立复现事实。
+补充边界：[v8-probe.js](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/v8-probe.js) 与 [v8-node.bin](file:///[workspace]/2026-11-12/bun-migration/work/runtime-probe/v8-node.bin) 也存在，但同样没有保存 Bun 反序列化时的错误输出。本次未把该报告陈述当作已独立复现事实。
 
-[pnpm-migration-probe](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/pnpm-migration-probe) 留有复制的清单与 lock；当前 [package.json](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/bun-migration/work/pnpm-migration-probe/package.json#L29-L35) 的四个本地依赖已是 `file:` 形式，与报告所述“后续改 file”阶段相符。但目录中没有 `bun.lock`、迁移命令输出或退出码记录，本次也未复跑；因此 E4 的初次 `link:` 失败及改 `file:` 后失败，均为报告陈述，不是本次独立复现事实。
+[pnpm-migration-probe](file:///[workspace]/2026-11-12/bun-migration/work/pnpm-migration-probe) 留有复制的清单与 lock；当前 [package.json](file:///[workspace]/2026-11-12/bun-migration/work/pnpm-migration-probe/package.json#L29-L35) 的四个本地依赖已是 `file:` 形式，与报告所述“后续改 file”阶段相符。但目录中没有 `bun.lock`、迁移命令输出或退出码记录，本次也未复跑；因此 E4 的初次 `link:` 失败及改 `file:` 后失败，均为报告陈述，不是本次独立复现事实。
 
 ## Hummus 实际安装状态
 
-项目根目录：[TRSS-Yunzai](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai)。
+项目根目录：[TRSS-Yunzai](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai)。
 
 | 核对项 | 查证到的事实 | 结论 |
 |---|---|---|
-| 依赖链 | [pnpm-lock.yaml](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/pnpm-lock.yaml#L9939-L9944) 为 `img2pdf@1.0.11 → hummus@1.0.118`；pixiv 插件的 `img2pdf` 链接目录存在。 | 与报告一致。 |
-| 包是否落盘 | [package.json](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/node_modules/.pnpm/hummus@1.0.118/node_modules/hummus/package.json#L1-L10) 存在，版本为 1.0.118，入口为 `hummus.js`。 | 包源码存在，不等于原生二进制存在。 |
-| 二进制声明 | 同一 [package.json](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/node_modules/.pnpm/hummus@1.0.118/node_modules/hummus/package.json#L36-L41) 声明 `module_name: hummus`、`module_path: ./binding`；[hummus.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/node_modules/.pnpm/hummus@1.0.118/node_modules/hummus/hummus.js#L1-L5) 通过 node-pre-gyp 找到并 `require(binding_path)`。 | 当前加载链需要 `binding/hummus.node`。 |
+| 依赖链 | [pnpm-lock.yaml](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/pnpm-lock.yaml#L9939-L9944) 为 `img2pdf@1.0.11 → hummus@1.0.118`；pixiv 插件的 `img2pdf` 链接目录存在。 | 与报告一致。 |
+| 包是否落盘 | [package.json](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/node_modules/.pnpm/hummus@1.0.118/node_modules/hummus/package.json#L1-L10) 存在，版本为 1.0.118，入口为 `hummus.js`。 | 包源码存在，不等于原生二进制存在。 |
+| 二进制声明 | 同一 [package.json](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/node_modules/.pnpm/hummus@1.0.118/node_modules/hummus/package.json#L36-L41) 声明 `module_name: hummus`、`module_path: ./binding`；[hummus.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/node_modules/.pnpm/hummus@1.0.118/node_modules/hummus/hummus.js#L1-L5) 通过 node-pre-gyp 找到并 `require(binding_path)`。 | 当前加载链需要 `binding/hummus.node`。 |
 | 文件存在性 | 对实际 `.pnpm` 包路径执行只读 `Test-Path`：`binding\hummus.node` 返回 **False**。 | 与报告“缺二进制”一致。 |
 | Node.js 复现 | 在探针目录执行 `node native-probe.js hummus`：Node **v24.10.0** 退出码 1，报 `Cannot find module ...\hummus\binding\hummus.node`。 | Node 当前不能加载，和报告一致。 |
 | Bun 复现 | 在探针目录执行 `bun native-probe.js hummus`：Bun **1.4.2** 退出码 1，报 `ResolveMessage: Cannot find module ...\hummus\binding\hummus.node`。 | Bun 当前不能加载，和报告一致；不是 Bun 独有故障。 |
-| V8 / ObjectWrap 源码 | 例如 [AbstractContentContextDriver.h](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/node_modules/.pnpm/hummus@1.0.118/node_modules/hummus/src/AbstractContentContextDriver.h#L50) 继承 `node::ObjectWrap`，其他多个 Driver 也有同类用法。 | “源码直接使用 Node/V8 C++ 包装”成立；“重新构建后在 Bun 必失败”没有被本次核对证明，只能保留为兼容性风险判断。 |
+| V8 / ObjectWrap 源码 | 例如 [AbstractContentContextDriver.h](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/node_modules/.pnpm/hummus@1.0.118/node_modules/hummus/src/AbstractContentContextDriver.h#L50) 继承 `node::ObjectWrap`，其他多个 Driver 也有同类用法。 | “源码直接使用 Node/V8 C++ 包装”成立；“重新构建后在 Bun 必失败”没有被本次核对证明，只能保留为兼容性风险判断。 |
 
 ## 证据限制总表
 

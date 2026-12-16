@@ -1,7 +1,7 @@
 # logier 剩余功能迁移清单（2026-11-16）
 
 - 基线：Batch 1 `df26e5e`、Batch 2 `411b5be`、B2 帮助 `5587e49`；本轮接续 HEAD `45494ec`，Batch 1 `56a2af8`、Batch 2 `5ee2ff2`，本文件随 Batch 3 提交。2026-11-17 Batch 9（`2f8e65a`、`7f2853a` 与本提交）增补可选本地图库入口、塔罗文案与 11 张/6 张浏览器证据，app 计数保持 12/13。2026-11-17 Batch 10（`491d142`、`1d42f95` 与 Batch 3 提交）新增 `logier.customapi`（有界自定义图片命令，素材仅来自本地图库），app 计数改为 13 个切片 / 12 个未迁移 app，帮助菜单增加“#图片指令”条目。2026-11-17 Batch 13（`1933725`、`d8e69b4` 与 Batch 3 提交）把账号帮助拆为旧默认/账号图库/账号无素材三态，计数保持 13 个切片 / 12 个未迁移 app。
-- 原版只读根：`F:\Work\音无\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai\plugins\logier-plugin`
+- 原版只读根：`[workspace]\音无\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai\plugins\logier-plugin`
 - 盘点范围：`apps/` 下 25 个 `.js` app 文件与 `apps/Help/` 静态帮助主题；共享依赖 `utils/getdate.js`、`data/`、`config/`、`model/setting.js` 单独标注。
 - 计数来源：`2026-11-13/go-rewrite-blueprint/work/usage-by-directory.json` 中 `logier-plugin` 的 790 条**普通规则完成记录**。
 - 重要边界：本轮没有读取真实 `config/`、`.env`、账号、Redis 或运行日志，因此**所有 app 的真实启用状态均未确认**。聚合计数只覆盖普通规则完成，通知、定时任务、空正则被动监听不会出现在其中；**未命中日志不能作为退役依据**。计数也不证明业务成功，只用于 B2 排序。

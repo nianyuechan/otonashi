@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>色榜</title>
+<style>
+{{.Style}}
+{{.HeroCSS}}
+</style>
+</head>
+<body>
+<div class="card{{if .HasHero}} has-hero{{end}}" id="card">
+  <div class="hero-bg"></div>
+  <div class="hero-veil"></div>
+  <div class="glass">
+    <div class="head">
+      <div class="head-main">
+        <div class="kicker">{{.Kicker}}</div>
+        <div class="title">{{.Title}}</div>
+      </div>
+      <div class="badge">{{.Badge}}</div>
+    </div>
+    <div class="summary">{{.Summary}}</div>
+    {{if .Empty}}
+    <div class="empty">{{.EmptyText}}</div>
+    {{else}}
+    <div class="rows">
+      {{range .Rows}}
+      <div class="row{{if .Self}} self{{end}}">
+        <div class="rank{{if .Top}} top{{end}}">{{.Rank}}</div>
+        <div class="who">
+          <div class="name">{{.Name}}</div>
+          {{if .Detail}}<div class="meta">{{.Detail}}</div>{{else}}<div class="meta">&nbsp;</div>{{end}}
+        </div>
+        <div class="score{{if .Self}} self{{end}}">{{.Value}}</div>
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+    <div class="footer"><span class="brand">{{.FooterLeft}}</span><span>{{.FooterRight}}</span></div>
+  </div>
+  <div id="ready"></div>
+</div>
+</body>
+</html>

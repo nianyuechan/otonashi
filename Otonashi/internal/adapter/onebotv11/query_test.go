@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
 type queryAction struct {
@@ -81,6 +83,83 @@ func newRunningQueryClient(t *testing.T, server *httptest.Server, connected <-ch
 		}
 	})
 	return client, context.Background()
+}
+
+// TestGetGroupInfoValidatesTheResponse covers the optional group-info query:
+// the standard shape parses, and every malformed or mismatched shape fails
+// without leaking the group name into the error.
+func TestGetGroupInfoValidatesTheResponse(t *testing.T) {
+	cases := []struct {
+		name    string
+		groupID int64
+		respond any
+		wantErr bool
+		check   func(*testing.T, sdk.GroupInfo)
+	}{
+		{
+			name: "standard", groupID: 20001,
+			respond: map[string]any{"group_id": 20001, "group_name": "观测站", "member_count": 42, "max_member_count": 200},
+			check: func(t *testing.T, info sdk.GroupInfo) {
+				t.Helper()
+				if info.GroupID != 20001 || info.GroupName != "观测站" || info.MemberCount != 42 || info.MaxMemberCount != 200 {
+					t.Fatalf("info = %+v", info)
+				}
+			},
+		},
+		{name: "wrong group", groupID: 20001, respond: map[string]any{"group_id": 20002, "group_name": "另一个群"}, wantErr: true},
+		{name: "null data", groupID: 20001, respond: nil, wantErr: true},
+		{name: "array data", groupID: 20001, respond: []any{}, wantErr: true},
+		{name: "string data", groupID: 20001, respond: "nope", wantErr: true},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server, actions, connected := newQueryServer(t, func(action queryAction) any {
+				if action.Action != "get_group_info" {
+					t.Errorf("unexpected action %q", action.Action)
+				}
+				if got, _ := action.Params["group_id"].(float64); int64(got) != testCase.groupID {
+					t.Errorf("group_id param = %v", action.Params["group_id"])
+				}
+				return testCase.respond
+			})
+			client, ctx := newRunningQueryClient(t, server, connected)
+			info, err := client.GetGroupInfo(ctx, testCase.groupID)
+			<-actions
+			if testCase.wantErr {
+				if err == nil {
+					t.Fatalf("err = nil, info = %+v", info)
+				}
+				if strings.Contains(err.Error(), "观测站") || strings.Contains(err.Error(), "另一个群") {
+					t.Fatalf("error leaks the group name: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetGroupInfo: %v", err)
+			}
+			if testCase.check != nil {
+				testCase.check(t, info)
+			}
+		})
+	}
+}
+
+// TestGetGroupInfoRejectsNonPositiveGroup proves an invalid id never hits the
+// wire: the fake server records no action.
+func TestGetGroupInfoRejectsNonPositiveGroup(t *testing.T) {
+	server, actions, connected := newQueryServer(t, func(queryAction) any { return map[string]any{} })
+	client, ctx := newRunningQueryClient(t, server, connected)
+	if _, err := client.GetGroupInfo(ctx, 0); err == nil {
+		t.Fatal("a zero group id was accepted")
+	}
+	if _, err := client.GetGroupInfo(ctx, -5); err == nil {
+		t.Fatal("a negative group id was accepted")
+	}
+	select {
+	case action := <-actions:
+		t.Fatalf("an invalid id reached the wire: %+v", action)
+	case <-time.After(150 * time.Millisecond):
+	}
 }
 
 func TestQueriesDecodeStandardActions(t *testing.T) {
@@ -171,7 +250,29 @@ func TestQueriesDecodeStandardActions(t *testing.T) {
 	}
 }
 
-func TestQueriesRejectNonPositiveIDsLocally(t *testing.T) {
+func TestGetMessageAcceptsNegativeMessageID(t *testing.T) {
+	server, actions, connected := newQueryServer(t, func(action queryAction) any {
+		return map[string]any{
+			"message_id": -70001, "message_type": "group", "user_id": 10001, "group_id": 20001,
+			"sender":  map[string]any{"user_id": 10001},
+			"message": []map[string]any{{"type": "text", "data": map[string]any{"text": "synthetic"}}},
+		}
+	})
+	client, ctx := newRunningQueryClient(t, server, connected)
+	record, err := client.GetMessage(ctx, -70001)
+	if err != nil {
+		t.Fatalf("GetMessage(-70001) error = %v", err)
+	}
+	if record.MessageID != -70001 {
+		t.Fatalf("message id = %d, want -70001", record.MessageID)
+	}
+	action := <-actions
+	if action.Action != "get_msg" || action.Params["message_id"] != float64(-70001) {
+		t.Fatalf("get_msg action = %+v", action)
+	}
+}
+
+func TestQueriesRejectInvalidIDsLocally(t *testing.T) {
 	server, actions, connected := newQueryServer(t, func(queryAction) any { return map[string]any{} })
 	client, ctx := newRunningQueryClient(t, server, connected)
 

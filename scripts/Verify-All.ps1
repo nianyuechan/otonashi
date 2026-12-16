@@ -37,32 +37,46 @@ function Resolve-GoExecutable {
     return $null
 }
 
-$verificationStartedAt = Get-Date
-$gitCommand = Resolve-GitCommand
-$head = 'unknown'
-$shortHead = 'unknown'
-$branch = 'unknown'
-$worktree = 'unknown'
-if ($gitCommand) {
-    $headOutput = (& $gitCommand -C $projectRoot rev-parse HEAD 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $headOutput) {
-        $head = $headOutput
-        $shortHead = (& $gitCommand -C $projectRoot rev-parse --short HEAD 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or -not $shortHead) { $shortHead = $head }
+function Get-RepoVerifyState {
+    param(
+        [string]$GitCommand,
+        [string]$ProjectRoot
+    )
+    $state = @{
+        Head = 'unknown'
+        ShortHead = 'unknown'
+        Branch = 'unknown'
+        Worktree = 'unknown'
     }
-    $branchOutput = (& $gitCommand -C $projectRoot rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $branchOutput) { $branch = $branchOutput }
-    $statusLines = @(& $gitCommand -C $projectRoot status --porcelain 2>$null)
+    if (-not $GitCommand) {
+        $state.Worktree = 'unknown (git command not found)'
+        return $state
+    }
+    $headOutput = (& $GitCommand -C $ProjectRoot rev-parse HEAD 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $headOutput) {
+        $state.Head = $headOutput
+        $shortOutput = (& $GitCommand -C $ProjectRoot rev-parse --short HEAD 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $shortOutput) { $state.ShortHead = $shortOutput }
+        else { $state.ShortHead = $headOutput }
+    }
+    $branchOutput = (& $GitCommand -C $ProjectRoot rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $branchOutput) { $state.Branch = $branchOutput }
+    $statusLines = @(& $GitCommand -C $ProjectRoot status --porcelain 2>$null)
     if ($LASTEXITCODE -ne 0) {
-        $worktree = 'unknown (git status failed)'
+        $state.Worktree = 'unknown (git status failed)'
     }
     elseif ($statusLines.Count -eq 0) {
-        $worktree = 'clean'
+        $state.Worktree = 'clean'
     }
     else {
-        $worktree = "dirty ($($statusLines.Count) paths): $($statusLines -join '; ')"
+        $state.Worktree = "dirty ($($statusLines.Count) paths): $($statusLines -join '; ')"
     }
+    return $state
 }
+
+$verificationStartedAt = Get-Date
+$gitCommand = Resolve-GitCommand
+$startState = Get-RepoVerifyState -GitCommand $gitCommand -ProjectRoot $projectRoot
 
 $resolvedGo = Resolve-GoExecutable -Requested $GoExecutable
 $goVersion = 'unknown (toolchain not resolved)'
@@ -78,7 +92,7 @@ if ($resolvedGo -and (Test-Path -LiteralPath $resolvedGo -PathType Leaf)) {
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null
-$logPath = Join-Path $LogDirectory "verify-$shortHead-$stamp-$($Level.ToLower()).log"
+$logPath = Join-Path $LogDirectory "verify-$($startState.ShortHead)-$stamp-$($Level.ToLower()).log"
 
 # Verify-All is the only writer of this file; Test-Go never receives a log path.
 # A single StreamWriter keeps ordering independent of Tee buffering and survives
@@ -116,9 +130,9 @@ $exitCode = 1
 try {
     Write-VerifyLog '===== 统一验证 ====='
     Write-VerifyLog "仓库：$projectRoot"
-    Write-VerifyLog "HEAD：$head"
-    Write-VerifyLog "分支：$branch"
-    Write-VerifyLog "工作区：$worktree"
+    Write-VerifyLog "HEAD：$($startState.Head)"
+    Write-VerifyLog "分支：$($startState.Branch)"
+    Write-VerifyLog "工作区：$($startState.Worktree)"
     Write-VerifyLog "Level：$Level"
     Write-VerifyLog "Parallelism：$Parallelism"
     Write-VerifyLog "GoExecutable：$resolvedGo"
@@ -146,6 +160,25 @@ catch {
 finally {
     $verificationFinishedAt = Get-Date
     $duration = [math]::Round(($verificationFinishedAt - $verificationStartedAt).TotalSeconds, 2)
+    $endState = Get-RepoVerifyState -GitCommand $gitCommand -ProjectRoot $projectRoot
+    $stateFailures = @()
+    if ($startState.Head -eq 'unknown' -or $endState.Head -eq 'unknown') {
+        $stateFailures += "无法确认 Git HEAD（开始=$($startState.Head)；结束=$($endState.Head)）"
+    }
+    elseif ($endState.Head -ne $startState.Head) {
+        $stateFailures += "HEAD 在验证期间发生变化（$($startState.ShortHead) -> $($endState.ShortHead)）"
+    }
+    if ($endState.Worktree -like 'unknown*') {
+        $stateFailures += "无法确认验证结束后的工作区状态：$($endState.Worktree)"
+    }
+    elseif ($startState.Worktree -eq 'clean' -and $endState.Worktree -ne 'clean') {
+        $stateFailures += "验证结束后工作区不再 clean：$($endState.Worktree)"
+    }
+    if ($stateFailures.Count -gt 0) {
+        $stateText = $stateFailures -join '；'
+        if ($failureMessage) { $failureMessage = "$failureMessage；$stateText" }
+        else { $failureMessage = $stateText }
+    }
     $passed = ($null -eq $failureMessage -and $childExitCode -eq 0)
     if ($passed) {
         $exitCode = 0
@@ -157,13 +190,15 @@ finally {
         $exitCode = 1
     }
     try {
+        Write-VerifyLog "开始状态：HEAD=$($startState.ShortHead) 工作区=$($startState.Worktree)"
+        Write-VerifyLog "结束状态：HEAD=$($endState.ShortHead) 工作区=$($endState.Worktree)"
         Write-VerifyLog '===== 统一验证结果 ====='
         if ($passed) {
-            Write-VerifyLog "PASS Level=$Level HEAD=$shortHead exit=0 开始=$($verificationStartedAt.ToString('s')) 结束=$($verificationFinishedAt.ToString('s')) 用时=${duration}s"
+            Write-VerifyLog "PASS Level=$Level HEAD=$($endState.ShortHead) 结束工作区=$($endState.Worktree) 开始HEAD=$($startState.ShortHead) 开始工作区=$($startState.Worktree) exit=0 开始=$($verificationStartedAt.ToString('s')) 结束=$($verificationFinishedAt.ToString('s')) 用时=${duration}s"
         }
         else {
             $detail = if ($failureMessage) { " 原因=$failureMessage" } else { ' 原因=Test-Go 非零退出（见上方输出）' }
-            Write-VerifyLog "FAIL Level=$Level HEAD=$shortHead exit=$exitCode 开始=$($verificationStartedAt.ToString('s')) 结束=$($verificationFinishedAt.ToString('s')) 用时=${duration}s$detail"
+            Write-VerifyLog "FAIL Level=$Level HEAD=$($endState.ShortHead) 结束工作区=$($endState.Worktree) 开始HEAD=$($startState.ShortHead) 开始工作区=$($startState.Worktree) exit=$exitCode 开始=$($verificationStartedAt.ToString('s')) 结束=$($verificationFinishedAt.ToString('s')) 用时=${duration}s$detail"
         }
         $writer.Flush()
     }

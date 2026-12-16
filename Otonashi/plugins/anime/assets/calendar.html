@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>今日番剧</title>
+<style>
+{{.Style}}
+{{.HeroCSS}}
+</style>
+</head>
+<body>
+<div class="card{{if .HasHero}} has-hero{{end}}" id="card">
+  <div class="hero-bg"></div>
+  <div class="hero-veil"></div>
+  <div class="glass">
+    <div class="head">
+      <div class="head-main">
+        <div class="kicker">{{.Kicker}}</div>
+        <div class="title">{{.Title}}</div>
+      </div>
+      <div class="badge">{{.Badge}}</div>
+    </div>
+    <div class="summary">{{.Summary}}</div>
+    {{if .Empty}}
+    <div class="empty">{{.EmptyText}}</div>
+    {{else}}
+    <div class="rows">
+      {{range .Rows}}
+      <div class="row">
+        <div class="rank{{if .Top}} top{{end}}">{{.Rank}}</div>
+        <div class="who">
+          <div class="name">{{.Title}}</div>
+          {{if .Subtitle}}<div class="meta">{{.Subtitle}}</div>{{else}}<div class="meta">&nbsp;</div>{{end}}
+        </div>
+        <div class="score{{if .NoScore}} none{{end}}">{{.ScoreText}}</div>
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+    <div class="footer"><span class="brand">OTONASHI · 音无</span><span>来源 · Bangumi 放送日历</span></div>
+  </div>
+  <div id="ready"></div>
+</div>
+</body>
+</html>

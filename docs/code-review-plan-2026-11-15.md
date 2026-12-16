@@ -12,7 +12,7 @@
 
 ### 1.2 当前基线
 
-- 项目根：`G:\ALL WORK\音无\音无`
+- 项目根：`[workspace]\音无\音无`
 - 当前 HEAD：`d7afca9`（`fix: harden phase-zero benchmark runners`）
 - 上一轮基线提交：`bbb4c32`
 - 工作区：`next-agent-prompt.md` 未跟踪；其余文件干净
@@ -36,7 +36,7 @@
 
 统一放在：
 
-`G:\ALL WORK\音无\音无\docs\`
+`[workspace]\音无\音无\docs\`
 
 采用扁平结构。只迁移项目自有 Markdown，不迁移 `.git`、`mysy2`、`node_modules`、`bench/env` 内第三方/运行时文档。
 

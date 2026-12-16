@@ -82,6 +82,11 @@ var stabilityIndex = map[string]Stability{
 	// implements it and returns ErrQueryUnavailable when the backend cannot.
 	"GroupMemberLister": StabilityStable,
 
+	// Optional group-info query (ADR 0031). Same rationale: a separate
+	// interface keeps the stable Querier contract intact.
+	"GroupInfo":        StabilityStable,
+	"GroupInfoQuerier": StabilityStable,
+
 	// Rendering contract (ADR 0010). Context.Render and TaskContext.Render are
 	// always non-nil facades over Renderer, gated by generation, capability, and
 	// backend availability.
@@ -143,7 +148,8 @@ var stabilityIndex = map[string]Stability{
 	"Forward":    StabilityStable,
 
 	// Reply-target extraction for quoted messages.
-	"ReplyTargetID": StabilityStable,
+	"ReplyTargetID":        StabilityStable,
+	"ReplyTargetMessageID": StabilityStable,
 
 	// Sessions.
 	"Session": StabilityStable,
@@ -184,6 +190,20 @@ var stabilityIndex = map[string]Stability{
 
 	// Reserved: exists, but must not be depended on yet.
 	"Clock": StabilityReserved,
+
+	// Optional plugin configuration metadata (ADR 0025). The extension point is
+	// optional and separate from Plugin; field semantics may still be refined
+	// before the control-plane UI phase, so the whole surface is experimental.
+	"ConfigSchemaProvider": StabilityExperimental,
+	"ConfigSchema":         StabilityExperimental,
+	"ConfigField":          StabilityExperimental,
+	"ConfigFieldKind":      StabilityExperimental,
+	"ConfigFieldString":    StabilityExperimental,
+	"ConfigFieldInt":       StabilityExperimental,
+	"ConfigFieldFloat":     StabilityExperimental,
+	"ConfigFieldBool":      StabilityExperimental,
+	"ConfigFieldList":      StabilityExperimental,
+	"ConfigFieldEnum":      StabilityExperimental,
 
 	// This classification surface.
 	"Stability":             StabilityStable,

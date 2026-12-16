@@ -470,6 +470,137 @@ func TestGitHubImageFailureFallsBackToText(t *testing.T) {
 	}
 }
 
+// TestGitHubCardBudgetExhaustionFallsBackToText proves the image phase is a
+// bounded best effort: once the shared budget is gone the remaining candidates
+// are skipped and the reply degrades to text instead of eating the handler
+// timeout.
+func TestGitHubCardBudgetExhaustionFallsBackToText(t *testing.T) {
+	var imageRequests atomic.Int32
+	var fallbackRequests atomic.Int32
+	plugin := NewGitHub(Options{HTTPClient: githubTestClient(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Host == "github.com" && r.URL.Path == "/owner/repo":
+			return githubResponse(http.StatusOK, "text/html; charset=utf-8",
+				[]byte(githubHTML("预算简介", "https://github.com/card.png", "预算正文足够长以进入主内容区域。继续补充说明，确保文字摘要可用。")))
+		case r.URL.Host == "github.com" && r.URL.Path == "/card.png":
+			imageRequests.Add(1)
+			return githubResponse(http.StatusInternalServerError, "text/plain", []byte("boom"))
+		case r.URL.Host == "opengraph.githubassets.com":
+			fallbackRequests.Add(1)
+			return githubResponse(http.StatusInternalServerError, "text/plain", []byte("boom"))
+		default:
+			return githubResponse(http.StatusNotFound, "text/plain", []byte("not found"))
+		}
+	})}).(*githubPlugin)
+	plugin.imageBudget = 150 * time.Millisecond
+	sender := &fakeSender{}
+	c := testContext(sender, configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0,
+		"dedup_seconds": 60, "max_text_runes": 260,
+	}, nil)
+	c.Event.Message = []sdk.Segment{sdk.Text("https://github.com/owner/repo")}
+	started := time.Now()
+	result, err := plugin.handleMessage(context.Background(), c)
+	elapsed := time.Since(started)
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("result=%v err=%v", result, err)
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("image phase overran the budget: %v", elapsed)
+	}
+	outgoing := sender.lastOutgoing()
+	if sender.count() != 1 || len(outgoing.Message) != 1 || outgoing.Message[0].Type != "text" {
+		t.Fatalf("reply = %+v, want one text-only fallback", outgoing)
+	}
+	if text := sender.lastText(); !strings.Contains(text, "GitHub：owner/repo") {
+		t.Fatalf("text fallback = %q", text)
+	}
+	if imageRequests.Load() == 0 {
+		t.Fatal("the preferred image candidate was never attempted")
+	}
+	if fallbackRequests.Load() > 1 {
+		t.Fatalf("repository card attempts = %d, want at most one inside the spent budget", fallbackRequests.Load())
+	}
+}
+
+func TestGitHubCardRetriesTransientImageFailure(t *testing.T) {
+	var imageRequests atomic.Int32
+	var fallbackRequests atomic.Int32
+	plugin := NewGitHub(Options{HTTPClient: githubTestClient(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Host == "github.com" && r.URL.Path == "/owner/repo":
+			return githubResponse(http.StatusOK, "text/html; charset=utf-8",
+				[]byte(githubHTML("重试简介", "https://github.com/card.png", "重试正文足够长以进入主内容区域。继续补充说明，确保摘要可用。")))
+		case r.URL.Host == "github.com" && r.URL.Path == "/card.png":
+			if imageRequests.Add(1) == 1 {
+				return githubResponse(http.StatusTooManyRequests, "text/plain", []byte("rate limited"))
+			}
+			return githubResponse(http.StatusOK, "image/png", testPNG(t))
+		case r.URL.Host == "opengraph.githubassets.com":
+			fallbackRequests.Add(1)
+			return githubResponse(http.StatusOK, "image/png", testPNG(t))
+		default:
+			return githubResponse(http.StatusNotFound, "text/plain", []byte("not found"))
+		}
+	})}).(*githubPlugin)
+	sender := &fakeSender{}
+	c := testContext(sender, configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0,
+		"dedup_seconds": 60, "max_text_runes": 260,
+	}, nil)
+	c.Event.Message = []sdk.Segment{sdk.Text("https://github.com/owner/repo")}
+	result, err := plugin.handleMessage(context.Background(), c)
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("result=%v err=%v", result, err)
+	}
+	outgoing := sender.lastOutgoing()
+	if sender.count() != 1 || len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+		t.Fatalf("reply = %+v, want one retried image card", outgoing)
+	}
+	if text := sender.lastText(); text != "" {
+		t.Fatalf("retried image success leaked text: %q", text)
+	}
+	if got := imageRequests.Load(); got != 2 {
+		t.Fatalf("og:image requests = %d, want one retry", got)
+	}
+	if got := fallbackRequests.Load(); got != 0 {
+		t.Fatalf("repository card requests = %d, want none after a successful retry", got)
+	}
+}
+
+func TestGitHubCardFallsBackToRepositoryCardImage(t *testing.T) {
+	plugin := NewGitHub(Options{HTTPClient: githubTestClient(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Host == "github.com" && r.URL.Path == "/owner/repo":
+			return githubResponse(http.StatusOK, "text/html; charset=utf-8",
+				[]byte(githubHTML("二次图片简介", "https://github.com/card.png", "二次图片正文足够长以进入主内容区域。继续补充说明，确保摘要可用。")))
+		case r.URL.Host == "github.com" && r.URL.Path == "/card.png":
+			return githubResponse(http.StatusNotFound, "text/plain", []byte("gone"))
+		case r.URL.Host == "opengraph.githubassets.com" && r.URL.Path == "/otonashi/owner/repo":
+			return githubResponse(http.StatusOK, "image/png", testPNG(t))
+		default:
+			return githubResponse(http.StatusNotFound, "text/plain", []byte("not found"))
+		}
+	})}).(*githubPlugin)
+	sender := &fakeSender{}
+	c := testContext(sender, configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0,
+		"dedup_seconds": 60, "max_text_runes": 260,
+	}, nil)
+	c.Event.Message = []sdk.Segment{sdk.Text("https://github.com/owner/repo")}
+	result, err := plugin.handleMessage(context.Background(), c)
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("result=%v err=%v", result, err)
+	}
+	outgoing := sender.lastOutgoing()
+	if sender.count() != 1 || len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+		t.Fatalf("reply = %+v, want the repository card image", outgoing)
+	}
+	if text := sender.lastText(); text != "" {
+		t.Fatalf("fallback card success leaked text: %q", text)
+	}
+}
+
 func TestGitHub404DoesNotConsumeDedup(t *testing.T) {
 	var pageStatus atomic.Int32
 	pageStatus.Store(http.StatusNotFound)

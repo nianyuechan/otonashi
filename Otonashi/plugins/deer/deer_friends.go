@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html/template"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,28 +71,40 @@ func (p *deerPlugin) handleRemoveFriend(ctx context.Context, c *sdk.Context) (sd
 	return p.replyText(ctx, c, fmt.Sprintf("已绝交鹿友：%s\n对方不再能帮你鹿。", deerTargetLabel(name, target.UserID)))
 }
 
-// addFriendLocked holds the owner's friend key from the read through the
-// write. It never touches another owner's record.
+// addFriendLocked holds the owner's friend key for same-process ordering, and
+// the write itself is a compare-and-swap on the bytes read in the same attempt.
+// It never touches another owner's record. A corrupt value keeps returning
+// errDeerFriendsCorrupt and is never overwritten.
 func (p *deerPlugin) addFriendLocked(ctx context.Context, c *sdk.Context, targetID int64) (deerFriendMutation, error) {
 	ownerID := c.Event.UserID
 	key := deerFriendsKey(c.Runtime.AccountID, ownerID)
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, found, err := deerLoadFriends(ctx, c.Store, key, ownerID)
-	if err != nil {
-		return deerFriendMutation{}, err
+	for attempt := 0; attempt < deerFriendsCASAttempts; attempt++ {
+		record, raw, found, err := deerLoadFriends(ctx, c.Store, key, ownerID)
+		if err != nil {
+			return deerFriendMutation{}, err
+		}
+		if !found {
+			record = deerEmptyFriends(ownerID)
+		}
+		if !deerFriendAdd(&record, targetID) {
+			return deerFriendMutation{Changed: false, Status: "鹿友已存在，无须重复添加。"}, nil
+		}
+		encoded, err := deerEncodeFriends(record)
+		if err != nil {
+			return deerFriendMutation{}, err
+		}
+		swapped, err := c.Store.CompareAndSwap(ctx, key, raw, encoded, 0)
+		if err != nil {
+			return deerFriendMutation{}, fmt.Errorf("%w: %v", errDeerFriendsStore, err)
+		}
+		if swapped {
+			return deerFriendMutation{Changed: true}, nil
+		}
 	}
-	if !found {
-		record = deerEmptyFriends(ownerID)
-	}
-	if !deerFriendAdd(&record, targetID) {
-		return deerFriendMutation{Changed: false, Status: "鹿友已存在，无须重复添加。"}, nil
-	}
-	if err := deerSaveFriends(ctx, c.Store, key, record); err != nil {
-		return deerFriendMutation{}, err
-	}
-	return deerFriendMutation{Changed: true}, nil
+	return deerFriendMutation{}, errDeerFriendsConflict
 }
 
 func (p *deerPlugin) removeFriendLocked(ctx context.Context, c *sdk.Context, targetID int64) (deerFriendMutation, error) {
@@ -102,20 +113,30 @@ func (p *deerPlugin) removeFriendLocked(ctx context.Context, c *sdk.Context, tar
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, found, err := deerLoadFriends(ctx, c.Store, key, ownerID)
-	if err != nil {
-		return deerFriendMutation{}, err
+	for attempt := 0; attempt < deerFriendsCASAttempts; attempt++ {
+		record, raw, found, err := deerLoadFriends(ctx, c.Store, key, ownerID)
+		if err != nil {
+			return deerFriendMutation{}, err
+		}
+		if !found || len(record.Trusted) == 0 {
+			return deerFriendMutation{Changed: false, Status: "你还没有鹿友，无须绝交。"}, nil
+		}
+		if !deerFriendRemove(&record, targetID) {
+			return deerFriendMutation{Changed: false, Status: "该成员不在你的鹿友列表中，无须绝交。"}, nil
+		}
+		encoded, err := deerEncodeFriends(record)
+		if err != nil {
+			return deerFriendMutation{}, err
+		}
+		swapped, err := c.Store.CompareAndSwap(ctx, key, raw, encoded, 0)
+		if err != nil {
+			return deerFriendMutation{}, fmt.Errorf("%w: %v", errDeerFriendsStore, err)
+		}
+		if swapped {
+			return deerFriendMutation{Changed: true}, nil
+		}
 	}
-	if !found || len(record.Trusted) == 0 {
-		return deerFriendMutation{Changed: false, Status: "你还没有鹿友，无须绝交。"}, nil
-	}
-	if !deerFriendRemove(&record, targetID) {
-		return deerFriendMutation{Changed: false, Status: "该成员不在你的鹿友列表中，无须绝交。"}, nil
-	}
-	if err := deerSaveFriends(ctx, c.Store, key, record); err != nil {
-		return deerFriendMutation{}, err
-	}
-	return deerFriendMutation{Changed: true}, nil
+	return deerFriendMutation{}, errDeerFriendsConflict
 }
 
 func (p *deerPlugin) handleFriendList(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
@@ -126,7 +147,7 @@ func (p *deerPlugin) handleFriendList(ctx context.Context, c *sdk.Context) (sdk.
 		return p.replyText(ctx, c, deerUnavailableText)
 	}
 	key := deerFriendsKey(c.Runtime.AccountID, c.Event.UserID)
-	record, found, err := deerLoadFriends(ctx, c.Store, key, c.Event.UserID)
+	record, _, found, err := deerLoadFriends(ctx, c.Store, key, c.Event.UserID)
 	if err != nil {
 		return p.replyText(ctx, c, deerFriendReadErrorText(err))
 	}
@@ -184,14 +205,13 @@ type deerFriendRow struct {
 }
 
 type deerFriendListData struct {
-	Title       string
-	Subtitle    string
-	Height      int
-	Rows        []deerFriendRowView
-	Range       string
-	Note        string
-	BrandCSS    template.CSS
-	BrandFooter template.HTML
+	Title         string
+	Subtitle      string
+	Height        int
+	Rows          []deerFriendRowView
+	Range         string
+	Note          string
+	BackgroundURI string
 }
 
 type deerFriendRowView struct {
@@ -201,14 +221,14 @@ type deerFriendRowView struct {
 	Long   bool
 }
 
-const deerFriendRowHeight = 46
+const deerFriendRowHeight = 45
 const deerFriendListLimit = 20
 
 func deerFriendListHeight(rows int) int {
 	if rows < 1 {
 		rows = 1
 	}
-	return 230 + rows*deerFriendRowHeight
+	return 344 + rows*deerFriendRowHeight
 }
 
 func deerFriendListPrivateData(record deerFriendsRecord) deerFriendListData {
@@ -218,14 +238,12 @@ func deerFriendListPrivateData(record deerFriendsRecord) deerFriendListData {
 	}
 	rangeText := fmt.Sprintf("共 %d 位授权鹿友", len(rows))
 	return deerFriendListData{
-		Title:       "我的鹿友",
-		Subtitle:    "以下鹿友可以帮你鹿（不是你可以帮对方）",
-		Height:      deerFriendListHeight(len(rows)),
-		Rows:        rows,
-		Range:       rangeText,
-		Note:        "私聊展示全部授权 ID，不查询群成员",
-		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+		Title:    "我的鹿友",
+		Subtitle: "以下鹿友可以帮你鹿（不是你可以帮对方）",
+		Height:   deerFriendListHeight(len(rows)),
+		Rows:     rows,
+		Range:    rangeText,
+		Note:     "私聊展示全部授权 ID，不查询群成员",
 	}
 }
 
@@ -246,18 +264,21 @@ func deerFriendListGroupData(rows []deerFriendRow, totalAuthorized int) deerFrie
 		note = "超过 20 位时只展示前 20 位，完整授权仍然保留"
 	}
 	return deerFriendListData{
-		Title:       "我的鹿友",
-		Subtitle:    "以下本群鹿友可以帮你鹿（不是你可以帮对方）",
-		Height:      deerFriendListHeight(len(views)),
-		Rows:        views,
-		Range:       rangeText,
-		Note:        note,
-		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+		Title:    "我的鹿友",
+		Subtitle: "以下本群鹿友可以帮你鹿（不是你可以帮对方）",
+		Height:   deerFriendListHeight(len(views)),
+		Rows:     views,
+		Range:    rangeText,
+		Note:     note,
 	}
 }
 
 func (p *deerPlugin) replyFriendList(ctx context.Context, c *sdk.Context, data deerFriendListData) (sdk.Result, error) {
+	if c.Render == nil {
+		return p.replyText(ctx, c, deerFriendListText(data, ""))
+	}
+	background := p.cardBackground(ctx, c)
+	data.BackgroundURI = background.URI
 	html, err := sdk.RenderHTMLTemplate("deer.friends.card", deerFriendsTemplate, data)
 	if err != nil {
 		return p.replyText(ctx, c, deerFriendListText(data, "模板渲染失败，已改为文字结果。"))
@@ -268,13 +289,18 @@ func (p *deerPlugin) replyFriendList(ctx context.Context, c *sdk.Context, data d
 			Width:             700,
 			Height:            data.Height,
 			DeviceScaleFactor: 2,
-			WaitUntil:         "network_idle",
+			WaitUntil:         sdk.WaitDocumentStable,
 			WaitSelector:      "#ready",
+			OmitBackground:    true,
 		},
 	})
 	if outcome.Image != nil {
-		_, err := c.Reply(ctx, deerReplySegments(c.Event, sdk.ImagePNG(outcome.Image.Data))...)
-		return sdk.Stop, err
+		result, err := c.Reply(ctx, deerReplySegments(c.Event, sdk.ImagePNG(outcome.Image.Data))...)
+		if err != nil {
+			return sdk.Stop, err
+		}
+		pluginkit.StoreCardOrigin(ctx, c, PluginID, result.MessageID, background.Original, background.OriginalMIME, background.URI != "")
+		return sdk.Stop, nil
 	}
 	return p.replyText(ctx, c, deerFriendListText(data, outcome.Text))
 }

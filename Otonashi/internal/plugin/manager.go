@@ -311,6 +311,85 @@ func (m *Manager) RunningPluginCount() int {
 	return len(m.RunningPluginIDs())
 }
 
+// PluginRunning reports whether pluginID is registered and its runtime
+// generation is alive. It is the single predicate shared by the status and
+// control views, so "running" cannot mean two different things.
+func (m *Manager) PluginRunning(pluginID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, p := range m.plugins {
+		if p.descriptor.ID != pluginID {
+			continue
+		}
+		run := p.run
+		return run != nil && run.ready && !run.stopping && run.ctx.Err() == nil
+	}
+	return false
+}
+
+// PluginInfo is one read-only catalogue entry: descriptor metadata plus the
+// rules and task count registered by the plugin. It contains no handler,
+// setting value, credential or event payload. Running reports the same
+// generation predicate as RunningPluginIDs.
+type PluginInfo struct {
+	ID           string
+	Version      string
+	Description  string
+	Priority     int
+	Capabilities []sdk.Capability
+	Running      bool
+	Rules        []RuleInfo
+	Tasks        int
+}
+
+// PluginInfos returns every registered plugin, running or not, in dispatch
+// order. Rules hold only static metadata copied from the descriptors.
+func (m *Manager) PluginInfos() []PluginInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	infos := make([]PluginInfo, 0, len(m.plugins))
+	for _, p := range m.plugins {
+		run := p.run
+		info := PluginInfo{
+			ID: p.descriptor.ID, Version: p.descriptor.Version,
+			Description: p.descriptor.Description, Priority: p.descriptor.Priority,
+			Capabilities: append([]sdk.Capability(nil), p.descriptor.Capabilities...),
+			Running:      run != nil && run.ready && !run.stopping && run.ctx.Err() == nil,
+			Tasks:        len(p.tasks),
+			Rules:        make([]RuleInfo, 0, len(p.rules)),
+		}
+		description := p.descriptor.Description
+		if strings.TrimSpace(description) == "" {
+			description = p.descriptor.ID
+		}
+		info.Description = description
+		for _, rule := range p.rules {
+			ruleDescription := rule.rule.Description
+			if strings.TrimSpace(ruleDescription) == "" {
+				ruleDescription = rule.rule.ID
+			}
+			info.Rules = append(info.Rules, RuleInfo{
+				PluginID: p.descriptor.ID, PluginDescription: description, PluginPriority: p.descriptor.Priority,
+				RuleID: rule.rule.ID, Description: ruleDescription, Event: rule.rule.Event,
+				Pattern: rule.rule.Pattern, Permission: rule.rule.Permission,
+			})
+		}
+		infos = append(infos, info)
+	}
+	return infos
+}
+
+// PluginInfoByID returns the catalogue entry for one registered plugin, even
+// before the manager has started. Unknown ids report false.
+func (m *Manager) PluginInfoByID(pluginID string) (PluginInfo, bool) {
+	for _, info := range m.PluginInfos() {
+		if info.ID == pluginID {
+			return info, true
+		}
+	}
+	return PluginInfo{}, false
+}
+
 // RuleInfo is a read-only snapshot of one registered rule on a running plugin.
 // It contains only static metadata: no handler, settings, credential, or event
 // payload. The built-in help menu consumes this rather than hard-coding a
@@ -508,7 +587,10 @@ func matchesPattern(pattern *regexp.Regexp, evt *sdk.Event) bool {
 			text.WriteString(value)
 		}
 	}
-	return pattern.MatchString(text.String())
+	// A tapped @mention leaves a leading space in the first text segment, so
+	// "@某人 #签到" would otherwise fail every ^# rule. Only the matching view
+	// is trimmed; evt.Message itself is never rewritten.
+	return pattern.MatchString(strings.TrimSpace(text.String()))
 }
 
 // scopedSender 把适配器 Sender 绑定到某个插件的一次运行代次：
@@ -680,6 +762,13 @@ type AccountGroupMemberLister interface {
 	GetGroupMemberListForAccount(context.Context, int64, int64) ([]sdk.GroupMemberInfo, error)
 }
 
+// AccountGroupInfoQuerier is the optional account-aware form of
+// sdk.GroupInfoQuerier (ADR 0031). A backend can support account routing
+// without promising the group-info extension, so the two stay separate.
+type AccountGroupInfoQuerier interface {
+	GetGroupInfoForAccount(context.Context, int64, int64) (sdk.GroupInfo, error)
+}
+
 // scopedQuerier 把适配器的只读查询能力绑定到某个插件的一次运行代次：
 //   - 插件停止、卸载或管理器关闭后返回 sdk.ErrNotRunning；
 //   - 插件未声明 CapabilityMessages 时返回 sdk.ErrCapabilityRequired；
@@ -697,6 +786,7 @@ type scopedQuerier struct {
 }
 
 var _ sdk.GroupMemberLister = scopedQuerier{}
+var _ sdk.GroupInfoQuerier = scopedQuerier{}
 
 func (q scopedQuerier) GetLoginInfo(ctx context.Context) (sdk.LoginInfo, error) {
 	if err := q.prepare(); err != nil {
@@ -712,8 +802,8 @@ func (q scopedQuerier) GetMessage(ctx context.Context, messageID int64) (sdk.Mes
 	if err := q.prepare(); err != nil {
 		return sdk.MessageRecord{}, err
 	}
-	if messageID <= 0 {
-		return sdk.MessageRecord{}, fmt.Errorf("get_msg requires a positive message_id")
+	if messageID == 0 {
+		return sdk.MessageRecord{}, fmt.Errorf("get_msg requires a non-zero message_id")
 	}
 	var record sdk.MessageRecord
 	var err error
@@ -770,6 +860,26 @@ func (q scopedQuerier) GetGroupMemberList(ctx context.Context, groupID int64) ([
 		return nil, err
 	}
 	return cloneGroupMemberList(members), nil
+}
+
+// GetGroupInfo serves the optional GroupInfoQuerier extension. The facade
+// always implements the interface so a plugin can type-assert c.Query
+// unconditionally; a backend without the extension returns ErrQueryUnavailable.
+func (q scopedQuerier) GetGroupInfo(ctx context.Context, groupID int64) (sdk.GroupInfo, error) {
+	if err := q.prepare(); err != nil {
+		return sdk.GroupInfo{}, err
+	}
+	if groupID <= 0 {
+		return sdk.GroupInfo{}, fmt.Errorf("get_group_info requires a positive group_id")
+	}
+	if backend, ok := q.backend.(AccountGroupInfoQuerier); ok {
+		return backend.GetGroupInfoForAccount(ctx, q.accountID, groupID)
+	}
+	querier, ok := q.backend.(sdk.GroupInfoQuerier)
+	if !ok {
+		return sdk.GroupInfo{}, sdk.ErrQueryUnavailable
+	}
+	return querier.GetGroupInfo(ctx, groupID)
 }
 
 func (q scopedQuerier) prepare() error {
@@ -843,6 +953,7 @@ func toSDKEvent(evt *event.Event) *sdk.Event {
 		Flag:          evt.Flag,
 		Comment:       evt.Comment,
 		Interval:      evt.Interval,
+		Duration:      evt.Duration,
 		Status:        cloneData(evt.Status),
 	}
 }

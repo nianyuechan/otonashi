@@ -34,6 +34,49 @@ type Config struct {
 	Plugins       Plugins       `yaml:"plugins"`
 	Storage       Storage       `yaml:"storage"`
 	Observability Observability `yaml:"observability"`
+	Control       Control       `yaml:"control"`
+}
+
+// Control configures the built-in web control plane (ADR 0025). It is disabled
+// by default: an empty/disabled block listens on no port and starts no
+// goroutine. When enabled it must bind loopback and carry a non-empty token;
+// the token can be overridden with OTONASHI_CONTROL_TOKEN so deployments can
+// inject it without writing it to disk.
+type Control struct {
+	Enabled    bool          `yaml:"enabled"`
+	Listen     string        `yaml:"listen"`
+	Token      string        `yaml:"token"`
+	SessionTTL time.Duration `yaml:"session_ttl"`
+}
+
+const (
+	// ControlTokenEnv overrides control.token at startup.
+	ControlTokenEnv = "OTONASHI_CONTROL_TOKEN"
+	// DefaultControlListen keeps the control plane on the local machine only.
+	DefaultControlListen = "127.0.0.1:6060"
+	// DefaultControlSessionTTL bounds how long a login stays valid.
+	DefaultControlSessionTTL = 8 * time.Hour
+	// MinControlSessionTTL and MaxControlSessionTTL bound the configured
+	// lifetime of a signed control session.
+	MinControlSessionTTL = time.Minute
+	MaxControlSessionTTL = 168 * time.Hour
+)
+
+// EffectiveListen returns the configured listen address or the loopback
+// default. It never widens the address.
+func (c Control) EffectiveListen() string {
+	if strings.TrimSpace(c.Listen) == "" {
+		return DefaultControlListen
+	}
+	return c.Listen
+}
+
+// EffectiveSessionTTL returns the configured session lifetime or the default.
+func (c Control) EffectiveSessionTTL() time.Duration {
+	if c.SessionTTL <= 0 {
+		return DefaultControlSessionTTL
+	}
+	return c.SessionTTL
 }
 
 // Observability 控制只读诊断端点。StatusAddr 为空时不监听任何端口；
@@ -269,6 +312,8 @@ func Default() Config {
 		Storage:  Storage{Backend: "sqlite", Path: "data/plugin-state.sqlite"},
 		// 只读状态端点默认关闭；启用时只允许回环地址。
 		Observability: Observability{StatusAddr: ""},
+		// 内置 Web 控制面默认关闭；不监听端口、不启动协程。
+		Control: Control{Enabled: false, Listen: DefaultControlListen, SessionTTL: DefaultControlSessionTTL},
 	}
 }
 
@@ -333,6 +378,13 @@ storage:
     write_timeout: 2s
 observability:
   status_addr: ""
+control:
+  # 内置 Web 控制面：默认关闭，开启后只允许监听回环地址，token 必填。
+  # 未启用时不监听端口、不启动协程。详见 docs/adr/0025-builtin-web-control-plane.md。
+  enabled: false
+  listen: "127.0.0.1:6060"
+  token: ""
+  session_ttl: 8h
 plugins:
   # 主人权限按机器人账号配置，格式为 {机器人账号: [主人QQ号]}。
   # 例：masters: {10001: [123456789]}
@@ -655,6 +707,41 @@ func (c Config) Validate() error {
 		if err := observability.ValidateLoopbackAddr(c.Observability.StatusAddr); err != nil {
 			return fmt.Errorf("observability.status_addr: %w", err)
 		}
+	}
+	if err := c.validateControl(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c Config) validateControl() error {
+	control := c.Control
+	if strings.TrimSpace(control.Listen) != "" {
+		if err := observability.ValidateLoopbackAddr(control.Listen); err != nil {
+			return fmt.Errorf("control.listen: %w", err)
+		}
+	}
+	if control.SessionTTL < 0 {
+		return fmt.Errorf("control.session_ttl must be non-negative")
+	}
+	if control.SessionTTL > 0 && control.SessionTTL < MinControlSessionTTL {
+		return fmt.Errorf("control.session_ttl must be at least 1m when set")
+	}
+	if control.SessionTTL > MaxControlSessionTTL {
+		return fmt.Errorf("control.session_ttl must not exceed 168h")
+	}
+	if !control.Enabled {
+		return nil
+	}
+	token := control.Token
+	if override := os.Getenv(ControlTokenEnv); override != "" {
+		token = override
+	}
+	if strings.TrimSpace(token) == "" {
+		return fmt.Errorf("control.token is required when control.enabled is true")
+	}
+	if strings.TrimSpace(token) != token || strings.ContainsAny(token, "\r\n") {
+		return fmt.Errorf("control.token must be a single line without surrounding whitespace")
 	}
 	return nil
 }

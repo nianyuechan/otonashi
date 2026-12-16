@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -37,10 +38,29 @@ var (
 	errDeerDayInvalid = errors.New("deer day invalid")
 )
 
-// Options injects the clock. This round has no random business, so no RNG
-// factory is introduced just to mirror other plugins.
+// BackgroundImageRequest identifies the event asking for a card backdrop.
+// Store is the plugin-scoped KVStore so the shared provider can reuse its cache.
+type BackgroundImageRequest struct {
+	AccountID int64
+	GroupID   int64
+	UserID    int64
+	Store     sdk.KVStore
+}
+
+// BackgroundImage carries the inline card URI and the unscaled bytes kept for
+// #查看原图.
+type BackgroundImage struct {
+	URI          string
+	Original     []byte
+	OriginalMIME string
+}
+
+// Options injects the clock and the optional shared illustration provider.
 type Options struct {
 	Now func() time.Time
+	// BackgroundImageWithOrigin supplies a validated inline illustration and its
+	// original bytes. Nil or an empty image keeps the gradient-only card.
+	BackgroundImageWithOrigin func(context.Context, BackgroundImageRequest) BackgroundImage
 }
 
 // New creates the deer plugin.
@@ -49,12 +69,13 @@ func New(opts Options) sdk.Plugin {
 	if now == nil {
 		now = time.Now
 	}
-	return &deerPlugin{now: now}
+	return &deerPlugin{now: now, backgroundOrigin: opts.BackgroundImageWithOrigin}
 }
 
 type deerPlugin struct {
-	now   func() time.Time
-	locks deerLockSet
+	now              func() time.Time
+	backgroundOrigin func(context.Context, BackgroundImageRequest) BackgroundImage
+	locks            deerLockSet
 }
 
 func (p *deerPlugin) Descriptor() sdk.Descriptor {
@@ -86,6 +107,7 @@ func (p *deerPlugin) Register(router sdk.Router) error {
 		{"deer.core.friend.remove", `^绝交(?:🦌|鹿)友(.*)$`, "解除鹿友关系", p.handleRemoveFriend},
 		{"deer.core.friend.list", `^我的(?:🦌|鹿)友$`, "查看鹿友列表", p.handleFriendList},
 		{"deer.core.help", `^帮(?:🦌|鹿)(.*)$`, "查看鹿管玩法帮助", p.handleHelp},
+		{"deer.core.origin", pluginkit.OriginPattern, "查看引用鹿卡片使用的背景原图", p.handleOrigin},
 	}
 	for _, rule := range rules {
 		if err := router.Rule(sdk.Rule{ID: rule.id, Event: "message", Pattern: rule.pattern, Description: rule.description}, rule.handler); err != nil {
@@ -98,6 +120,16 @@ func (p *deerPlugin) Register(router sdk.Router) error {
 func (p *deerPlugin) Start(context.Context) error { return nil }
 
 func (p *deerPlugin) Stop(context.Context) error { return nil }
+
+// handleOrigin deliberately does not use ready: higher-priority sign/jrys
+// origin rules participate in the shared pluginkit arbitration instead of
+// making deer skip its own receipt lookup.
+func (p *deerPlugin) handleOrigin(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil {
+		return sdk.Next, nil
+	}
+	return pluginkit.HandleCardOriginCommand(ctx, c, deerEnabled(c.Config))
+}
 
 func (p *deerPlugin) handleToday(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
 	if !p.ready(c) {
@@ -183,7 +215,7 @@ func (p *deerPlugin) handleView(ctx context.Context, c *sdk.Context) (sdk.Result
 	}
 	now := p.snapshotNow()
 	key := deerMonthKey(c.Runtime.AccountID, now.Month)
-	record, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
+	record, _, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
 	if err != nil {
 		return p.replyText(ctx, c, deerReadErrorText(err))
 	}

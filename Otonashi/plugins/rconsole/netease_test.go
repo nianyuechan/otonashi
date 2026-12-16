@@ -181,6 +181,114 @@ func neteaseHasSegment(outgoing sdk.Outgoing, kind string) bool {
 	return false
 }
 
+func TestNeteaseCommandQueriesStripLeadingSeparators(t *testing.T) {
+	tests := []struct {
+		command string
+		pattern interface {
+			FindStringSubmatch(string) []string
+		}
+	}{
+		{command: "#点歌", pattern: neteasePickPattern},
+		{command: "#网易云点歌", pattern: neteasePickPattern},
+		{command: "#播放", pattern: neteasePlayPattern},
+	}
+	for _, test := range tests {
+		for _, separator := range []string{",", "，", ":", "：", "、"} {
+			name := test.command + separator
+			t.Run(name, func(t *testing.T) {
+				match := test.pattern.FindStringSubmatch(test.command + separator + " 天之弱")
+				if len(match) != 2 {
+					t.Fatalf("command did not match: %#v", match)
+				}
+				if got := normalizeNeteaseQuery(match[1]); got != "天之弱" {
+					t.Fatalf("normalized query = %q, want %q", got, "天之弱")
+				}
+			})
+		}
+	}
+	if got := normalizeNeteaseQuery("  ，：、  "); got != "" {
+		t.Fatalf("separator-only query = %q, want empty", got)
+	}
+	if got := normalizeNeteaseQuery("天之弱, Live"); got != "天之弱, Live" {
+		t.Fatalf("inner punctuation changed: %q", got)
+	}
+}
+
+func TestNeteasePickLeadingSeparatorUsesCanonicalSearchDisplayAndCache(t *testing.T) {
+	var searches atomic.Int32
+	payload := neteaseSongDocument(neteaseSong(101, "天之弱", []string{"164"}, "天之弱", "", 184000, 8))
+	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		searches.Add(1)
+		if got := request.URL.Query().Get("s"); got != "天之弱" {
+			t.Errorf("search keyword = %q, want %q", got, "天之弱")
+		}
+		return neteaseHTTPResponse(request, http.StatusOK, "application/json", payload), nil
+	})}
+	instance := newNeteaseTestPlugin(t, client, t.TempDir())
+	renderer := &recordingRenderer{image: testCardPNG(t)}
+	sender := newNeteaseSender()
+	store := newTestStore()
+	for _, command := range []string{"#点歌, 天之弱", "#点歌 天之弱"} {
+		cmdCtx := newNeteaseContext(sender, renderer, store, 10001, 20001, 30001, command)
+		if result, err := instance.handleNeteasePick(context.Background(), cmdCtx); err != nil || result != sdk.Stop {
+			t.Fatalf("pick %q = %v, %v", command, result, err)
+		}
+		if outgoing := sender.next(t); !neteaseHasSegment(outgoing, "image") {
+			t.Fatalf("pick %q outbound = %#v", command, outgoing.Message)
+		}
+	}
+	if searches.Load() != 1 || renderer.calls.Load() != 1 {
+		t.Fatalf("search=%d render=%d, want punctuation and plain queries to share caches", searches.Load(), renderer.calls.Load())
+	}
+	html := renderer.html()
+	if !strings.Contains(html, `title="天之弱">「天之弱」</h1>`) || strings.Contains(html, "「, 天之弱」") {
+		t.Fatalf("card title was not normalized: %s", html)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if _, ok := store.data[neteaseSearchCacheKey(10001, "天之弱")]; !ok {
+		t.Fatal("canonical search cache key was not stored")
+	}
+	if _, ok := store.data[neteaseSearchCacheKey(10001, ", 天之弱")]; ok {
+		t.Fatal("punctuated search cache key was stored")
+	}
+	var selection neteaseSelection
+	if err := json.Unmarshal(store.data[neteaseSelectionKey(10001, "group:20001")], &selection); err != nil {
+		t.Fatal(err)
+	}
+	if selection.Query != "天之弱" {
+		t.Fatalf("selection query = %q, want %q", selection.Query, "天之弱")
+	}
+}
+
+func TestNeteasePlayLeadingSeparatorUsesCanonicalSearch(t *testing.T) {
+	payload := neteaseSongDocument(neteaseSong(101, "天之弱", []string{"164"}, "天之弱", "", 184000, 8))
+	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		switch {
+		case request.URL.Path == neteaseSearchPath:
+			if got := request.URL.Query().Get("s"); got != "天之弱" {
+				t.Errorf("search keyword = %q, want %q", got, "天之弱")
+			}
+			return neteaseHTTPResponse(request, http.StatusOK, "application/json", payload), nil
+		case request.URL.Path == neteaseOuterAudioPath:
+			return neteaseRedirectResponse(request, "https://m701.music.126.net/audio/101.mp3"), nil
+		case request.URL.Hostname() == "m701.music.126.net":
+			return neteaseHTTPResponse(request, http.StatusOK, "audio/mpeg", []byte("ID3-audio")), nil
+		default:
+			return nil, fmt.Errorf("unexpected request %s", request.URL.Redacted())
+		}
+	})}
+	instance := newNeteaseTestPlugin(t, client, t.TempDir())
+	sender := newNeteaseSender()
+	cmdCtx := newNeteaseContext(sender, nil, newTestStore(), 10001, 20001, 30001, "#播放： 天之弱")
+	if result, err := instance.handleNeteasePlay(context.Background(), cmdCtx); err != nil || result != sdk.Stop {
+		t.Fatalf("play = %v, %v", result, err)
+	}
+	if outgoing := sender.next(t); !neteaseHasSegment(outgoing, "record") {
+		t.Fatalf("play outbound = %#v", outgoing.Message)
+	}
+}
+
 func TestNeteaseSubtitleFiltersEmptyFields(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -244,6 +352,277 @@ func TestNeteaseCardHeaderRendersQueryAndVinyl(t *testing.T) {
 		if strings.Contains(markup, unwanted) {
 			t.Fatalf("header markup still contains %q", unwanted)
 		}
+	}
+}
+
+func neteaseCardFixtureTracks() []neteaseTrack {
+	names := []string{"天之弱", "夜に駆ける", "群青", "アイドル", "たぶん", "ハルジオン", "祝福", "彗星"}
+	tracks := make([]neteaseTrack, 0, len(names))
+	for index, name := range names {
+		tracks = append(tracks, neteaseTrack{
+			SongID: int64(1001 + index), Name: name, Artists: "YOASOBI",
+			Album: "THE BOOK", DurationMS: int64(184000 + index*1000),
+			Duration: neteaseDurationLabel(int64(184000 + index*1000)),
+		})
+	}
+	return tracks
+}
+
+func TestNeteaseCardUsesOnlyFirstCandidateCover(t *testing.T) {
+	tracks := neteaseCardFixtureTracks()
+	tracks[1].CoverURL = "https://p2.music.126.net/second.jpg"
+	if cover := buildNeteaseCardData("天之弱", tracks).Cover; cover != "" {
+		t.Fatalf("card used a later candidate cover %q when the first candidate had none", cover)
+	}
+	tracks[0].CoverURL = "https://p1.music.126.net/first.jpg"
+	if cover := buildNeteaseCardData("天之弱", tracks).Cover; cover != template.URL(tracks[0].CoverURL) {
+		t.Fatalf("card cover = %q, want first candidate cover", cover)
+	}
+}
+
+func TestNeteaseCardUsesDarkCoverBackdropAndNewFooter(t *testing.T) {
+	data := buildNeteaseCardData("天之弱", neteaseCardFixtureTracks())
+	data.Cover = template.URL("data:image/png;base64,AAAA")
+	parsed, err := sdk.ParseHTMLTemplate("rconsole.netease.dark.test", string(neteaseCardHTML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	markup, err := parsed.Render(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`id="ready"`,
+		`width:700px`,
+		`background:transparent`,
+		`border-radius:24px`,
+		`class="backdrop"`,
+		`filter:blur(30px) saturate(1.25) brightness(.72)`,
+		`linear-gradient(180deg,rgba(7,9,25,.18) 0%,rgba(9,12,32,.66) 52%,rgba(8,10,28,.92) 100%)`,
+		`linear-gradient(145deg,#090B1D`,
+		`width:120px;height:120px`,
+		`width:96px;height:96px`,
+		`class="nt-eq"`,
+		`<strong>8</strong><span>首候选</span>`,
+		`发送 #听1 ~ #听8`,
+		`background:rgba(16,20,44,.26)`,
+		`border:1px solid rgba(211,169,255,.24)`,
+		`color:#F2C9E8`,
+		`color:#D8CBFF`,
+		`margin-top:14px`,
+		`OTONASHI · 音无`,
+	} {
+		if !strings.Contains(markup, want) {
+			t.Fatalf("dark card markup missing %q", want)
+		}
+	}
+	if count := strings.Count(markup, string(data.Cover)); count != 2 {
+		t.Fatalf("first cover occurs %d times, want backdrop and header artwork", count)
+	}
+	for _, unwanted := range []string{"by Rukawa", `background:rgba(255,255,255,.57)`} {
+		if strings.Contains(markup, unwanted) {
+			t.Fatalf("dark card markup still contains %q", unwanted)
+		}
+	}
+
+	data.Cover = ""
+	withoutCover, err := parsed.Render(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(withoutCover, `class="backdrop"`) || !strings.Contains(withoutCover, `linear-gradient(145deg,#090B1D`) {
+		t.Fatal("no-cover card must keep the deep-space gradient without an empty backdrop image")
+	}
+}
+
+func TestNeteaseCardRendererUsesTransparentHighDensityStableViewport(t *testing.T) {
+	instance := newNeteaseTestPlugin(t, nil, t.TempDir())
+	renderer := &smokeRenderer{}
+	data := buildNeteaseCardData("天之弱", neteaseCardFixtureTracks())
+	card, err := instance.neteaseCardRenderer(renderer, neteaseCardHeight(len(data.Songs)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := card.Render(context.Background(), data, "fallback"); !result.Image {
+		t.Fatalf("card render returned text: %#v", result)
+	}
+	options := renderer.request.Options
+	if options.Width != 700 || options.Height != neteaseCardHeight(len(data.Songs)) {
+		t.Fatalf("viewport = %dx%d", options.Width, options.Height)
+	}
+	if options.DeviceScaleFactor != 2 || options.WaitUntil != sdk.WaitDocumentStable ||
+		options.WaitSelector != "#ready" || !options.OmitBackground {
+		t.Fatalf("render options = %+v", options)
+	}
+	if !strings.Contains(renderer.request.HTML, `id="ready"`) {
+		t.Fatal("render request HTML has no #ready root")
+	}
+}
+
+func TestNeteasePickWithoutCoverUsesBackgroundAndCacheSeparatesIt(t *testing.T) {
+	var searches atomic.Int32
+	payload := neteaseSongDocument(neteaseSong(101, "天之弱", []string{"164"}, "天之弱", "", 184000, 8))
+	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		searches.Add(1)
+		return neteaseHTTPResponse(request, http.StatusOK, "application/json", payload), nil
+	})}
+	backgrounds := []string{"data:image/png;base64,QUJD", "data:image/png;base64,QUJFRg=="}
+	var backgroundCalls atomic.Int32
+	store := newTestStore()
+	instance := New(Options{
+		HTTPClient: client, NeteaseAPIBase: "https://music.163.com", TempDir: t.TempDir(),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Workers: 1, QueueSize: 8,
+		BackgroundImageWithOrigin: func(_ context.Context, request BackgroundImageRequest) BackgroundImage {
+			if request.AccountID != 10001 || request.GroupID != 20001 || request.UserID != 30001 || request.Store != store {
+				t.Errorf("background request = %+v", request)
+			}
+			index := int(backgroundCalls.Add(1)) - 1
+			return BackgroundImage{URI: backgrounds[index]}
+		},
+	}).(*plugin)
+	renderer := &recordingRenderer{image: testCardPNG(t)}
+	sender := newNeteaseSender()
+	for range 2 {
+		cmdCtx := newNeteaseContext(sender, renderer, store, 10001, 20001, 30001, "#点歌 天之弱")
+		if result, err := instance.handleNeteasePick(context.Background(), cmdCtx); err != nil || result != sdk.Stop {
+			t.Fatalf("pick = %v, %v", result, err)
+		}
+		if outgoing := sender.next(t); !neteaseHasSegment(outgoing, "image") {
+			t.Fatalf("pick outbound = %#v", outgoing.Message)
+		}
+	}
+	if searches.Load() != 1 || backgroundCalls.Load() != 2 || renderer.calls.Load() != 2 {
+		t.Fatalf("search=%d background=%d render=%d, want cached search and background-specific cards",
+			searches.Load(), backgroundCalls.Load(), renderer.calls.Load())
+	}
+	html := renderer.html()
+	if !strings.Contains(html, `class="backdrop"`) || strings.Count(html, backgrounds[1]) != 1 {
+		t.Fatalf("latest background was not rendered as backdrop only: %s", html)
+	}
+	if strings.Contains(html, backgrounds[0]) {
+		t.Fatal("stale background card was reused for a different backdrop")
+	}
+}
+
+func TestNeteasePickWithoutRendererDoesNotResolveBackground(t *testing.T) {
+	payload := neteaseSongDocument(neteaseSong(101, "天之弱", []string{"164"}, "天之弱", "", 184000, 8))
+	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return neteaseHTTPResponse(request, http.StatusOK, "application/json", payload), nil
+	})}
+	var backgroundCalls atomic.Int32
+	instance := New(Options{
+		HTTPClient: client, NeteaseAPIBase: "https://music.163.com", TempDir: t.TempDir(),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Workers: 1, QueueSize: 8,
+		BackgroundImageWithOrigin: func(context.Context, BackgroundImageRequest) BackgroundImage {
+			backgroundCalls.Add(1)
+			return BackgroundImage{URI: "data:image/png;base64,QUJD"}
+		},
+	}).(*plugin)
+	sender := newNeteaseSender()
+	cmdCtx := newNeteaseContext(sender, nil, newTestStore(), 10001, 20001, 30001, "#点歌 天之弱")
+	if result, err := instance.handleNeteasePick(context.Background(), cmdCtx); err != nil || result != sdk.Stop {
+		t.Fatalf("pick = %v, %v", result, err)
+	}
+	if text := neteaseOutgoingText(sender.next(t)); !strings.Contains(text, "01. 天之弱") {
+		t.Fatalf("text fallback = %q", text)
+	}
+	if backgroundCalls.Load() != 0 {
+		t.Fatalf("background provider called %d times without a renderer", backgroundCalls.Load())
+	}
+}
+
+func TestNeteaseBackgroundCardCacheIsolatesGroupVisibility(t *testing.T) {
+	payload := neteaseSongDocument(neteaseSong(101, "天之弱", []string{"164"}, "天之弱", "", 184000, 8))
+	var searches atomic.Int32
+	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		searches.Add(1)
+		return neteaseHTTPResponse(request, http.StatusOK, "application/json", payload), nil
+	})}
+	backgrounds := map[int64]string{
+		20001: "data:image/png;base64,R1JPVVBB",
+		20002: "data:image/png;base64,R1JPVVBC",
+	}
+	instance := New(Options{
+		HTTPClient: client, NeteaseAPIBase: "https://music.163.com", TempDir: t.TempDir(),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Workers: 1, QueueSize: 8,
+		BackgroundImageWithOrigin: func(_ context.Context, request BackgroundImageRequest) BackgroundImage {
+			background, ok := backgrounds[request.GroupID]
+			if !ok {
+				t.Errorf("unexpected background group %d", request.GroupID)
+			}
+			return BackgroundImage{URI: background}
+		},
+	}).(*plugin)
+	renderer := &recordingRenderer{image: testCardPNG(t)}
+	sender := newNeteaseSender()
+	store := newTestStore()
+	for _, testCase := range []struct {
+		group int64
+		user  int64
+		other int64
+	}{
+		{group: 20001, user: 30001, other: 20002},
+		{group: 20002, user: 30002, other: 20001},
+	} {
+		cmdCtx := newNeteaseContext(sender, renderer, store, 10001, testCase.group, testCase.user, "#点歌 天之弱")
+		if result, err := instance.handleNeteasePick(context.Background(), cmdCtx); err != nil || result != sdk.Stop {
+			t.Fatalf("group %d pick = %v, %v", testCase.group, result, err)
+		}
+		if outgoing := sender.next(t); !neteaseHasSegment(outgoing, "image") {
+			t.Fatalf("group %d outbound = %#v", testCase.group, outgoing.Message)
+		}
+		html := renderer.html()
+		if strings.Count(html, backgrounds[testCase.group]) != 1 || strings.Contains(html, backgrounds[testCase.other]) {
+			t.Fatalf("group %d received another group's backdrop: %s", testCase.group, html)
+		}
+	}
+	if searches.Load() != 1 || renderer.calls.Load() != 2 {
+		t.Fatalf("search=%d render=%d, want shared search and isolated background cards", searches.Load(), renderer.calls.Load())
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	cardEntries := 0
+	for key := range store.data {
+		if strings.HasPrefix(key, "rconsole:netease:card:v5:10001:") {
+			cardEntries++
+		}
+	}
+	if cardEntries != 2 {
+		t.Fatalf("persisted background cards = %d, want 2", cardEntries)
+	}
+}
+
+func TestLiveGoRenderRendererForwardsNeteaseCardOptions(t *testing.T) {
+	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		var payload struct {
+			Options map[string]any `json:"options"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]any{
+			"width": float64(700), "height": float64(neteaseCardHeight(8)),
+			"device_scale_factor": float64(2), "wait_until": sdk.WaitDocumentStable,
+			"wait_selector": "#ready", "omit_background": true,
+			"timeout_ms": float64(12000),
+		} {
+			if got := payload.Options[key]; got != want {
+				t.Errorf("forwarded option %s = %#v, want %#v", key, got, want)
+			}
+		}
+		return neteaseHTTPResponse(request, http.StatusOK, "image/png", testCardPNG(t)), nil
+	})}
+	renderer := &liveGoRenderRenderer{base: "http://go-render.local", client: client}
+	_, err := renderer.Render(context.Background(), sdk.RenderRequest{
+		HTML: "<html></html>",
+		Options: sdk.RenderOptions{
+			Width: 700, Height: neteaseCardHeight(8), DeviceScaleFactor: 2,
+			WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready", OmitBackground: true,
+			Timeout: 12 * time.Second,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -420,8 +799,8 @@ func TestNeteaseCacheKeysUseExpectedVersions(t *testing.T) {
 	if got := neteaseSearchCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:search:v2:") {
 		t.Fatalf("search cache key = %q, want v2 prefix", got)
 	}
-	if got := neteaseCardCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:card:v4:") {
-		t.Fatalf("card cache key = %q, want v4 prefix", got)
+	if got := neteaseCardCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:card:v5:") {
+		t.Fatalf("card cache key = %q, want v5 prefix", got)
 	}
 }
 
@@ -973,15 +1352,17 @@ func TestNeteaseCardLiveRender(t *testing.T) {
 	if len(bytesOut) >= 256<<10 {
 		t.Fatalf("outbound card = %d bytes, want < 256 KiB", len(bytesOut))
 	}
-	if !raceInstrumented && elapsed >= 200*time.Millisecond {
-		t.Fatalf("live render = %s, want < 200ms", elapsed)
+	// DPR2 与全幅虚化背景替代了旧 DPR1 的轻量版式；保留 2 秒失控预算，
+	// 不再把旧 200ms 耗时当成新版式的功能验收条件。
+	if !raceInstrumented && elapsed >= 2*time.Second {
+		t.Fatalf("live render = %s, want < 2s", elapsed)
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(bytesOut))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Width != 700 || config.Height != height {
-		t.Fatalf("card dimensions = %dx%d, want 700x%d", config.Width, config.Height, height)
+	if config.Width != 1400 || config.Height != height*2 {
+		t.Fatalf("card dimensions = %dx%d, want 1400x%d at DPR2", config.Width, config.Height, height*2)
 	}
 	directory := filepath.Join(os.TempDir(), "otonashi-card-render-check")
 	if err := os.MkdirAll(directory, 0o755); err != nil {

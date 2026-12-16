@@ -41,6 +41,27 @@ type GroupMemberLister interface {
 	GetGroupMemberList(context.Context, int64) ([]GroupMemberInfo, error)
 }
 
+// GroupInfoQuerier is an optional extension of Querier for backends that can
+// return one group's name and member counts (OneBot v11 get_group_info).
+//
+// It is deliberately separate from Querier for the same reason as
+// GroupMemberLister: adding a method to the stable interface would break every
+// existing implementation and fake (ADR 0004, ADR 0031). Plugins opt in with a
+// type assertion, and the core facade always implements it so the assertion
+// succeeds even when the backend cannot serve it; the call then returns
+// sdk.ErrQueryUnavailable.
+type GroupInfoQuerier interface {
+	GetGroupInfo(context.Context, int64) (GroupInfo, error)
+}
+
+// GroupInfo is a read-only metadata snapshot of one QQ group.
+type GroupInfo struct {
+	GroupID        int64
+	GroupName      string
+	MemberCount    int
+	MaxMemberCount int
+}
+
 // LoginInfo is the bot account identity.
 type LoginInfo struct {
 	UserID   int64

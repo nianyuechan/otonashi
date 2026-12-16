@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/nianyuechan/otonashi/Otonashi/internal/event"
@@ -140,5 +141,80 @@ func TestPermissionChecksCannotBeChangedByEarlierPluginContext(t *testing.T) {
 	}
 	if sender.outgoing.UserID != 20 || len(sender.outgoing.Message) != 1 {
 		t.Fatalf("denial reply lost original identity: %+v", sender.outgoing)
+	}
+}
+
+// TestPermissionsExposeAccountMasters pins the ADR 0029 export: the event
+// account's own master list, ascending, deduplicated, without non-positive
+// values, and always a non-nil slice.
+func TestPermissionsExposeAccountMasters(t *testing.T) {
+	policy := newPolicyState(sdk.Policy{Masters: map[int64][]int64{
+		10: {200, 100, 100, 0, -5, 300},
+		11: {900},
+	}})
+	for _, tc := range []struct {
+		name       string
+		selfID     int64
+		userID     int64
+		wantMaster bool
+		want       []int64
+	}{
+		{name: "sorted and deduplicated", selfID: 10, userID: 100, wantMaster: true, want: []int64{100, 200, 300}},
+		{name: "other account is isolated", selfID: 11, userID: 100, want: []int64{900}},
+		{name: "unknown account", selfID: 12, userID: 100, want: []int64{}},
+		{name: "zero self id", selfID: 0, userID: 100, want: []int64{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := policy.permissions(&event.Event{MessageType: "private", SelfID: tc.selfID, UserID: tc.userID})
+			if got.Masters == nil {
+				t.Fatal("Masters must be a non-nil slice so len() alone is enough")
+			}
+			if !reflect.DeepEqual(got.Masters, tc.want) {
+				t.Fatalf("Masters = %v, want %v", got.Masters, tc.want)
+			}
+			if got.IsMaster != tc.wantMaster {
+				t.Fatalf("IsMaster = %v, want %v", got.IsMaster, tc.wantMaster)
+			}
+		})
+	}
+}
+
+// TestPermissionMastersAreClonedPerPlugin proves the dispatch copy: one plugin
+// rewriting its own Masters slice must not change what the next plugin sees.
+func TestPermissionMastersAreClonedPerPlugin(t *testing.T) {
+	sender := &fakeSender{}
+	manager := NewWithOptions(sender, nil, Options{Policy: sdk.Policy{Masters: map[int64][]int64{10: {20, 30}}}})
+	var mutated, observed []int64
+	for _, p := range []*fakePlugin{
+		{descriptor: sdk.Descriptor{ID: "mutate", Version: "1", Priority: 1}, rules: func(r sdk.Router) error {
+			return r.Rule(sdk.Rule{ID: "mutate", Event: "message"}, func(_ context.Context, c *sdk.Context) (sdk.Result, error) {
+				if len(c.Permissions.Masters) != 2 {
+					t.Fatalf("mutating plugin saw %v", c.Permissions.Masters)
+				}
+				c.Permissions.Masters[0] = 999
+				mutated = append([]int64(nil), c.Permissions.Masters...)
+				return sdk.Next, nil
+			})
+		}},
+		{descriptor: sdk.Descriptor{ID: "observe", Version: "1", Priority: 2}, rules: func(r sdk.Router) error {
+			return r.Rule(sdk.Rule{ID: "observe", Event: "message"}, func(_ context.Context, c *sdk.Context) (sdk.Result, error) {
+				observed = append([]int64(nil), c.Permissions.Masters...)
+				return sdk.Stop, nil
+			})
+		}},
+	} {
+		if err := manager.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	startManager(t, manager)
+	if err := manager.HandleEvent(context.Background(), &event.Event{PostType: "message", MessageType: "private", SelfID: 10, UserID: 20}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(mutated, []int64{999, 30}) {
+		t.Fatalf("mutating plugin slice = %v", mutated)
+	}
+	if !reflect.DeepEqual(observed, []int64{20, 30}) {
+		t.Fatalf("second plugin saw a rewritten master list: %v", observed)
 	}
 }

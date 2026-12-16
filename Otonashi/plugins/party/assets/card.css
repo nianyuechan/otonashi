@@ -1,0 +1,345 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: transparent; }
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  color: #FFFFFF;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 全卡：无图时铺通透晴夜琉璃靛底；有图时整卡底色完全让位给插画。 */
+.card {
+  position: relative;
+  width: 760px;
+  padding: 24px;
+  border-radius: 28px;
+  overflow: hidden;
+  background: linear-gradient(160deg, #242e64 0%, #2f3c7d 52%, #3b4b96 100%);
+}
+.card.has-hero {
+  background: transparent;
+}
+
+.hero-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+}
+.hero-veil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(160deg, rgba(28, 36, 76, .14) 0%, rgba(255, 255, 255, .04) 55%, rgba(28, 36, 76, .10) 100%);
+}
+.card.has-hero .hero-veil {
+  background: linear-gradient(160deg, rgba(22, 28, 64, .10) 0%, rgba(255, 255, 255, 0) 48%, rgba(22, 28, 64, .08) 100%);
+}
+
+/* 主体：清亮冰晶玻璃。2–3 px 低模糊。 */
+.glass {
+  position: relative;
+  padding: 22px 24px 18px;
+  border-radius: 22px;
+  border: 1px solid rgba(226, 232, 255, .34);
+  background: linear-gradient(168deg, rgba(255, 255, 255, .10) 0%, rgba(255, 255, 255, .06) 46%, rgba(24, 32, 70, .10) 100%);
+  box-shadow: 0 18px 46px rgba(12, 18, 48, .22), inset 0 1px 0 rgba(255, 255, 255, .30), inset 0 0 28px rgba(255, 255, 255, .05);
+  backdrop-filter: blur(2px) saturate(1.12);
+  -webkit-backdrop-filter: blur(2px) saturate(1.12);
+}
+.card.has-hero .glass {
+  border-color: rgba(236, 238, 255, .48);
+  background: linear-gradient(168deg, rgba(255, 255, 255, .07) 0%, rgba(28, 36, 78, .06) 46%, rgba(26, 34, 72, .09) 100%);
+  box-shadow: 0 18px 46px rgba(14, 20, 54, .16), inset 0 1px 0 rgba(255, 255, 255, .48), inset 0 0 28px rgba(255, 255, 255, .08);
+  backdrop-filter: blur(2px) saturate(1.18) brightness(1.06);
+  -webkit-backdrop-filter: blur(2px) saturate(1.18) brightness(1.06);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  height: 56px;
+}
+.head-main { flex: 1; min-width: 0; }
+.kicker {
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: .30em;
+  text-transform: uppercase;
+  color: #E4EAFF;
+  text-shadow: 0 0 1px rgba(6, 9, 24, .98), 0 1px 2px rgba(6, 9, 24, .95), 0 0 8px rgba(6, 9, 24, .82); -webkit-text-stroke: .4px rgba(8, 12, 30, .42);
+}
+.title {
+  margin: 6px 0 0;
+  font-size: 27px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: #FFFFFF;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 0 1.5px rgba(8, 12, 34, .98), 0 1px 2px rgba(8, 12, 34, .94), 0 0 8px rgba(8, 12, 34, .74); -webkit-text-stroke: .45px rgba(10, 14, 38, .48);
+}
+.badge {
+  flex: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: #F6F0FF;
+  background: rgba(30, 38, 84, .30);
+  border: 1px solid rgba(222, 222, 255, .46);
+  text-shadow: 0 0 1px rgba(6, 9, 24, .98), 0 1px 2px rgba(6, 9, 24, .95), 0 0 8px rgba(6, 9, 24, .82); -webkit-text-stroke: .4px rgba(8, 12, 30, .42);
+}
+.card.has-hero .badge {
+  color: #FFFFFF;
+  background: rgba(38, 46, 98, .20);
+  border-color: rgba(236, 236, 255, .48);
+}
+.summary {
+  margin: 16px 0 12px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #EEF2FF;
+  text-shadow: 0 0 1px rgba(6, 9, 24, .98), 0 1px 2px rgba(6, 9, 24, .95), 0 0 8px rgba(6, 9, 24, .82); -webkit-text-stroke: .4px rgba(8, 12, 30, .42);
+}
+
+.rows { display: flex; flex-direction: column; gap: 6px; }
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(226, 232, 255, .34);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .10) 0%, rgba(24, 32, 70, .12) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24);
+  backdrop-filter: blur(3px) saturate(1.06);
+  -webkit-backdrop-filter: blur(3px) saturate(1.06);
+}
+.card.has-hero .row {
+  border-color: rgba(232, 236, 255, .42);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .07) 0%, rgba(24, 30, 68, .12) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .30);
+  backdrop-filter: blur(3px) saturate(1.14) brightness(1.04);
+  -webkit-backdrop-filter: blur(3px) saturate(1.14) brightness(1.04);
+}
+.row.win {
+  border-color: rgba(255, 224, 130, .55);
+  box-shadow: inset 0 1px 0 rgba(255, 244, 200, .42);
+}
+
+.rank {
+  flex: none;
+  width: 30px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #EEF2FF;
+  background: rgba(255, 255, 255, .12);
+  border: 1px solid rgba(226, 232, 255, .34);
+  text-shadow: 0 0 1px rgba(6, 9, 24, .98), 0 1px 2px rgba(6, 9, 24, .95), 0 0 8px rgba(6, 9, 24, .82); -webkit-text-stroke: .4px rgba(8, 12, 30, .42);
+}
+.rank.top {
+  color: #FFE082;
+  background: rgba(255, 224, 130, .16);
+  border-color: rgba(255, 224, 130, .48);
+  text-shadow: 0 0 1px rgba(24, 14, 2, .95), 0 1px 2px rgba(24, 14, 2, .90), 0 0 7px rgba(24, 14, 2, .78); -webkit-text-stroke: .4px rgba(40, 26, 6, .38);
+}
+.tag {
+  flex: none;
+  width: 30px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #FFE9A8;
+  background: rgba(255, 224, 130, .14);
+  border: 1px solid rgba(255, 224, 130, .42);
+  text-shadow: 0 0 1px rgba(24, 14, 2, .95), 0 1px 2px rgba(24, 14, 2, .90), 0 0 7px rgba(24, 14, 2, .78); -webkit-text-stroke: .4px rgba(40, 26, 6, .38);
+}
+
+.who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.name {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  color: #FFFFFF;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 0 1.5px rgba(8, 12, 34, .98), 0 1px 2px rgba(8, 12, 34, .94), 0 0 8px rgba(8, 12, 34, .74); -webkit-text-stroke: .45px rgba(10, 14, 38, .48);
+}
+.meta {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 15px;
+  color: #E4EAFF;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 0 1.5px rgba(8, 12, 34, .98), 0 1px 2px rgba(8, 12, 34, .94), 0 0 6px rgba(8, 12, 34, .76);
+}
+
+.score {
+  flex: none;
+  min-width: 72px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #F5F2FF;
+  background: rgba(255, 255, 255, .12);
+  border: 1px solid rgba(226, 232, 255, .38);
+  text-shadow: 0 0 1.5px rgba(8, 12, 34, .98), 0 1px 2px rgba(8, 12, 34, .94), 0 0 8px rgba(8, 12, 34, .74); -webkit-text-stroke: .45px rgba(10, 14, 38, .48);
+}
+.score.none {
+  color: #E4EAFF;
+  background: rgba(24, 32, 70, .12);
+  border-color: rgba(226, 232, 255, .28);
+  font-weight: 500;
+  opacity: .9;
+}
+.score.win {
+  color: #FFE082;
+  background: rgba(255, 224, 130, .16);
+  border-color: rgba(255, 224, 130, .48);
+  text-shadow: 0 0 1px rgba(24, 14, 2, .95), 0 1px 2px rgba(24, 14, 2, .90), 0 0 7px rgba(24, 14, 2, .78); -webkit-text-stroke: .4px rgba(40, 26, 6, .38);
+}
+
+/* 大话骰结算行：固定 64 px，含 5 颗骰面。 */
+.row.dice-row { height: 64px; }
+.dice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.die {
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #F5F2FF;
+  background: rgba(255, 255, 255, .12);
+  border: 1px solid rgba(226, 232, 255, .38);
+  text-shadow: 0 0 1px rgba(6, 9, 24, .98), 0 1px 2px rgba(6, 9, 24, .95), 0 0 8px rgba(6, 9, 24, .82); -webkit-text-stroke: .4px rgba(8, 12, 30, .42);
+}
+.die.one {
+  color: #FFE082;
+  background: rgba(255, 224, 130, .16);
+  border-color: rgba(255, 224, 130, .48);
+  text-shadow: 0 0 1px rgba(24, 14, 2, .95), 0 1px 2px rgba(24, 14, 2, .90), 0 0 7px rgba(24, 14, 2, .78); -webkit-text-stroke: .4px rgba(40, 26, 6, .38);
+}
+
+/* 故事接龙合集：段落高度由 wrapCount 模型精确计算。 */
+.story-opening,
+.story-seg {
+  margin: 0 0 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(226, 232, 255, .34);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .10) 0%, rgba(24, 32, 70, .12) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24);
+  backdrop-filter: blur(3px) saturate(1.06);
+  -webkit-backdrop-filter: blur(3px) saturate(1.06);
+}
+.card.has-hero .story-opening,
+.card.has-hero .story-seg {
+  border-color: rgba(232, 236, 255, .42);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .07) 0%, rgba(24, 30, 68, .12) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .30);
+  backdrop-filter: blur(3px) saturate(1.14) brightness(1.04);
+  -webkit-backdrop-filter: blur(3px) saturate(1.14) brightness(1.04);
+}
+.story-opening { margin-bottom: 8px; }
+.story-label,
+.seg-head {
+  height: 16px;
+  line-height: 16px;
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #FFE9A8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 0 1px rgba(24, 14, 2, .95), 0 1px 2px rgba(24, 14, 2, .90), 0 0 7px rgba(24, 14, 2, .78); -webkit-text-stroke: .35px rgba(40, 26, 6, .34);
+}
+.story-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 24px;
+  color: #FFFFFF;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  text-shadow: 0 0 1.5px rgba(8, 12, 34, .98), 0 1px 2px rgba(8, 12, 34, .94), 0 0 8px rgba(8, 12, 34, .74); -webkit-text-stroke: .45px rgba(10, 14, 38, .48);
+}
+.story-meta {
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(226, 232, 255, .34);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .08) 0%, rgba(24, 32, 70, .10) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+  backdrop-filter: blur(3px) saturate(1.06);
+  -webkit-backdrop-filter: blur(3px) saturate(1.06);
+}
+.card.has-hero .story-meta {
+  border-color: rgba(232, 236, 255, .42);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .06) 0%, rgba(24, 30, 68, .10) 100%);
+}
+.meta-line {
+  font-size: 12.5px;
+  line-height: 20px;
+  color: #EEF2FF;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  text-shadow: 0 0 1px rgba(6, 9, 24, .98), 0 1px 2px rgba(6, 9, 24, .95), 0 0 8px rgba(6, 9, 24, .82); -webkit-text-stroke: .4px rgba(8, 12, 30, .42);
+}
+.meta-line + .meta-line { margin-top: 4px; }
+
+.footer {
+  margin-top: 16px;
+  height: 16px;
+  line-height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #EEF2FF;
+  text-shadow: 0 0 1px rgba(6, 9, 24, .98), 0 1px 2px rgba(6, 9, 24, .95), 0 0 8px rgba(6, 9, 24, .82); -webkit-text-stroke: .4px rgba(8, 12, 30, .42);
+}
+.brand { letter-spacing: .26em; text-transform: uppercase; color: #DCE4FF; }
+#ready { position: absolute; width: 1px; height: 1px; opacity: 0; }

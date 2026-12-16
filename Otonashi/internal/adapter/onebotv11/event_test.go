@@ -154,6 +154,22 @@ func TestDecodeEventPreservesExactSegmentNumbers(t *testing.T) {
 	}
 }
 
+func TestDecodeEventSnowLumaSignedReplyID(t *testing.T) {
+	// 脱敏自 SnowLuma 实机证据：事件与回执均可出现有符号负数 ID；账号字段改为合成值。
+	raw := `{"post_type":"message","message_type":"group","self_id":9000,"message_id":-1955666391,"user_id":10001,"group_id":20001,"message":[{"type":"reply","data":{"id":"-1086832118"}},{"type":"text","data":{"text":" #查看原图"}}]}`
+	evt, err := DecodeEvent([]byte(raw))
+	if err != nil {
+		t.Fatalf("DecodeEvent() error = %v", err)
+	}
+	publicEvent := &sdk.Event{Message: sdkSegments(evt)}
+	if id, ok := sdk.ReplyTargetMessageID(publicEvent); !ok || id != -1086832118 {
+		t.Fatalf("signed reply id = %d,%v, want -1086832118,true", id, ok)
+	}
+	if _, ok := sdk.ReplyTargetID(publicEvent); ok {
+		t.Fatal("positive-only recall helper accepted a negative reply id")
+	}
+}
+
 func sdkSegments(evt *event.Event) []sdk.Segment {
 	segments := make([]sdk.Segment, len(evt.Message))
 	for index, segment := range evt.Message {

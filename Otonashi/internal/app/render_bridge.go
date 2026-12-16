@@ -23,7 +23,7 @@ func (r pluginRenderer) Render(ctx context.Context, request sdk.RenderRequest) (
 	if err != nil {
 		return sdk.RenderImage{}, err
 	}
-	return sdk.RenderImage{Data: append([]byte(nil), image.Data...), Width: image.Width, Height: image.Height}, nil
+	return sdk.RenderImage{Data: append([]byte(nil), image.Data...), Width: image.Width, Height: image.Height, Format: image.Format}, nil
 }
 
 func (r pluginRenderer) RenderWithFallback(ctx context.Context, request sdk.RenderRequest) sdk.RenderOutcome {
@@ -33,6 +33,7 @@ func (r pluginRenderer) RenderWithFallback(ctx context.Context, request sdk.Rend
 			Data:   append([]byte(nil), outcome.Image.Data...),
 			Width:  outcome.Image.Width,
 			Height: outcome.Image.Height,
+			Format: outcome.Image.Format,
 		}
 		return sdk.RenderOutcome{Image: &image, Err: outcome.Err}
 	}
@@ -41,7 +42,8 @@ func (r pluginRenderer) RenderWithFallback(ctx context.Context, request sdk.Rend
 
 func toRenderRequest(request sdk.RenderRequest) renderclient.Request {
 	return renderclient.Request{
-		HTML: request.HTML,
+		HTML:     request.HTML,
+		FilePath: request.FilePath,
 		Options: renderclient.RenderOptions{
 			Width:             request.Options.Width,
 			Height:            request.Options.Height,
@@ -50,6 +52,9 @@ func toRenderRequest(request sdk.RenderRequest) renderclient.Request {
 			WaitUntil:         request.Options.WaitUntil,
 			WaitSelector:      request.Options.WaitSelector,
 			OmitBackground:    request.Options.OmitBackground,
+			CaptureSelector:   request.Options.CaptureSelector,
+			ImageFormat:       request.Options.ImageFormat,
+			ImageQuality:      request.Options.ImageQuality,
 		},
 	}
 }

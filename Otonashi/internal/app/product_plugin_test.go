@@ -20,7 +20,7 @@ import (
 func TestCustomAPIStaysOutOfTheBenchAssembly(t *testing.T) {
 	build := func() config.Config {
 		cfg := config.Default()
-		cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+		cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 		cfg.OneBot.AccessToken = "offline-test-token"
 		cfg.Plugins.EmojiLibraryRoot = filepath.Join(t.TempDir(), "missing-library")
 		cfg.Plugins.Settings = map[string]pluginconfig.Layers{
@@ -63,7 +63,7 @@ func TestCustomAPIStaysOutOfTheBenchAssembly(t *testing.T) {
 // registration fail with the plugin id, which is a cheap, offline probe.
 func TestBuiltinProductPluginsAreDefaultAndCanBeDisabled(t *testing.T) {
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 	cfg.OneBot.AccessToken = "offline-test-token"
 	cfg.Plugins.AllowedCapabilities = []sdk.Capability{sdk.CapabilityRender}
 
@@ -91,7 +91,7 @@ func TestBuiltinProductPluginsAreDefaultAndCanBeDisabled(t *testing.T) {
 // capability instead of mounting a plugin whose store is always nil.
 func TestDefaultFortunePluginDeclaresStorageAndRender(t *testing.T) {
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 	cfg.OneBot.AccessToken = "offline-test-token"
 	cfg.Plugins.AllowedCapabilities = []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityRender}
 
@@ -109,8 +109,9 @@ func TestDefaultFortunePluginDeclaresStorageAndRender(t *testing.T) {
 // a OneBot connection exercises registration and lifecycle only.
 func TestDefaultProductPluginsIncludeLogierSlices(t *testing.T) {
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 	cfg.OneBot.AccessToken = "offline-test-token"
+	withOfflineMemes(t, &cfg)
 
 	application, err := NewWith(cfg, Options{DisableBuiltinDebug: true})
 	if err != nil {

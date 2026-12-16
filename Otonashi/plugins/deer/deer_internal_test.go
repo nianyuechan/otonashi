@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -181,6 +182,62 @@ func TestDeerTemplateEscapesUserText(t *testing.T) {
 	}
 }
 
+func TestDeerGlassCardTemplates(t *testing.T) {
+	templates := map[string]string{
+		"calendar": deerCalendarTemplate,
+		"friends":  deerFriendsTemplate,
+		"board":    deerBoardTemplate,
+	}
+	for name, text := range templates {
+		for _, want := range []string{
+			"{{.PosterCSS}}", ".backdrop{background-image:linear-gradient(160deg", `class="backdrop{{if not .BackgroundURI}} fallback{{end}}"`,
+			".container{height:calc(100vh - 48px)}", ".footer{margin-top:14px}", "OTONASHI · 音无", `id="ready"`,
+			"#1B1F3B", "#2F3464",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s template misses %q", name, want)
+			}
+		}
+	}
+	for _, want := range []string{
+		`grid-template-columns:repeat(7,1fr)`, `<div class="stats">`, `<div class="stat"><b>{{.Total}}</b>`,
+		`<div class="stat"><b>{{.Counted}}</b>`, `<div class="stat"><b>{{.Month}}</b>`,
+		".cell.today", ".count.one", "box-shadow:0 0 12px", ".name.name-long{font-size:12px",
+	} {
+		if !strings.Contains(deerCalendarTemplate, want) {
+			t.Errorf("calendar template misses %q", want)
+		}
+	}
+	for _, want := range []string{".rank.top1", "#F6C9D9", "#D9AE68", ".rank.top2", "#E4E7F3", ".rank.top3", "#9B82C8", "border-radius:50%"} {
+		if !strings.Contains(deerBoardTemplate, want) {
+			t.Errorf("board template misses medal style %q", want)
+		}
+	}
+}
+
+type deerOriginHigherPriorityArbiter struct{}
+
+func (deerOriginHigherPriorityArbiter) ClaimsText(string) bool           { return false }
+func (deerOriginHigherPriorityArbiter) ClaimsLiteral(string) bool        { return false }
+func (deerOriginHigherPriorityArbiter) ClaimsHigherPriority(string) bool { return true }
+
+func TestDeerOriginDoesNotUseBusinessCommandPriorityYield(t *testing.T) {
+	plugin := New(Options{}).(*deerPlugin)
+	store := deerTestStore{}
+	ctx, sender, _ := deerUnitContext(store, &sdk.Event{
+		SelfID: 10, MessageID: 991, MessageType: "group", GroupID: 100, UserID: 20,
+		Message: []sdk.Segment{sdk.Text("#查看原图")},
+	})
+	ctx.Commands = deerOriginHigherPriorityArbiter{}
+	result, err := plugin.handleOrigin(context.Background(), ctx)
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("origin result=%v err=%v", result, err)
+	}
+	if got := sender.last(); got != pluginkit.OriginNoReplyText {
+		t.Fatalf("origin reply = %q, want %q", got, pluginkit.OriginNoReplyText)
+	}
+}
+
 func TestDeerParseDayArgument(t *testing.T) {
 	if day, has, err := deerParseDayArgument("", 16); has || err != nil || day != 0 {
 		t.Fatalf("empty argument = %d,%v,%v", day, has, err)
@@ -223,18 +280,18 @@ func TestDeerLoadMonthRejectsCorruptValues(t *testing.T) {
 	}
 	for index, raw := range corrupt {
 		store := deerTestStore{"deer:month:10:2026-11": []byte(raw)}
-		_, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
+		_, _, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
 		if !found || err == nil || !strings.Contains(err.Error(), "corrupt") {
 			t.Fatalf("case %d: found=%v err=%v", index, found, err)
 		}
 	}
 	store := deerTestStore{"deer:month:10:2026-11": []byte(valid)}
-	record, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
+	record, _, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
 	if err != nil || !found || record.Users["20"].Days["16"] != 2 {
 		t.Fatalf("valid record = %+v found=%v err=%v", record, found, err)
 	}
 	store = deerTestStore{}
-	_, found, err = deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
+	_, _, found, err = deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
 	if err != nil || found {
 		t.Fatalf("missing record = found=%v err=%v", found, err)
 	}
@@ -487,7 +544,7 @@ func TestDeerCommandUsesSingleTimeSnapshot(t *testing.T) {
 				t.Fatalf("clock reads = %d, want %d", clock.calls, test.wantCalls)
 			}
 			key := "deer:month:10:" + test.keyMonth
-			record, found, loadErr := deerLoadMonth(context.Background(), store, key, test.keyMonth)
+			record, _, found, loadErr := deerLoadMonth(context.Background(), store, key, test.keyMonth)
 			if loadErr != nil || !found {
 				t.Fatalf("persisted month load = found=%v err=%v raw=%s", found, loadErr, store[key])
 			}
@@ -521,7 +578,7 @@ func TestDeerHelpUsesSingleTimeSnapshotAndReleasesLocks(t *testing.T) {
 	if clock.calls != 1 {
 		t.Fatalf("help clock reads = %d, want 1", clock.calls)
 	}
-	record, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-01", "2026-01")
+	record, _, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-01", "2026-01")
 	if err != nil || !found {
 		t.Fatalf("help month load = found=%v err=%v raw=%s", found, err, store["deer:month:10:2026-01"])
 	}
@@ -600,7 +657,7 @@ func TestDeerLoadMonthStrictShapes(t *testing.T) {
 	for name, raw := range corrupt {
 		t.Run(name, func(t *testing.T) {
 			store := deerTestStore{"deer:month:10:2026-11": []byte(raw)}
-			_, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
+			_, _, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
 			if !found || err == nil || !strings.Contains(err.Error(), "corrupt") {
 				t.Fatalf("invalid record accepted: found=%v err=%v", found, err)
 			}
@@ -637,7 +694,7 @@ func TestDeerLoadMonthStrictShapes(t *testing.T) {
 	for name, raw := range valid {
 		t.Run(name, func(t *testing.T) {
 			store := deerTestStore{"deer:month:10:2026-11": []byte(raw)}
-			record, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
+			record, _, found, err := deerLoadMonth(context.Background(), store, "deer:month:10:2026-11", "2026-11")
 			if err != nil || !found || record.Users == nil {
 				t.Fatalf("valid record rejected: found=%v err=%v", found, err)
 			}
@@ -721,7 +778,7 @@ func TestDeerMonthTotalExactlyMaxIsAllowed(t *testing.T) {
 	if strings.Contains(sender.last(), "上限") || strings.Contains(sender.last(), "损坏") {
 		t.Fatalf("total MaxInt64 was rejected: %s", sender.last())
 	}
-	record, _, err := deerLoadMonth(context.Background(), store, key, "2026-11")
+	record, _, _, err := deerLoadMonth(context.Background(), store, key, "2026-11")
 	if err != nil {
 		t.Fatal(err)
 	}

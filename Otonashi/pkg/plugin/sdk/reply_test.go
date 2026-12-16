@@ -119,3 +119,27 @@ func TestReplyTargetIDFormats(t *testing.T) {
 		})
 	}
 }
+
+func TestReplyTargetMessageIDAcceptsSignedNonZeroIDs(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		data map[string]any
+		want int64
+		ok   bool
+	}{
+		{name: "positive", data: map[string]any{"id": "12345"}, want: 12345, ok: true},
+		{name: "negative string", data: map[string]any{"id": "-1086832118"}, want: -1086832118, ok: true},
+		{name: "negative number", data: map[string]any{"id": json.Number("-1955666391")}, want: -1955666391, ok: true},
+		{name: "negative int64", data: map[string]any{"id": int64(-42)}, want: -42, ok: true},
+		{name: "zero", data: map[string]any{"id": 0}},
+		{name: "malformed", data: map[string]any{"id": "not-a-number"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			evt := &Event{Message: []Segment{{Type: "reply", Data: test.data}}}
+			id, ok := ReplyTargetMessageID(evt)
+			if id != test.want || ok != test.ok {
+				t.Fatalf("ReplyTargetMessageID() = %d, %v; want %d, %v", id, ok, test.want, test.ok)
+			}
+		})
+	}
+}

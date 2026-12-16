@@ -24,11 +24,13 @@
 | 上下文 | `Context`（Event/Sender/Runtime/Session/Permissions/Store/Config）、`TaskContext` | 稳定 |
 | 会话 | `Session`（Set/Clear，一次性、按账号/用户/消息类型/群隔离） | 稳定 |
 | 任务 | `Task`、`TaskFunc`（串行、必须响应 ctx 取消） | 稳定 |
-| 事件模型 | `Event`、`Segment`、`SenderInfo`、`RuntimeContext` | 稳定 |
+| 事件模型 | `Event`、`Segment`、`SenderInfo`、`RuntimeContext`（含进程内 `DispatchID`，用于零协议消息 ID 时的事件内协调）；`Event.Duration` 为 OneBot v11 notice 顶层 `duration` 的原始秒数（`group_ban` 使用，0 表示未提供），属新增字段 | 稳定 |
+| 引用解析 | `ReplyTargetID`（正数 ID，撤回等破坏性操作）、`ReplyTargetMessageID`（非零有符号 ID，只读查询） | 稳定 |
 | 发送 | `Sender`（含 `DeleteMessage`）、`Outgoing`、`SendResult`、`(*Context).Reply`、`(*Context).Recall` | 稳定 |
 | 只读查询 | `Querier`（3 方法）、`GroupMemberLister`（可选群成员列表，ADR 0011）、`LoginInfo`/`MessageRecord`/`GroupMemberInfo` | 稳定 |
 | 策略 | `Policy`、`Capability`（messages/render/storage） | 稳定 |
 | 权限 | `Permission` 及角色常量 | 稳定 |
+| 权限快照 | `Permissions`（`IsMaster`/`IsOwner`/`IsAdmin` + 只读 `Masters []int64` 本账号核心主人列表，ADR 0029） | 稳定 |
 | 存储 | `KVStore`、`ConfigView`、六个哨兵错误 | 稳定 |
 | 时间 | `Clock` | **保留**（接口占位，未启用；不得依赖） |
 
@@ -40,11 +42,17 @@
 |---|---|---|
 | `avatar.go` | `QQAvatarPrimarySize`、`QQAvatarFallbackSize`、`QQAvatarOutputSize`、`QQAvatarCacheTTL`、`QQAvatarEndpoint`、`AvatarFetcher`、`NewAvatarFetcher`、`FetchQQAvatarDataURI`、`FetchQQAvatarDataURIWithStore` | `stable` |
 | `card.go` | `MaxCardBytes`、`DefaultCardWidth`、`DefaultCardHeight`、`CardOptions`、`CardRenderer`、`CardResult`、`NewCardRenderer`、`NewCardRendererFromTemplate`、`CompressCard`、`CompressCardTo`、`DecodeCardBytes` | `stable` |
-| `httpclient.go` | `DefaultMaxRedirects`、`DefaultHTTPTimeout`、`HTTPClient`、`NewHTTPClient` | `stable` |
+| `httpclient.go` | `DefaultMaxRedirects`、`DefaultHTTPTimeout`、`HTTPClient`、`NewHTTPClient`、`RedirectPolicy` | `stable` |
 | `image.go` | `DefaultCoverMaxWidth`、`MaxCoverInputBytes`、`MaxCoverOutputBytes`、`CoverDataURI`、`ImageDataURI` | `stable` |
 | `loader.go` | `Loader`、`NewLoader` | `stable` |
 | `theme.go` | `CardTheme`、`ThemeMediaLight`、`ThemeWarmLight`、`ThemeMysticDark`、`ThemeFreshLight`、`CardThemeClass`、`CardDesignCSS`、`CardBaseCSS`、`CardComponentsCSS`、`BrandWatermarkCSS`、`CoverScrimCSS`、`BrandWatermarkHTML`、`JournalCornersHTML` | `stable` |
+| `avatar.go` | `GroupAvatarEndpoint`、`NewGroupAvatarFetcher`、`FetchGroupAvatarDataURI`、`FetchGroupAvatarDataURIWithStore`（`AvatarFetcher.KeyPrefix` 字段） | `stable` |
+| `poster.go` | `PosterGlassCSS` | `stable` |
+| `origin.go` | `OriginCommandText`、`OriginPattern`、`OriginNoReplyText`、`OriginEmptyText`、`OriginMissingText`、`OriginMessageTTL`、`OriginImageTTL`、`OriginMessageRecord`、`OriginLookupState`、`OriginMissing`、`OriginFound`、`OriginEmpty`、`OriginMessageKey`、`OriginImageKey`、`StoreCardOrigin`、`LoadOrigin`、`HandleCardOriginCommand` | `stable` |
 | `stability.go` | `Stability`（`sdk.Stability` 的别名）、`StabilityOf` | `stable` |
+| `command.go` | `CommandText`、`ReplyText`（2026-12-15 新增） | `experimental` |
+
+`CommandText(event *sdk.Event) string` 只拼接 `text` 消息段的文本并 `TrimSpace`，绝不复用或解析 CQ 码；`event == nil` 返回空串。`ReplyText(ctx, c, text)` 补全当前规则并返回 `sdk.Stop`；`c == nil` 返回 `pluginkit: nil context` 错误而不是 panic。两者在 `stability.go` 登记为 `experimental`，待多包长期验证后再评估是否升为 `stable`；nil 安全属于其当前契约，测试锚点为 `pkg/plugin/pluginkit/command_test.go`。
 
 `Stability` 直接复用 `sdk.Stability` 的三个等级，不另造一套枚举；`StabilityOf(name)` 返回该工具包的声明等级与是否存在。新增导出符号必须先登记，删除符号必须同步清表，否则 `stability_test.go` 失败。迁入时旧 `Otonashi/internal/pluginkit` 已整体移除，不保留转发别名。
 
@@ -66,6 +74,7 @@
 | 删除、改名、类型变化 | 不兼容：必须写 ADR + 迁移说明，并给出至少一个版本的过渡期 |
 | 语义变化（如 `Session` 消费顺序、`Stop` 的作用范围） | 视为不兼容，必须有契约测试 + ADR |
 | `Clock` 这类"保留接口" | 未启用前不视为契约；启用时单独 ADR |
+| `OriginPattern` 放宽为 `^\s*#?查看原图\s*$`（2026-12-14） | 视为语义变化：`stable` 符号的匹配集合扩大，但 `#查看原图` 行为逐字不变。共享链对**省略 `#`** 的调用启用“引用两层契约”：无引用静默、链尾未命中静默，只有引用命中回执时才回答；静态文本常量 `OriginCommandText` 与三句提示文案保持原值，帮助卡展示字样仍为 `#查看原图` |
 
 ### 4. 本轮不做版本号机制
 
@@ -85,7 +94,7 @@
 
 分级不是"写在注释里就算"：两个包各自的 `stability_test.go` 用 `go/ast` 扫描本包所有非测试文件，要求**每个导出顶层符号都被登记**，同时**登记表里不能有已经不存在的符号**。新增一个导出类型却忘了分级，测试直接失败——这样表不会和代码漂移。
 
-`experimental` 现在没有条目，是因为现有导出符号都已稳定；等级本身保留，等真正需要试错的接口再用。
+`experimental` 目前仅包含 2026-12-15 新增的 `pluginkit.{CommandText,ReplyText}`（Yunzai 首批扩展插件共用的纯文本命令 helpers，nil 安全契约见 §1.1）；其余导出符号都已稳定，等级本身保留，等真正需要试错的接口再用。
 
 ## 6. 插件 import 边界门禁（2026-11-28）
 

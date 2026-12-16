@@ -21,7 +21,9 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/app"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
 )
 
 type deerE2EAction struct {
@@ -67,6 +69,33 @@ func deerE2EOversizePNG(t *testing.T) []byte {
 		t.Fatalf("oversize fixture is not a decodable PNG: %v", err)
 	}
 	return data
+}
+
+// withOfflineMemes keeps this assembly test off the public meme generator.
+// app.New always mounts memes.core, which falls back to
+// memes.DefaultMemeBaseURL when no plugin settings exist; its one-shot
+// memes.availability task would then spend a 3s budget on
+// GET https://h.winterqkl.cn/memes/keys. The loopback endpoint answers 503
+// immediately, and a failed lookup deliberately keeps the full bundled corpus
+// (an empty key list would filter the accept index to zero templates).
+// enabled=false stops the generator from claiming a bare keyword before the
+// deer handler under test, while base_url still has to be overridden because
+// the availability probe runs regardless of enabled.
+func withOfflineMemes(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "offline", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	if cfg.Plugins.Settings == nil {
+		cfg.Plugins.Settings = make(map[string]pluginconfig.Layers, 1)
+	}
+	cfg.Plugins.Settings[memes.PluginID] = pluginconfig.Layers{
+		Defaults: map[string]any{
+			"enabled":  false,
+			"base_url": server.URL + "/memes/",
+		},
+	}
 }
 
 func TestDeerDefaultBuildThroughFakeOneBot(t *testing.T) {
@@ -225,6 +254,7 @@ func TestDeerDefaultBuildThroughFakeOneBot(t *testing.T) {
 	cfg.Render.URL = renderServer.URL
 	cfg.Render.MaxRetries = 0
 	cfg.Render.Timeout = 5 * time.Second
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -326,10 +356,17 @@ func TestDeerDefaultBuildThroughFakeOneBot(t *testing.T) {
 		return deerOutgoingTextFromAction(reply)
 	}
 
+	// The card title and the accepted backfill range follow the wall clock: the
+	// default assembly has no clock injection, so a frozen month or day here rots
+	// as soon as the calendar rolls over (a fixed day 3 is rejected on the 1st).
+	now := time.Now()
+	month := now.Format("2006-01")
+	today := now.Day()
+
 	// A plain default build must answer 鹿 with the real render HTTP client.
 	send(20, "鹿")
 	expectImage()
-	if !strings.Contains(lastHTML(), "2026-11 鹿月历") || !strings.Contains(lastHTML(), "今天第 1 次") {
+	if !strings.Contains(lastHTML(), month+" 鹿月历") || !strings.Contains(lastHTML(), "今天第 1 次") {
 		t.Fatalf("first card html = %s", lastHTML())
 	}
 	send(20, "🦌")
@@ -340,7 +377,7 @@ func TestDeerDefaultBuildThroughFakeOneBot(t *testing.T) {
 	expectImage()
 	send(24, "鹿") // not in the member snapshot
 	expectImage()
-	send(23, "戒鹿3") // creates a zero-total month record
+	send(23, fmt.Sprintf("戒鹿%d", today)) // creates a zero-total month record
 	expectImage()
 	send(20, "看鹿")
 	expectImage()
@@ -379,7 +416,7 @@ func TestDeerDefaultBuildThroughFakeOneBot(t *testing.T) {
 	renderStatus.Store(http.StatusInternalServerError)
 	send(20, "鹿")
 	text := expectText()
-	for _, want := range []string{"【鹿月历】2026-11 · 名片20", "状态：今天第 3 次", "本月合计：3 次", "图片暂时不可用"} {
+	for _, want := range []string{"【鹿月历】" + month + " · 名片20", "状态：今天第 3 次", "本月合计：3 次", "图片暂时不可用"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("render failure text missing %q:\n%s", want, text)
 		}
@@ -463,7 +500,7 @@ func TestDeerDefaultBuildThroughFakeOneBot(t *testing.T) {
 	// confirmed against the current group before the increment.
 	sendReply(1234, "帮鹿", 502)
 	text = expectText()
-	for _, want := range []string{"【鹿月历】2026-11 · 名片20", "状态：帮助成功", "本月合计：6 次", "图片暂时不可用"} {
+	for _, want := range []string{"【鹿月历】" + month + " · 名片20", "状态：帮助成功", "本月合计：6 次", "图片暂时不可用"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("help render failure text missing %q:\n%s", want, text)
 		}

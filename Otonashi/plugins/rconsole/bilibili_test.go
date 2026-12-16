@@ -586,8 +586,15 @@ func TestBilibiliCoverDataURIFallsBackToOriginalURL(t *testing.T) {
 	}
 }
 
+type onlineHangTransport func(*http.Request) (*http.Response, error)
+
+func (f onlineHangTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
 func TestBilibiliOnlineTimeoutDoesNotBlockCard(t *testing.T) {
-	var onlineStarted atomic.Bool
+	var onlineStarted, onlineCanceled, onlineHadDeadline atomic.Bool
+	var onlineDeadline atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
@@ -608,20 +615,37 @@ func TestBilibiliOnlineTimeoutDoesNotBlockCard(t *testing.T) {
 					"pages": []any{map[string]any{"cid": 987654, "page": 1, "part": "P1"}},
 				},
 			})
-		case "/x/player/online/total":
-			onlineStarted.Store(true)
-			<-request.Context().Done()
 		default:
 			http.NotFound(writer, request)
 		}
 	}))
 	defer server.Close()
 
+	// A deterministic fake transport for the optional online request: it hangs
+	// until the request context expires, records the deadline it was given and
+	// only then returns, so the handler can only finish after the budget fired.
+	baseTransport := server.Client().Transport
+	fixedNow := time.Now()
+	httpClient := &http.Client{Transport: onlineHangTransport(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/x/player/online/total" {
+			return baseTransport.RoundTrip(request)
+		}
+		onlineStarted.Store(true)
+		if deadline, ok := request.Context().Deadline(); ok {
+			onlineDeadline.Store(deadline.UnixNano())
+			onlineHadDeadline.Store(true)
+		}
+		<-request.Context().Done()
+		onlineCanceled.Store(true)
+		return nil, request.Context().Err()
+	})}
+
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	instance, ok := New(Options{
-		HTTPClient: server.Client(), APIBase: server.URL, TempDir: t.TempDir(),
+		HTTPClient: httpClient, APIBase: server.URL, TempDir: t.TempDir(),
 		Logger: logger, Workers: 1, QueueSize: 8,
+		Now: func() time.Time { return fixedNow },
 	}).(*plugin)
 	if !ok {
 		t.Fatal("New returned a non-rconsole plugin")
@@ -631,16 +655,36 @@ func TestBilibiliOnlineTimeoutDoesNotBlockCard(t *testing.T) {
 	eventContext := testContext(sender, nil, map[string]any{"send_video": false})
 	eventContext.Render = renderer
 
-	started := time.Now()
-	if _, err := instance.handleMessage(context.Background(), eventContext); err != nil {
-		t.Fatal(err)
+	handlerDone := make(chan error, 1)
+	go func() {
+		_, err := instance.handleMessage(context.Background(), eventContext)
+		handlerDone <- err
+	}()
+	// 30s deadlock watchdog only; no wall-clock latency bounds. The lower-bound
+	// proof is deterministic: the fake transport hangs until the request context
+	// expires and sets onlineCanceled before returning (happens-before the
+	// handler receiving the online result), and the recorded deadline must equal
+	// fixedNow + 800ms (+/-1ms), so a budget change (e.g. 800ms -> 60s) fails.
+	select {
+	case err := <-handlerDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		server.CloseClientConnections()
+		t.Fatal("Bilibili handler did not return while online/total was hanging; want the 800 ms online budget to cancel it")
 	}
-	elapsed := time.Since(started)
 	if !onlineStarted.Load() {
 		t.Fatal("online/total request was not attempted")
 	}
-	if elapsed < 700*time.Millisecond || elapsed > 1500*time.Millisecond {
-		t.Fatalf("Bilibili handler took %s, want the 800 ms online budget not to block the card", elapsed)
+	if !onlineCanceled.Load() {
+		t.Fatal("handler returned before the 800 ms online budget canceled the hanging request")
+	}
+	if !onlineHadDeadline.Load() {
+		t.Fatal("online/total request context had no deadline")
+	}
+	if got := time.Unix(0, onlineDeadline.Load()).Sub(fixedNow); got < onlineTimeout-time.Millisecond || got > onlineTimeout+time.Millisecond {
+		t.Fatalf("online budget = %v, want %v +/-1ms", got, onlineTimeout)
 	}
 	html := renderer.html()
 	if !strings.Contains(html, "测试视频") {

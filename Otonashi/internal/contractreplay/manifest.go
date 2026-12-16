@@ -333,6 +333,27 @@ func (s *Setup) validate(path string) error {
 			return schemaError("schema.value", itemPath+".ttl_ms", "ttl_ms must be within 0..86400000")
 		}
 	}
+	if len(s.Messages) > MaxSetupMessages {
+		return schemaError("schema.limit", path+".messages", fmt.Sprintf("at most %d message stubs are allowed", MaxSetupMessages))
+	}
+	for _, id := range sortedKeys(s.Messages) {
+		itemPath := path + ".messages." + id
+		if _, ok := parsePositiveID(id); !ok {
+			return schemaError("schema.value", itemPath, "message id must be a positive decimal integer")
+		}
+		stub := s.Messages[id]
+		if stub.UserID <= 0 {
+			return schemaError("schema.value", itemPath+".user_id", "user_id must be a positive integer")
+		}
+		if stub.GroupID < 0 {
+			return schemaError("schema.value", itemPath+".group_id", "group_id must not be negative")
+		}
+		switch stub.MessageType {
+		case "", "group", "private":
+		default:
+			return schemaError("schema.enum", itemPath+".message_type", "message_type must be empty, group, or private")
+		}
+	}
 	if s.WireErrorRetcode < 0 || s.WireErrorRetcode > 9999 {
 		return schemaError("schema.value", path+".wire_error_retcode", "wire_error_retcode must be within 0..9999")
 	}

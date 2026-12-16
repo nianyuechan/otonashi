@@ -9,7 +9,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
-func TestRConsoleCardUsesCoverScrimTheme(t *testing.T) {
+func TestRConsoleCardUsesGlassPoster(t *testing.T) {
 	meta := videoMeta{
 		BVID: "BV1xx411c7mD", Title: "测试视频", Owner: "测试UP", Desc: "测试简介",
 		Duration: 3661, PubDate: time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local).Unix(),
@@ -19,13 +19,9 @@ func TestRConsoleCardUsesCoverScrimTheme(t *testing.T) {
 	data := buildCardData(meta)
 	data.Cover = template.URL(liveCover(t))
 	data.HasCover = true
-	data.CoverHeight = 381
-	data.ContentTop = biliContentTop(data)
-	if data.ThemeClass != "theme-media-light" {
-		t.Fatalf("theme class = %q", data.ThemeClass)
-	}
-	if data.Published != "2026.11.20" {
-		t.Fatalf("published = %q", data.Published)
+	data.CoverHeight = glassCoverBandHeight(640, 360)
+	if !strings.Contains(data.Subtitle, "2026.11.20 发布") {
+		t.Fatalf("subtitle = %q", data.Subtitle)
 	}
 	parsed := newCardTemplate(t)
 	html, err := parsed.Render(data)
@@ -33,78 +29,46 @@ func TestRConsoleCardUsesCoverScrimTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`class="scrim-card theme-media-light"`,
-		`class="scrim-frame"`,
-		`--hero-h:381px`,
-		`class="scrim-bg"`,
-		`class="scrim-hero"`,
-		`class="scrim-scrim"`,
-		`class="scrim-content"`,
-		`class="scrim-title"`,
-		`class="scrim-meta"`,
-		`class="scrim-dot"`,
-		`class="scrim-meta-item scrim-online"`,
-		`class="scrim-online-dot"`,
-		`class="scrim-stats scrim-stats--3x2"`,
-		`class="scrim-stat-value"`,
-		`class="scrim-stat-label"`,
-		`class="brand-mark"`,
-		`by Rukawa`,
-		`width:700px`,
-		`--brand-title:#7680a6`,
-		`BV1xx411c7mD`,
-		`P1`,
-		`1:01:01`,
-		`2026.11.20 发布`,
-		`当前 73 人在看`,
-		`网页端 29 人`,
+		`class="backdrop"`, `class="container"`, `class="header"`, `class="title"`, `class="subtitle"`,
+		`class="cover-band"`, `class="stats"`, `class="stat"`, `class="usage desc"`, `class="footer"`, `id="ready"`,
+		`OTONASHI · 音无`, `BILIBILI · VIDEO`, `src="data:image/`,
+		`grid-template-columns:repeat(3,minmax(0,1fr))`,
+		`linear-gradient(155deg,#202747 0%,#171C36 56%,#292143 100%)`,
+		`UP 主 测试UP`, `BV1xx411c7mD`, `P1`, `1:01:01`, `2026.11.20 发布`,
+		`当前 73 人在看`, `网页端 29 人`, `测试简介`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("card HTML missing %q", want)
 		}
 	}
-	if count := strings.Count(html, `class="scrim-stat-icon"`); count != 6 {
-		t.Fatalf("stat icon count = %d, want 6", count)
+	if count := strings.Count(html, `<div class="stat">`); count != 6 {
+		t.Fatalf("stat tile count = %d, want 6", count)
+	}
+	// 封面只能是独立横带，不能出现在数据后面。
+	if strings.Contains(html, `url("data:image/`) || strings.Contains(html, `class="cover-window"`) {
+		t.Fatal("card still renders the cover as a backdrop or window")
 	}
 	for _, forbidden := range []string{
-		`class="pill"`, `class="stat-panel`, `class="hero-banner"`, `class="card-header"`,
-		`class="source-badge"`, `BILIBILI · RCONSOLE`, `class="footer-link"`,
-		`backdrop-filter`, `http://`, `https://`,
+		`class="scrim-`, `class="brand-mark"`, `class="pill"`, `class="stat-panel`, `class="hero-banner"`,
+		`class="card-header"`, `class="source-badge"`, `BILIBILI · RCONSOLE`, `by Rukawa`,
+		`http://`, `https://`,
 	} {
 		if strings.Contains(html, forbidden) {
 			t.Fatalf("card HTML still contains forbidden %q", forbidden)
 		}
-	}
-	footerStart := strings.Index(html, `<footer class="scrim-footer">`)
-	if footerStart < 0 {
-		t.Fatal("scrim footer not found")
-	}
-	footerEnd := strings.Index(html[footerStart:], `</footer>`)
-	if footerEnd < 0 {
-		t.Fatal("scrim footer end not found")
-	}
-	footer := html[footerStart : footerStart+footerEnd]
-	if !strings.Contains(footer, `<span class="brand-mark">`) ||
-		!strings.Contains(footer, `OTONASHI`) ||
-		!strings.Contains(footer, `by Rukawa`) {
-		t.Fatalf("brand footer placement changed: %s", footer)
-	}
-	if strings.Contains(footer, `class="source-badge"`) || strings.Contains(footer, "DOUYIN") || strings.Contains(footer, "BILIBILI") {
-		t.Fatal("scrim footer still contains a right-side source label")
 	}
 
 	meta.Desc = ""
 	plain := buildCardData(meta)
 	plain.Cover = template.URL(liveCover(t))
 	plain.HasCover = true
-	plain.CoverHeight = 381
-	plain.ContentTop = biliContentTop(plain)
+	plain.CoverHeight = glassCoverBandHeight(640, 360)
 	plainHTML, err := parsed.Render(plain)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(plainHTML, "暂无简介") || strings.Contains(plainHTML, `class="scrim-desc"`) {
-		t.Fatal("empty description still rendered the placeholder/description block")
+	if strings.Contains(plainHTML, `class="usage desc"`) || strings.Contains(plainHTML, "暂无简介") {
+		t.Fatal("empty description still rendered the description block")
 	}
 
 	blank := buildCardData(videoMeta{BVID: "BV1xx411c7mD", Title: "无封面视频", Page: 1})
@@ -112,12 +76,11 @@ func TestRConsoleCardUsesCoverScrimTheme(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(blankHTML, `class="scrim-bg scrim-bg--paper"`) {
-		t.Fatal("no-cover card did not render the paper fallback")
+	if strings.Contains(blankHTML, `class="cover-band"`) || strings.Contains(blankHTML, `<img`) {
+		t.Fatal("no-cover card still rendered a cover band")
 	}
-	if strings.Contains(blankHTML, `class="scrim-scrim"`) || strings.Contains(blankHTML, `--hero-h:`) ||
-		strings.Contains(blankHTML, `class="scrim-hero"`) || strings.Contains(blankHTML, `<img src=""`) {
-		t.Fatal("no-cover card rendered a scrim layer or broken hero image")
+	if !strings.Contains(blankHTML, `class="backdrop"`) {
+		t.Fatal("no-cover card lost the gradient backdrop")
 	}
 }
 

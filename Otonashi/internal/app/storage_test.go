@@ -34,7 +34,7 @@ func TestOpenStorageUsesTheValidatedBackendKind(t *testing.T) {
 	ctx := context.Background()
 	backend, err := openStorage(ctx, config.Storage{
 		Backend: " SQLITE ",
-		Path:    filepath.Join(t.TempDir(), "state.sqlite"),
+		Path:    filepath.Join(sqliteTempDir(t), "state.sqlite"),
 	})
 	if err != nil {
 		t.Fatalf("openStorage() error = %v", err)
@@ -173,6 +173,7 @@ func runNoteConversation(t *testing.T, path, messageType string, steps []noteSte
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(server.URL, "http")
 	cfg.OneBot.AccessToken = "offline-test-token"
 	cfg.Debug.Enabled = true
+	withOfflineMemes(t, &cfg)
 	application, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +237,7 @@ func runNoteConversation(t *testing.T, path, messageType string, steps []noteSte
 func TestNoteSurvivesApplicationRestartThroughOneBot(t *testing.T) {
 	for _, kind := range []string{"private", "group"} {
 		t.Run(kind, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "note.sqlite")
+			path := filepath.Join(sqliteTempDir(t), "note.sqlite")
 			runNoteConversation(t, path, kind, []noteStep{
 				{"#note", "还没有记事", 10, 20},
 				{"#note set restart-proof", "记事已保存，重启后仍可读取", 10, 20},
@@ -259,7 +260,7 @@ func TestNoteSurvivesApplicationRestartThroughOneBot(t *testing.T) {
 }
 
 func TestNoteStorageFailureRepliesUnavailable(t *testing.T) {
-	runNoteConversation(t, filepath.Join(t.TempDir(), "note.sqlite"), "private", []noteStep{
+	runNoteConversation(t, filepath.Join(sqliteTempDir(t), "note.sqlite"), "private", []noteStep{
 		{"#note", "记事存储暂时不可用，请稍后重试", 10, 20},
 		{"#note set value", "记事存储暂时不可用，请稍后重试", 10, 20},
 	}, func(a *App) {
@@ -272,7 +273,8 @@ func TestNoteStorageFailureRepliesUnavailable(t *testing.T) {
 func TestReloadPluginSettingsAndFailedReloadRetainsView(t *testing.T) {
 	cfg := config.Default()
 	cfg.OneBot.AccessToken = "offline-test-token"
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "note.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "note.sqlite")
+	withOfflineMemes(t, &cfg)
 	a, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

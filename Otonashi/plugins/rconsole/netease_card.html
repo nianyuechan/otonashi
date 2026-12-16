@@ -5,71 +5,88 @@
 <meta name="viewport" content="width=700,initial-scale=1">
 <title>网易云点歌 · OTONASHI</title>
 <style>
-{{.DesignCSS}}
-:root{--nt-radius:14px}
-body{width:700px;min-height:100vh}
-.nt-card{padding:14px}
-.nt-paper{display:flex;flex-direction:column;min-height:calc(100vh - 28px);padding:28px 22px 16px;overflow:hidden;backdrop-filter:none;-webkit-backdrop-filter:none}
-.nt-star{position:absolute;top:7px;width:18px;height:18px;color:var(--corner);opacity:.72;pointer-events:none;z-index:0}
-.nt-star--tl{left:16px}
-.nt-star--tr{right:16px;transform:scaleX(-1)}
-.nt-stack{position:relative;z-index:1;display:flex;flex-direction:column;flex:1;min-height:0}
-.nt-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
-.nt-headline{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
-.nt-badge{position:relative;width:92px;height:64px;flex:0 0 auto}
-.nt-vinyl{position:absolute;left:28px;top:0;width:64px;height:64px;border-radius:50%;overflow:hidden;z-index:1;
-background:radial-gradient(circle at 36% 28%,rgba(255,255,255,.14),transparent 34%),
-repeating-radial-gradient(circle at 50% 50%,#12152B 0 1.2px,#2A2F52 1.2px 2.4px,#171B36 2.4px 3.2px),#101326;
-box-shadow:0 7px 16px rgba(40,48,110,.18),0 0 0 1px rgba(20,24,60,.25)}
-.nt-vinyl::before{content:"";position:absolute;left:50%;top:50%;width:24px;height:24px;border-radius:50%;transform:translate(-50%,-50%);
-background:radial-gradient(circle at 50% 50%,#0E1124 0 1.8px,transparent 2.2px),
-radial-gradient(circle at 35% 28%,#F7F8FF 0,#C9D1FF 20%,#7D8FF7 50%,#3B478F 100%);
-box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),0 0 0 4px rgba(10,12,26,.72),0 0 0 5px rgba(255,255,255,.08)}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{margin:0;padding:0;background:transparent}
+body{width:700px;min-height:100vh;overflow:hidden;background:transparent;color:#F4F0FF;
+font-family:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",sans-serif}
+.nt-card{position:relative;width:700px;min-height:100vh;padding:12px;overflow:hidden;background:transparent}
+.nt-paper{position:relative;isolation:isolate;display:flex;flex-direction:column;min-height:calc(100vh - 24px);
+padding:26px 22px 18px;overflow:hidden;border-radius:24px;border:1px solid rgba(211,185,255,.20);
+background:radial-gradient(ellipse at 12% 0%,rgba(119,99,190,.20),transparent 46%),
+radial-gradient(ellipse at 96% 90%,rgba(145,77,142,.14),transparent 44%),
+linear-gradient(145deg,#090B1D 0%,#11152F 48%,#181536 100%);
+box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.backdrop{position:absolute;inset:0;z-index:0;width:100%;height:100%;object-fit:cover;pointer-events:none;
+filter:blur(30px) saturate(1.25) brightness(.72);transform:scale(1.18);opacity:.78}
+.nt-tint{position:absolute;inset:0;z-index:1;pointer-events:none;
+background:linear-gradient(180deg,rgba(7,9,25,.18) 0%,rgba(9,12,32,.66) 52%,rgba(8,10,28,.92) 100%)}
+.nt-paper::before{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+background:radial-gradient(circle at 18% 8%,rgba(216,203,255,.13),transparent 30%),
+radial-gradient(circle at 88% 22%,rgba(242,169,214,.08),transparent 28%)}
+.nt-stack{position:relative;z-index:2;display:flex;flex-direction:column;flex:1;min-height:0}
+.nt-header{display:flex;align-items:center;justify-content:space-between;gap:14px;flex:0 0 auto;height:120px;margin-bottom:14px}
+.nt-headline{display:flex;align-items:center;gap:16px;min-width:0;flex:1}
+.nt-badge{position:relative;width:140px;height:120px;flex:0 0 140px}
+.nt-vinyl{position:absolute;left:38px;top:0;width:120px;height:120px;border-radius:50%;overflow:hidden;
+background:radial-gradient(circle at 34% 26%,rgba(255,255,255,.16),transparent 30%),
+repeating-radial-gradient(circle at 50% 50%,#090B18 0 1.5px,#292942 1.5px 2.8px,#111326 2.8px 4px),#080A16;
+box-shadow:0 14px 28px rgba(0,0,0,.40),0 0 0 1px rgba(216,203,255,.15)}
+.nt-vinyl::before{content:"";position:absolute;left:50%;top:50%;width:42px;height:42px;border-radius:50%;transform:translate(-50%,-50%);
+background:radial-gradient(circle at 50% 50%,#090B18 0 2.5px,transparent 3px),
+radial-gradient(circle at 34% 28%,#F9EAF5 0,#E7BEDF 24%,#A58AC6 58%,#514874 100%);
+box-shadow:inset 0 0 0 1px rgba(255,255,255,.24),0 0 0 6px rgba(5,7,17,.76),0 0 0 7px rgba(255,255,255,.07)}
 .nt-vinyl::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;
-background:linear-gradient(128deg,rgba(255,255,255,.20) 0 8%,transparent 38% 72%,rgba(0,0,0,.24) 100%)}
-.nt-art{display:grid;place-items:center;position:absolute;left:0;top:4px;z-index:2;width:56px;height:56px;border-radius:18px;overflow:hidden;flex:0 0 auto;
-background:var(--hero-bg);border:1px solid var(--line-strong);box-shadow:0 6px 14px rgba(50,60,130,.18),var(--hero-shadow);color:var(--accent-ink)}
+background:linear-gradient(128deg,rgba(255,255,255,.18) 0 7%,transparent 36% 72%,rgba(0,0,0,.30) 100%)}
+.nt-art{display:grid;place-items:center;position:absolute;left:0;top:12px;z-index:2;width:96px;height:96px;border-radius:24px;overflow:hidden;
+background:linear-gradient(145deg,#272344,#493654);border:1px solid rgba(242,201,232,.34);
+box-shadow:0 12px 26px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.14);color:#F2C9E8}
 .nt-art img{display:block;width:100%;height:100%;object-fit:cover}
-.nt-art svg{width:25px;height:25px;opacity:.86}
+.nt-art svg{width:34px;height:34px;opacity:.88}
 .nt-headcopy{min-width:0;flex:1}
-.nt-kicker{display:inline-flex;align-items:center;gap:8px;font-size:10px;line-height:1;font-weight:750;letter-spacing:.16em;color:var(--accent-ink)}
-.nt-eq{display:inline-flex;align-items:flex-end;gap:2px;height:11px}
-.nt-eq i{display:block;width:2px;border-radius:2px;background:var(--accent);opacity:.85}
-.nt-eq i:nth-child(1){height:5px}.nt-eq i:nth-child(2){height:10px}.nt-eq i:nth-child(3){height:7px}.nt-eq i:nth-child(4){height:11px}
-.nt-title{margin-top:7px;font-size:25px;line-height:1.18;font-weight:820;letter-spacing:-.015em;color:var(--ink);
-white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.nt-count{display:flex;align-items:flex-end;gap:7px;flex:0 0 auto;padding:7px 12px 6px;border-radius:15px;
-background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent-ink)}
-.nt-count strong{font-size:29px;line-height:.9;font-weight:840;letter-spacing:-.03em}
-.nt-count span{font-size:10px;line-height:1.1;font-weight:700;letter-spacing:.08em;opacity:.85;padding-bottom:1px}
-.nt-query-row{display:flex;align-items:center;gap:10px;margin-bottom:14px;min-width:0}
-.nt-query-row>.pill{height:29px;padding:0 13px;border-radius:999px;font-size:11.5px;line-height:1}
-.nt-status{display:inline-flex;align-items:center;gap:7px;height:29px;min-width:0;flex:1;font-size:11px;font-weight:620;
-letter-spacing:.03em;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nt-status-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--dot-glow);flex:0 0 auto}
-.nt-command{margin-left:auto;flex:0 0 auto;font-weight:650;letter-spacing:.02em;color:var(--muted);white-space:nowrap}
-.nt-list{display:flex;flex-direction:column;gap:8px}
-.nt-track{display:flex;align-items:center;gap:12px;min-height:58px;padding:8px 12px 8px 10px;border-radius:var(--nt-radius);
-background:rgba(255,255,255,.57);border:1px solid var(--line);min-width:0}
-.nt-index{display:grid;place-items:center;width:39px;height:39px;border-radius:12px;flex:0 0 auto;
-background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent-ink);
-font-size:15px;line-height:1;font-weight:820;letter-spacing:.04em}
+.nt-kicker{display:inline-flex;align-items:center;gap:8px;font-size:10px;line-height:1;font-weight:750;letter-spacing:.14em;color:#D8CBFF}
+.nt-eq{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+.nt-eq i{display:block;width:2px;border-radius:2px;background:linear-gradient(180deg,#F2C9E8,#AFA2EC);opacity:.92}
+.nt-eq i:nth-child(1){height:5px}.nt-eq i:nth-child(2){height:11px}.nt-eq i:nth-child(3){height:7px}.nt-eq i:nth-child(4){height:12px}.nt-eq i:nth-child(5){height:8px}
+.nt-title{margin-top:9px;font-size:26px;line-height:1.2;font-weight:820;letter-spacing:-.015em;color:#FFF4FB;
+text-shadow:0 2px 16px rgba(229,181,230,.16);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.nt-count{display:flex;align-items:flex-end;justify-content:center;gap:7px;flex:0 0 auto;min-width:78px;padding:12px 12px 11px;border-radius:19px;
+background:rgba(80,65,123,.24);border:1px solid rgba(216,203,255,.24);color:#E9D8F3;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.nt-count strong{font-size:31px;line-height:.9;font-weight:840;letter-spacing:-.03em}
+.nt-count span{font-size:10px;line-height:1.1;font-weight:700;letter-spacing:.06em;opacity:.88;padding-bottom:1px}
+.nt-query-row{display:flex;align-items:center;gap:10px;flex:0 0 auto;height:30px;margin-bottom:14px;min-width:0}
+.nt-status{display:inline-flex;align-items:center;gap:8px;height:30px;min-width:0;flex:1;font-size:11px;font-weight:620;
+letter-spacing:.03em;color:#C6C1E3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-status-dot{width:6px;height:6px;border-radius:50%;background:#F2C9E8;box-shadow:0 0 0 4px rgba(242,201,232,.09);flex:0 0 auto}
+.nt-command{display:inline-flex;align-items:center;margin-left:auto;flex:0 0 auto;height:30px;padding:0 13px;border-radius:999px;
+background:rgba(105,85,155,.20);border:1px solid rgba(216,203,255,.22);color:#F0D6F3;
+font-size:11px;line-height:1;font-weight:650;letter-spacing:.02em;white-space:nowrap}
+.nt-list{display:flex;flex-direction:column;gap:8px;flex:0 0 auto}
+.nt-track{display:flex;align-items:center;gap:12px;min-height:58px;padding:8px 12px 8px 10px;border-radius:15px;
+background:rgba(16,20,44,.26);border:1px solid rgba(211,169,255,.24);min-width:0;
+box-shadow:inset 0 1px 0 rgba(255,255,255,.025)}
+.nt-track:nth-child(even){background:rgba(16,20,44,.22);border-color:rgba(244,174,224,.20)}
+.nt-index{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;flex:0 0 auto;
+background:rgba(242,201,232,.08);border:1px solid rgba(242,201,232,.18);color:#F2C9E8;
+font-size:14px;line-height:1;font-weight:820;letter-spacing:.04em}
 .nt-copy{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
-.nt-name{font-size:16px;line-height:1.22;font-weight:780;letter-spacing:-.01em;color:var(--ink);
+.nt-name{font-size:15px;line-height:1.28;font-weight:760;letter-spacing:-.01em;color:#F7F2FF;
 overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nt-meta{font-size:11.5px;line-height:1.25;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt-meta{font-size:11.5px;line-height:1.25;color:#B7B1D3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nt-duration{display:inline-flex;align-items:center;justify-content:center;min-width:56px;height:26px;padding:0 9px;
-border-radius:999px;background:var(--chip-bg);border:1px solid var(--chip-border);color:var(--chip-ink);
-font-size:11px;line-height:1;font-weight:720;letter-spacing:.04em;flex:0 0 auto}
-.nt-footer{display:flex;align-items:center;justify-content:flex-start;gap:16px;min-height:34px;margin-top:auto;padding-top:12px;
-font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
+border-radius:999px;background:rgba(216,203,255,.07);border:1px solid rgba(216,203,255,.15);color:#D8CBFF;
+font-size:11px;line-height:1;font-weight:720;letter-spacing:.04em;flex:0 0 auto;font-variant-numeric:tabular-nums}
+.nt-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex:0 0 auto;min-height:34px;margin-top:14px;
+font-size:10px;letter-spacing:.09em;color:#9F98BE}
+.nt-brand{display:inline-flex;align-items:center;gap:9px;color:#D8CBFF;font-size:11px;font-weight:750;letter-spacing:.13em;white-space:nowrap}
+.nt-brand svg{width:21px;height:21px;flex:0 0 auto;filter:drop-shadow(0 0 7px rgba(216,203,255,.20))}
+.nt-footer-note{color:#9F98BE;white-space:nowrap;font-size:9px;letter-spacing:.12em}
 </style>
 </head>
 <body>
-<main id="ready" class="card {{.ThemeClass}} nt-card">
-  <section class="paper nt-paper">
-    <svg class="nt-star nt-star--tl" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l2.4 7.4L22 12l-7.6 2.4L12 21.8l-2.4-7.4L2 12l7.6-2.4L12 2.2z" fill="currentColor"/></svg>
-    <svg class="nt-star nt-star--tr" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.2l2.4 7.4L22 12l-7.6 2.4L12 21.8l-2.4-7.4L2 12l7.6-2.4L12 2.2z" fill="currentColor"/></svg>
+<main id="ready" class="nt-card">
+  <section class="nt-paper">
+    {{if .BackdropURI}}<img class="backdrop" src="{{.BackdropURI}}" alt="">{{end}}
+    <div class="nt-tint" aria-hidden="true"></div>
     <div class="nt-stack">
       <header class="nt-header">
         <div class="nt-headline">
@@ -80,7 +97,7 @@ font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
             </figure>
           </div>
           <div class="nt-headcopy">
-            <span class="nt-kicker"><span class="nt-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>NETEASE CLOUD MUSIC</span>
+            <span class="nt-kicker"><span class="nt-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>NETEASE CLOUD MUSIC</span>
             <h1 class="nt-title" title="{{.Query}}">「{{.Query}}」</h1>
           </div>
         </div>
@@ -88,7 +105,7 @@ font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
       </header>
       <div class="nt-query-row">
         <span class="nt-status"><span class="nt-status-dot"></span>已匹配以下候选曲目</span>
-        <span class="pill nt-command">发送 #听1 ~ #听{{len .Songs}}</span>
+        <span class="nt-command">发送 #听1 ~ #听{{len .Songs}}</span>
       </div>
       <section class="nt-list">
         {{range .Songs}}
@@ -103,7 +120,8 @@ font-size:10.5px;letter-spacing:.08em;color:var(--muted)}
         {{end}}
       </section>
       <footer class="nt-footer">
-        {{.BrandFooter}}
+        <span class="nt-brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8l2.1 7.1 7.1 2.1-7.1 2.1-2.1 7.1-2.1-7.1-7.1-2.1 7.1-2.1z" fill="none" stroke="rgba(216,203,255,.48)" stroke-width=".8"/><path d="M12 5.2l1.4 4.4 4.4 1.4-4.4 1.4-1.4 4.4-1.4-4.4-4.4-1.4 4.4-1.4z" fill="#F2C9E8" fill-opacity=".86"/></svg><span>OTONASHI · 音无</span></span>
+        <span class="nt-footer-note">NETEASE · PUBLIC AUDITION</span>
       </footer>
     </div>
   </section>

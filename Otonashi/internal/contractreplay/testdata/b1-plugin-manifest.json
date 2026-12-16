@@ -608,6 +608,618 @@
           {"action": "delete_msg", "params": {"message_id": 56}}
         ]
       }
+    },
+    {
+      "case_id": "b1/yenai/recall/quote-recall-stays-with-system",
+      "profile": "b1.yenai",
+      "transport": "wire",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "handleRecall"},
+          {"layer": "go-contract", "path": "plugins/yenai/common.go", "symbol": "commandAllowed"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "2. 引用式 #撤回 由 builtin.system.recall 唯一承担"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 61,
+        "user_id": 20,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "222"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 20, "nickname": "master", "role": "member"}
+      },
+      "expected": {
+        "actions": [
+          {"action": "delete_msg", "params": {"message_id": 222}},
+          {"action": "delete_msg", "params": {"message_id": 61}}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/recall/ordinary-member-silent",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/system/system.go", "symbol": "handleRecall master guard"},
+          {"layer": "go-contract", "path": "plugins/yenai/plugin.go", "symbol": "claim"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "2. 引用式 #撤回 由 builtin.system.recall 唯一承担"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [20]}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 62,
+        "user_id": 30,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "222"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 30, "nickname": "member", "role": "member"}
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/yenai/notice/group-recall-switch-off-silent",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "handleRecallNotice switch guard"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "3. recall_forward_group 默认 false"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [900]}}, "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_group": false}}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "group_recall",
+        "group_id": 100,
+        "user_id": 30,
+        "operator_id": 30,
+        "message_id": 70
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/yenai/notice/group-recall-needs-stash-read",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "handleRecallNotice readRecallStash guard"},
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "recallRecipients"},
+          {"layer": "doc", "path": "docs/adr/0029-core-master-list-sdk-export.md", "symbol": "5. 椰奶的用法"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {"policy": {"masters": {"10": [900]}}, "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_group": true}}}},
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "group_recall",
+        "group_id": 100,
+        "user_id": 30,
+        "operator_id": 30,
+        "message_id": 71
+      },
+      "expected": {
+        "store": [
+          {"op": "get", "namespace": "yzgo:yenai.assistant:v1", "key": "recall:msg:10:71", "result": "not_found"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/notice/group-recall-core-masters-fallback",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "handleRecallNotice"},
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "recallRecipients"},
+          {"layer": "go-contract", "path": "plugins/yenai/plugin.go", "symbol": "location"},
+          {"layer": "doc", "path": "docs/adr/0029-core-master-list-sdk-export.md", "symbol": "5. 椰奶的用法"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [900]}},
+        "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_group": true}}},
+        "seed": [
+          {"plugin": "yenai.assistant", "key": "recall:msg:10:70", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "ttl_ms": 600000}
+        ]
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "group_recall",
+        "group_id": 100,
+        "user_id": 30,
+        "operator_id": 30,
+        "message_id": 70
+      },
+      "expected": {
+        "actions": [
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】群聊撤回\n账号：10\n群聊：100\n撤回人：30\n时间：11-14 22:13:20"}}]}},
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】撤回内容降级\n消息段：text、image\n文本：secret[图片]\n合并转发不可用，已改为文本通知。"}}]}}
+        ],
+        "store": [
+          {"op": "get", "namespace": "yzgo:yenai.assistant:v1", "key": "recall:msg:10:70", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "result": "found"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/notice/group-recall-negative-id",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "handleRecallNotice negative id guard"},
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "readRecallStash"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "阶段一修复 1. SnowLuma 负数 message_id"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [900]}},
+        "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_group": true}}},
+        "seed": [
+          {"plugin": "yenai.assistant", "key": "recall:msg:10:-1234567890", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "ttl_ms": 600000}
+        ]
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "group_recall",
+        "group_id": 100,
+        "user_id": 30,
+        "operator_id": 30,
+        "message_id": -1234567890
+      },
+      "expected": {
+        "actions": [
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】群聊撤回\n账号：10\n群聊：100\n撤回人：30\n时间：11-14 22:13:20"}}]}},
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】撤回内容降级\n消息段：text、image\n文本：secret[图片]\n合并转发不可用，已改为文本通知。"}}]}}
+        ],
+        "store": [
+          {"op": "get", "namespace": "yzgo:yenai.assistant:v1", "key": "recall:msg:10:-1234567890", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "result": "found"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/notice/group-recall-override-masters",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "recallRecipients override"},
+          {"layer": "doc", "path": "docs/adr/0029-core-master-list-sdk-export.md", "symbol": "5. 椰奶的用法"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [900]}},
+        "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_group": true, "recall_forward_masters": ["901"]}}},
+        "seed": [
+          {"plugin": "yenai.assistant", "key": "recall:msg:10:71", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "ttl_ms": 600000}
+        ]
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "group_recall",
+        "group_id": 100,
+        "user_id": 30,
+        "operator_id": 30,
+        "message_id": 71
+      },
+      "expected": {
+        "actions": [
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 901, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】群聊撤回\n账号：10\n群聊：100\n撤回人：30\n时间：11-14 22:13:20"}}]}},
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 901, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】撤回内容降级\n消息段：text、image\n文本：secret[图片]\n合并转发不可用，已改为文本通知。"}}]}}
+        ],
+        "store": [
+          {"op": "get", "namespace": "yzgo:yenai.assistant:v1", "key": "recall:msg:10:71", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "result": "found"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/notice/friend-recall-direct-delivery",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "sendRecallToMaster direct delivery"},
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "hasSpecialRecallSegment"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "3. 好友撤回普通展示段直发"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [900]}},
+        "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_private": true}}},
+        "seed": [
+          {"plugin": "yenai.assistant", "key": "recall:msg:10:72", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "ttl_ms": 600000}
+        ]
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "friend_recall",
+        "user_id": 30,
+        "message_id": 72
+      },
+      "expected": {
+        "actions": [
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】好友消息撤回\n账号：10\n好友：30\n时间：11-14 22:13:20"}}]}},
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "secret"}}, {"type": "image", "data": {"file": "base64://AA=="}}]}}
+        ],
+        "store": [
+          {"op": "get", "namespace": "yzgo:yenai.assistant:v1", "key": "recall:msg:10:72", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "result": "found"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/notice/friend-recall-special-degrade",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "hasSpecialRecallSegment"},
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "recallTextSummary"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "3. 降级摘要扩至 300 runes"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [900]}},
+        "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_private": true}}},
+        "seed": [
+          {"plugin": "yenai.assistant", "key": "recall:msg:10:73", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"record\"}]", "ttl_ms": 600000}
+        ]
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "friend_recall",
+        "user_id": 30,
+        "message_id": 73
+      },
+      "expected": {
+        "actions": [
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】好友消息撤回\n账号：10\n好友：30\n时间：11-14 22:13:20"}}]}},
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】撤回内容降级\n消息段：text、record\n文本：secret[语音]\n合并转发不可用，已改为文本通知。"}}]}}
+        ],
+        "store": [
+          {"op": "get", "namespace": "yzgo:yenai.assistant:v1", "key": "recall:msg:10:73", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"record\"}]", "result": "found"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/recall/ordinary-member-bot-message",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/recall_quoted.go", "symbol": "handleQuotedRecall member bot path"},
+          {"layer": "go-contract", "path": "plugins/yenai/recall_quoted.go", "symbol": "quotedRecallAllowed"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "3. 引用 #撤回 分级"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [20]}},
+        "messages": {"223": {"message_type": "group", "user_id": 10, "group_id": 100}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 900,
+        "user_id": 30,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "223"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 30, "nickname": "member", "role": "member"}
+      },
+      "expected": {
+        "actions": [
+          {"action": "delete_msg", "params": {"message_id": 223}},
+          {"action": "delete_msg", "params": {"message_id": 900}}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/recall/ordinary-member-other-silent",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/recall_quoted.go", "symbol": "quotedRecallAllowed member guard"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "3. 引用 #撤回 分级"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [20]}},
+        "messages": {"224": {"message_type": "group", "user_id": 31, "group_id": 100}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 901,
+        "user_id": 30,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "224"}},
+          {"type": "text", "data": {"text": "撤回"}}
+        ],
+        "sender": {"user_id": 30, "nickname": "member", "role": "member"}
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/yenai/recall/admin-other-message",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/recall_quoted.go", "symbol": "quotedRecallAllowed admin path"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "3. 引用 #撤回 分级"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [20]}},
+        "messages": {"224": {"message_type": "group", "user_id": 31, "group_id": 100}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 902,
+        "user_id": 40,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "224"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 40, "nickname": "admin", "role": "admin"}
+      },
+      "expected": {
+        "actions": [
+          {"action": "delete_msg", "params": {"message_id": 224}},
+          {"action": "delete_msg", "params": {"message_id": 902}}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/recall/cross-group-ignored-silent",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/recall_quoted.go", "symbol": "quotedRecallTarget scope check"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "3. 引用 #撤回 分级"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [20]}},
+        "messages": {"225": {"message_type": "group", "user_id": 31, "group_id": 200}}
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "message",
+        "message_type": "group",
+        "sub_type": "normal",
+        "message_id": 903,
+        "user_id": 40,
+        "group_id": 100,
+        "message": [
+          {"type": "reply", "data": {"id": "225"}},
+          {"type": "text", "data": {"text": "#撤回"}}
+        ],
+        "sender": {"user_id": 40, "nickname": "admin", "role": "admin"}
+      },
+      "expected": {"silent": true}
+    },
+    {
+      "case_id": "b1/yenai/notice/group-recall-admin-title",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "handleRecallNotice admin title"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "撤回通知升级 2026-12-15"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [900]}},
+        "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_group": true}}},
+        "seed": [
+          {"plugin": "yenai.assistant", "key": "recall:msg:10:74", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "ttl_ms": 600000}
+        ]
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "group_recall",
+        "group_id": 100,
+        "user_id": 30,
+        "operator_id": 20,
+        "message_id": 74
+      },
+      "expected": {
+        "actions": [
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】群聊管理撤回\n账号：10\n群聊：100\n撤回管理：20\n被撤回人：30\n时间：11-14 22:13:20"}}]}},
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】撤回内容降级\n消息段：text、image\n文本：secret[图片]\n合并转发不可用，已改为文本通知。"}}]}}
+        ],
+        "store": [
+          {"op": "get", "namespace": "yzgo:yenai.assistant:v1", "key": "recall:msg:10:74", "value": "[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}},{\"type\":\"image\",\"data\":{\"file\":\"base64://AA==\"}}]", "result": "found"}
+        ]
+      }
+    },
+    {
+      "case_id": "b1/yenai/notice/friend-recall-stashed-sender",
+      "profile": "b1.yenai",
+      "transport": "memory",
+      "trace": "n/a",
+      "source": {
+        "kind": "synthetic",
+        "reference": "static-spec",
+        "basis": [
+          {"layer": "go-contract", "path": "plugins/yenai/events.go", "symbol": "readRecallStash recallStashRecord"},
+          {"layer": "doc", "path": "docs/adr/0026-yenai-plugin-group.md", "symbol": "撤回通知升级 2026-12-15"}
+        ]
+      },
+      "coverage": "synthetic-complete",
+      "synthetic_fields": [],
+      "missing_fields": [],
+      "differences": [],
+      "setup": {
+        "policy": {"masters": {"10": [900]}},
+        "settings": {"yenai.assistant": {"defaults": {"enabled": true, "recall_forward_private": true}}},
+        "seed": [
+          {"plugin": "yenai.assistant", "key": "recall:msg:10:75", "value": "{\"sender_name\":\"昵称\",\"segments\":[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}}]}", "ttl_ms": 600000}
+        ]
+      },
+      "event": {
+        "time": 1700000000,
+        "self_id": 10,
+        "post_type": "notice",
+        "notice_type": "friend_recall",
+        "user_id": 30,
+        "message_id": 75
+      },
+      "expected": {
+        "actions": [
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "【椰奶】好友消息撤回\n账号：10\n好友：昵称（30）\n时间：11-14 22:13:20"}}]}},
+          {"action": "send_msg", "params": {"message_type": "private", "user_id": 900, "group_id": 0, "message": [{"type": "text", "data": {"text": "secret"}}]}}
+        ],
+        "store": [
+          {"op": "get", "namespace": "yzgo:yenai.assistant:v1", "key": "recall:msg:10:75", "value": "{\"sender_name\":\"昵称\",\"segments\":[{\"type\":\"text\",\"data\":{\"text\":\"secret\"}}]}", "result": "found"}
+        ]
+      }
     }
   ]
 }

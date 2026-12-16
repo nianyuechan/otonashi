@@ -1326,7 +1326,7 @@ func (p *plugin) renderMiyousheCardWithMeta(ctx context.Context, store sdk.KVSto
 	}
 	data := buildMiyousheCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:miyoushe:card:v2:%d:%s", account, meta.PostID)
+	cacheKey := fmt.Sprintf("rconsole:miyoushe:card:v3:%d:%s", account, meta.PostID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
@@ -1456,22 +1456,13 @@ type miyoushePrefetch struct {
 }
 
 func (p *plugin) startMiyoushePrefetch(parent context.Context, meta miyousheMeta, maxBytes int64) *miyoushePrefetch {
-	base := parent
-	p.startMu.Lock()
-	pluginCtx := p.ctx
-	p.startMu.Unlock()
-	if pluginCtx != nil {
-		base = pluginCtx
-	} else if parent != nil {
-		base = context.WithoutCancel(parent)
-	} else {
-		base = context.Background()
-	}
+	base, gen := p.prefetchGeneration(parent)
 	prefetchCtx, cancel := context.WithTimeout(base, miyousheVideoTimeout)
 	prefetch := &miyoushePrefetch{done: make(chan struct{}), cancel: cancel}
-	p.workers.Add(1)
 	go func() {
-		defer p.workers.Done()
+		if gen != nil {
+			defer gen.wg.Done()
+		}
 		defer cancel()
 		defer close(prefetch.done)
 		if p.miyoushe == nil {
@@ -1563,16 +1554,14 @@ func buildMiyousheGalleryNodes(title string, frames [][]byte, selfID int64, now 
 }
 
 func (p *plugin) enqueueMiyoushe(job miyousheJob) bool {
-	p.startMu.Lock()
-	ctx := p.ctx
-	p.startMu.Unlock()
-	if ctx == nil || ctx.Err() != nil {
+	gen := p.activeGeneration()
+	if gen == nil {
 		return false
 	}
 	select {
-	case p.miyousheJobs <- job:
+	case gen.miyousheJobs <- job:
 		return true
-	case <-ctx.Done():
+	case <-gen.ctx.Done():
 		return false
 	default:
 		return false

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "speech.day_fifty",
+    "name": "话匣子",
+    "desc": "单日发言达到 50 条",
+    "tier": "uncommon",
+    "condition": { "type": "daily_count", "value": 50 }
+  },
+  {
+    "id": "speech.day_words_2000",
+    "name": "千字日",
+    "desc": "单日字数达到 2000",
+    "tier": "uncommon",
+    "condition": { "type": "daily_words", "value": 2000 }
+  },
+  {
+    "id": "speech.total_1000",
+    "name": "千句里程碑",
+    "desc": "本群累计发言达到 1000 条",
+    "tier": "uncommon",
+    "condition": { "type": "total_count", "value": 1000 }
+  },
+  {
+    "id": "speech.streak_3",
+    "name": "三日不断",
+    "desc": "连续三天在群里说话",
+    "tier": "uncommon",
+    "condition": { "type": "daily_streak", "value": 3 }
+  },
+  {
+    "id": "speech.night_owl",
+    "name": "深夜电台",
+    "desc": "在 23:00 至 05:00 之间发言",
+    "tier": "uncommon",
+    "condition": { "type": "night_time", "start_hour": 23, "end_hour": 5 }
+  },
+  {
+    "id": "speech.morning_call",
+    "name": "晨间问候",
+    "desc": "在 05:00 至 08:00 之间发言",
+    "tier": "uncommon",
+    "condition": { "type": "morning_time", "start_hour": 5, "end_hour": 8 }
+  }
+]

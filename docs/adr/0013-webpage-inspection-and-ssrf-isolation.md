@@ -1,6 +1,6 @@
 # ADR 0013：通用网页截图/正文解析与独立 SSRF 隔离
 
-- 状态：已采纳（2026-11-28，路线 1 Batch 0）
+- 状态：已采纳（2026-11-28，路线 1 Batch 0；2026-12-15 补充网页池请求取消与有界优雅关机，见 §3.3）
 - 相关代码：`go-render/pkg/render/api/webpage.go`、`go-render/internal/renderer/ssrf.go`、`go-render/internal/renderer/webpage.go`、`go-render/internal/httpapi/handler.go`、`go-render/cmd/renderer/config.go`、`Otonashi/pkg/plugin/sdk/webpage.go`、`Otonashi/internal/render/client.go`、`Otonashi/internal/plugin/webpage.go`、`Otonashi/plugins/webpage/`
 - 相关测试：`go-render/pkg/render/api/webpage_test.go`、`go-render/internal/renderer/ssrf_test.go`、`go-render/internal/renderer/webpage_service_test.go`、`go-render/internal/renderer/webpage_screenshot_test.go`、`go-render/internal/renderer/webpage_extract_test.go`、`go-render/internal/httpapi/handler_test.go`、`go-render/cmd/renderer/config_test.go`、`Otonashi/pkg/plugin/sdk/webpage_test.go`、`Otonashi/pkg/plugin/sdk/stability_test.go`、`Otonashi/internal/render/webpage_test.go`、`Otonashi/internal/plugin/webpage_test.go`、`Otonashi/internal/plugin/webpage_arbitration_test.go`、`Otonashi/plugins/webpage/*_test.go`
 - 相关文档：`docs/plugin-development.md`、`docs/README-go-render.md`、`docs/README-Otonashi.md`
@@ -99,6 +99,14 @@
 - 对 `ModeScreenshot` / `ModeBoth` 且 `wait_until=load` 的请求，先等待主文档离开 `loading`；随后只在有界窗口内等待 `complete`，上限不超过 `min(剩余预算 - 截图预留, 5s)`。窗口到期仍处于 `interactive` 时不报超时，等待一帧 `requestAnimationFrame` 后抓取当前已渲染首屏。
 - 主文档 `StatusCode >= 400` 或明确非网页 `Content-Type`（非空且不是 `text/html`、`application/xhtml+xml`、`text/plain`）时，`ModeScreenshot` 在记录状态后提前返回，不进行光栅编码；上层按 `reply_errors=false` 静默跳过。
 - `webpage.auto` 的 `mode=screenshot` 默认只发送单段图片，`screenshot_format` 默认 `jpeg`、`screenshot_quality` 默认 85、`include_text` 默认 `false`；仅显式 `include_text=true` 才附带标题/状态文字。
+
+### 3.3 网页池请求取消与优雅关机（2026-12-15）
+
+- **取消传播到页面上下文**：`webpageBrowser.Inspect(parent, request)` 入口将空 `parent` 兜底为 `context.Background()`；若 `parent` 无 deadline 且 `request.Options.TimeoutMS > 0`，派生 `context.WithTimeout(parent, TimeoutMS)` 并 `defer cancel()`，使直接调用 `Inspect` 也具备总超时兜底而非依赖无限轮询。在 `pageCtx, pageCancel := chromedp.NewContext(b.ctx, chromedp.WithNewBrowserContext())` 之后立即以 `stopCaller := context.AfterFunc(parent, pageCancel)` / `defer stopCaller()` 关联父上下文：单请求超时、调用方取消或服务停机信号都会传播为 `pageCtx` 取消，立即中断目标初始化、CDP 操作、`chromedp.Poll(..., WithPollingTimeout(0))`、截图加载等待与事件回调派生的 `fetch` 协程。`classifyWebpageError(parent, err)` 仍以 `parent.Err()` 为准，父上下文超时稳定映射为 `timeout`。
+- **服务停止信号绑定 worker**：`WebpageService.worker()` 在 `job.ctx` 之上先建立 `jobCtx, cancelJob := context.WithCancel(job.ctx)` 与 `stopOnServiceClose := context.AfterFunc(s.ctx, cancelJob)`，再在 `jobCtx` 上叠加单请求超时 `runCtx`；`s.cancel()` 一触发即取消在途 `Inspect`，worker 无需等到 HTTP 客户端断开。
+- **有界关闭 `CloseContext(ctx)`**：`WebpageService.CloseContext(ctx)` 在 `closeOnce` 内先置 `closed` / 清 `ready` / 调用 `s.cancel()`，再用独立 goroutine 等待 `s.workers.Wait()`；若 worker 在 `ctx` 到期前退出则 `s.closeBrowser()` 并返回其错误，若 `ctx` 先到期则强制 `s.closeBrowser()` 并返回 `ctx.Err()`，绝不死锁在 `workers.Wait()`。`s == nil` 返回 `nil`；`ctx == nil` 或 `Close()` 使用 10 秒有界兜底；`closeErr` 保存在服务实例上，重复调用返回同一结果。
+- **浏览器优雅关闭零错误（P1-03）**：`(*webpageBrowser).Close()` 先判空边界（`b == nil`、`b.ctx == nil`、`b.allocCancel == nil`、`b.proxy == nil` 均安全），基于 `b.ctx` 派生 `context.WithTimeout(b.ctx, 5*time.Second)` 后调用 `chromedp.Cancel(ctx)`，而非脱离实例的 `context.Background()`（后者查不到 `*chromedp.Context` 必返 `chromedp.ErrInvalidContext`）；若 `b.ctx` 已经结束（浏览器早先崩溃或被停止）则跳过重复 `Cancel`，避免二次关闭报错。`allocCtx` 仍由 `context.Background()` 创建，使停机阶段先取消任务再执行 `Browser.close` 时 `b.ctx` 尚未被父上下文暴力取消。之后调用 `allocCancel` 与 `proxy.Close()`。
+- **进程退出语义**：`cmd/renderer/main.go` 收到中断/终止信号后在同一个 `shutdownCtx`（`-shutdown-timeout`）内依次执行 `server.Shutdown(shutdownCtx)`、`webpageService.CloseContext(shutdownCtx)`（启用 `-allow-webpage` 时）与 `service.Close(shutdownCtx)`；正常关闭不再因 `ErrInvalidContext` 返回 `os.Exit(1)`，只有真实关闭超时或错误才非零退出。
 
 ### 4. SDK 与插件边界
 

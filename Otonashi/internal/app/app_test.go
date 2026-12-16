@@ -20,7 +20,7 @@ import (
 
 func TestNewWiresRenderClient(t *testing.T) {
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 	cfg.OneBot.AccessToken = "app-test-token"
 	application, err := New(cfg)
 	if err != nil {
@@ -34,7 +34,7 @@ func TestNewWiresRenderClient(t *testing.T) {
 
 func TestNewAppliesConfiguredPluginCapabilities(t *testing.T) {
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 	cfg.OneBot.AccessToken = "offline-test-token"
 	cfg.Plugins.AllowedCapabilities = []sdk.Capability{sdk.CapabilityMessages}
 	cfg.Debug.Enabled = true
@@ -46,7 +46,7 @@ func TestNewAppliesConfiguredPluginCapabilities(t *testing.T) {
 
 func TestNewOmitsDebugPluginWhenDisabled(t *testing.T) {
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 	cfg.OneBot.AccessToken = "offline-test-token"
 	cfg.Plugins.AllowedCapabilities = []sdk.Capability{sdk.CapabilityMessages}
 	cfg.Debug.Enabled = false
@@ -165,11 +165,12 @@ func TestSessionConversationAndShutdownThroughOneBot(t *testing.T) {
 			}))
 			defer server.Close()
 			cfg := config.Default()
-			cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+			cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 			cfg.OneBot.URL = "ws" + strings.TrimPrefix(server.URL, "http")
 			cfg.OneBot.AccessToken = "offline-test-token"
 			cfg.Debug.Enabled = true
 			cfg.Plugins.Masters = map[int64][]int64{10: {20}}
+			withOfflineMemes(t, &cfg)
 			application, err := New(cfg)
 			if err != nil {
 				t.Fatal(err)

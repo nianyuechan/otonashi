@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 760px;
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    color: #14203d;
+    background: transparent;
+  }
+  /* Two底态：.stage 是默认的雾蓝渐变（无插画），.stage.has-hero 走真正通透的
+     白玻璃 + 毛玻璃模糊，让插画透出来而不是被白底漂白。 */
+  .stage {
+    position: relative;
+    width: 760px;
+    min-height: 100vh;
+    padding: 26px;
+    border-radius: 28px;
+    overflow: hidden;
+    background:
+      linear-gradient(160deg, rgba(235, 243, 255, .98) 0%, rgba(222, 234, 251, .96) 52%, rgba(210, 225, 247, .98) 100%);
+  }
+  .stage.has-hero {
+    background:
+      linear-gradient(160deg, rgba(226, 236, 251, .78) 0%, rgba(212, 226, 248, .66) 52%, rgba(200, 217, 244, .78) 100%);
+  }
+  .hero {
+    position: absolute;
+    inset: 0;
+    background-image: {{.BackgroundCSS}};
+    background-size: cover;
+    background-position: center;
+  }
+  .veil {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(160deg, rgba(255, 255, 255, .26) 0%, rgba(255, 255, 255, .12) 55%, rgba(255, 255, 255, .24) 100%);
+  }
+  /* 有插画时只留一层很薄的白雾：人物轮廓、发色与背景氛围要能看清透出来。 */
+  .stage.has-hero .veil {
+    background: linear-gradient(160deg, rgba(242, 248, 255, .20) 0%, rgba(230, 239, 253, .10) 55%, rgba(218, 230, 250, .22) 100%);
+  }
+  .card {
+    position: relative;
+    padding: 22px 24px 20px;
+    border-radius: 22px;
+    border: 1px solid rgba(255, 255, 255, .78);
+    background: linear-gradient(150deg, rgba(255, 255, 255, .64), rgba(250, 252, 255, .52));
+    box-shadow: 0 20px 54px rgba(31, 52, 96, .14), inset 0 1px 0 rgba(255, 255, 255, .92);
+  }
+  .stage.has-hero .card {
+    border-color: rgba(255, 255, 255, .72);
+    /* 顶部一条更实的白玻璃只覆盖标题与时间行，主体仍保持 .32–.42 的通透度，
+       这样深色插画穿过标题下方时也不会糊字，同时中部依旧透出人物。 */
+    background: linear-gradient(168deg, rgba(255, 255, 255, .58) 0%, rgba(251, 253, 255, .42) 36%, rgba(246, 250, 255, .32) 100%);
+    box-shadow: 0 18px 52px rgba(26, 46, 88, .16), inset 0 1px 0 rgba(255, 255, 255, .85);
+    backdrop-filter: blur(10px) saturate(1.18);
+    -webkit-backdrop-filter: blur(10px) saturate(1.18);
+  }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .title { font-size: 26px; font-weight: 700; letter-spacing: .04em; color: #101b36; text-shadow: 0 1px 3px rgba(255, 255, 255, .78), 0 0 1px rgba(255, 255, 255, .9); }
+  .badge {
+    display: inline-block; margin-left: 10px; padding: 3px 9px; border-radius: 999px;
+    font-size: 12px; font-weight: 700; letter-spacing: .12em; vertical-align: 3px;
+    color: #fff; background: linear-gradient(120deg, #5b6ef5, #8d5bf0);
+    text-shadow: none;
+  }
+  .meta { font-size: 12px; color: #36466b; text-align: right; line-height: 1.5; text-shadow: 0 1px 3px rgba(255, 255, 255, .78), 0 0 1px rgba(255, 255, 255, .9); }
+  .who {
+    margin-top: 14px; padding: 14px 16px; border-radius: 16px;
+    background: rgba(255, 255, 255, .66);
+    border: 1px solid rgba(105, 138, 204, .20);
+    display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center;
+    font-size: 13px; color: #2c3a5c;
+  }
+  .stage.has-hero .who { background: rgba(255, 255, 255, .50); border-color: rgba(105, 138, 204, .26); }
+  .who b { font-size: 15px; color: #101b36; }
+  .pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .pill.online { color: #0b5f3e; background: rgba(32, 190, 128, .20); }
+  .pill.offline { color: #7d3434; background: rgba(226, 120, 120, .22); }
+  .grid4 { margin-top: 14px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .cell {
+    padding: 12px 14px; border-radius: 16px;
+    background: rgba(255, 255, 255, .66);
+    border: 1px solid rgba(105, 138, 204, .20);
+  }
+  .stage.has-hero .cell { background: rgba(255, 255, 255, .50); border-color: rgba(105, 138, 204, .26); }
+  .cell .k { font-size: 11px; font-weight: 600; letter-spacing: .10em; color: #435478; text-transform: uppercase; }
+  .cell .v { margin-top: 6px; font-size: 20px; font-weight: 700; color: #14203d; }
+  .cell .s { margin-top: 4px; font-size: 11px; color: #3c4c72; line-height: 1.45; text-wrap: pretty; }
+  .bar { margin-top: 8px; height: 6px; border-radius: 999px; background: rgba(120, 148, 205, .24); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6d8bf6, #9a6bf0); }
+  .lv0 i { width: 0; }
+  .lv1 i { width: 10%; }
+  .lv2 i { width: 20%; }
+  .lv3 i { width: 30%; }
+  .lv4 i { width: 40%; }
+  .lv5 i { width: 50%; }
+  .lv6 i { width: 60%; }
+  .lv7 i { width: 70%; }
+  .lv8 i { width: 80%; }
+  .lv9 i { width: 90%; }
+  .lv10 i { width: 100%; }
+  .section { margin-top: 16px; }
+  .section > h2 {
+    margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: .14em;
+    color: #344468; text-transform: uppercase; text-shadow: 0 1px 3px rgba(255, 255, 255, .78), 0 0 1px rgba(255, 255, 255, .9);
+  }
+  .cores { display: grid; gap: 6px; }
+  .grid-4 { grid-template-columns: repeat(4, 1fr); }
+  .grid-8 { grid-template-columns: repeat(8, 1fr); }
+  .grid-10 { grid-template-columns: repeat(10, 1fr); }
+  .core {
+    padding: 6px 0 5px; border-radius: 10px; text-align: center;
+    font-size: 11px; line-height: 1.25; color: #14203d;
+    background: rgba(255, 255, 255, .66);
+    border: 1px solid rgba(105, 138, 204, .20);
+  }
+  .core span { display: block; font-size: 10px; color: #4a5a7c; }
+  .core.c0 { background: rgba(255, 255, 255, .66); }
+  .core.c1 { background: rgba(230, 240, 255, .82); }
+  .core.c2 { background: rgba(208, 225, 255, .84); }
+  .core.c3 { background: rgba(184, 208, 252, .86); }
+  .core.c4 { background: rgba(160, 191, 248, .88); }
+  .core.c5 { background: rgba(136, 172, 243, .88); }
+  .core.c6 { background: rgba(116, 152, 238, .97); color: #10203f; }
+  .core.c7 { background: rgba(98, 130, 228, .98); color: #fff; }
+  .core.c8 { background: rgba(120, 108, 226, .98); color: #fff; }
+  .core.c9 { background: rgba(146, 96, 214, .98); color: #fff; }
+  .core.c10 { background: rgba(178, 84, 196, .98); color: #fff; }
+  .core.c7 span, .core.c8 span, .core.c9 span, .core.c10 span { color: rgba(255, 255, 255, .86); }
+  .stage.has-hero .core.c0 { background: rgba(255, 255, 255, .50); }
+  .kv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 16px; }
+  .kv div {
+    display: flex; justify-content: space-between; gap: 10px;
+    padding: 8px 12px; border-radius: 12px; font-size: 12px;
+    background: rgba(255, 255, 255, .66);
+    border: 1px solid rgba(105, 138, 204, .20);
+  }
+  .stage.has-hero .kv div { background: rgba(255, 255, 255, .50); border-color: rgba(105, 138, 204, .26); }
+  .kv b { font-weight: 700; color: #14203d; }
+  .kv span { color: #3c4c72; }
+  .top { display: grid; gap: 7px; }
+  .top-row { display: grid; grid-template-columns: 150px 1fr 54px; gap: 10px; align-items: center; font-size: 12px; text-shadow: 0 1px 3px rgba(255, 255, 255, .78); }
+  .top-row .id { color: #22304f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top-row .n { text-align: right; color: #3c4c72; font-variant-numeric: tabular-nums; }
+  .top-row .bar { margin-top: 0; }
+  .members { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 14px; }
+  .member {
+    display: flex; justify-content: space-between; gap: 8px;
+    padding: 6px 11px; border-radius: 10px; font-size: 12px;
+    background: rgba(255, 255, 255, .62);
+    border: 1px solid rgba(105, 138, 204, .18);
+  }
+  .stage.has-hero .member { background: rgba(255, 255, 255, .48); border-color: rgba(105, 138, 204, .26); }
+  .member span { color: #3c4c72; font-variant-numeric: tabular-nums; }
+  .empty { padding: 10px 12px; border-radius: 12px; font-size: 12px; color: #435478; background: rgba(255, 255, 255, .60); }
+  .stage.has-hero .empty { background: rgba(255, 255, 255, .46); }
+  .foot { margin-top: 16px; display: flex; justify-content: space-between; font-size: 11px; color: #36466b; letter-spacing: .10em; text-shadow: 0 1px 3px rgba(255, 255, 255, .78), 0 0 1px rgba(255, 255, 255, .9); }
+</style>
+</head>
+<body>
+<div class="stage{{if .HeroURI}} has-hero{{end}}">
+  <div class="hero"></div>
+  <div class="veil"></div>
+  <div class="card">
+    <div class="head">
+      <div class="title">{{.Title}}{{if .Pro}}<span class="badge">PRO</span>{{end}}</div>
+      <div class="meta">v{{.Version}} · {{.Scene}}<br>{{.Time}}</div>
+    </div>
+    <div class="who">
+      <b>{{.Nickname}}</b>
+      <span>{{.Account}}</span>
+      <span class="pill {{.OnlineLabel}}">{{.Online}}</span>
+      <span>运行 {{.Uptime}}</span>
+      <span>成员 {{.MemberCount}}</span>
+    </div>
+    <div class="grid4">
+      <div class="cell">
+        <div class="k">CPU</div>
+        <div class="v">{{.CPUUsage}}</div>
+        <div class="s">{{.CPUDetail}}</div>
+        <div class="bar lv{{.CPUBar}}"><i></i></div>
+      </div>
+      <div class="cell">
+        <div class="k">内存</div>
+        <div class="v">{{.MemUsage}}</div>
+        <div class="s">{{.MemDetail}}</div>
+        <div class="bar lv{{.MemBar}}"><i></i></div>
+      </div>
+      <div class="cell">
+        <div class="k">事件</div>
+        <div class="v">{{.EventLine}}</div>
+        <div class="s">{{.EventDetail}}</div>
+      </div>
+      <div class="cell">
+        <div class="k">运行插件</div>
+        <div class="v">{{.PluginLine}}</div>
+        <div class="s">{{.PluginDetail}}</div>
+      </div>
+    </div>
+    {{if .Pro}}
+    {{if .HasCores}}
+    <div class="section">
+      <h2>CPU 核心热力</h2>
+      <div class="cores {{.GridClass}}">
+        {{range .Cores}}
+        <div class="core c{{.Level}}">{{.Text}}%<span>#{{.Index}}</span></div>
+        {{end}}
+      </div>
+    </div>
+    {{end}}
+    <div class="section">
+      <h2>Go 运行时</h2>
+      <div class="kv">
+        {{range .Runtime}}<div><span>{{.Label}}</span><b>{{.Value}}</b></div>{{end}}
+      </div>
+    </div>
+    <div class="section">
+      <h2>分发与渲染</h2>
+      <div class="kv">
+        {{range .Ops}}<div><span>{{.Label}}</span><b>{{.Value}}</b></div>{{end}}
+      </div>
+    </div>
+    {{if .HasTop}}
+    <div class="section">
+      <h2>Top 插件触发</h2>
+      <div class="top">
+        {{range .TopPlugins}}
+        <div class="top-row">
+          <div class="id">{{.ID}}</div>
+          <div class="bar lv{{.Level}}"><i></i></div>
+          <div class="n">{{.Count}}</div>
+        </div>
+        {{end}}
+      </div>
+    </div>
+    {{end}}
+    {{end}}
+    <div class="section">
+      <h2>成员快照</h2>
+      {{if .Members}}
+      <div class="members">
+        {{range .Members}}<div class="member">{{.Name}}<span>{{.ID}}</span></div>{{end}}
+      </div>
+      {{else}}
+      <div class="empty">{{.Empty}}</div>
+      {{end}}
+    </div>
+    <div class="foot"><span>OTONASHI · 音无</span><span>YENAI STATE{{if .Pro}} · PRO{{end}}</span></div>
+    <div id="ready"></div>
+  </div>
+</div>
+</body>
+</html>

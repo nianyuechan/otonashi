@@ -30,6 +30,12 @@ package logier
 //     keeps a small bounded pool (illustrationRemotePoolTarget) that a coalesced,
 //     cancellable background refill tops up, so a group sees a handful of
 //     pictures rotate without one download per command.
+//
+// 2026-12-03 separates "fetch now" from "serve now" for the remote-first mode:
+// a validated on-disk batch (<localDir>/.remote-batch/<policy-key>/, refreshed
+// every 48h by one detached worker) is merged with the hand-managed gallery and
+// served immediately. A card never waits for t.mwm.moe; the synchronous fetch
+// survives only when no local material exists at all.
 
 import (
 	"bytes"
@@ -54,6 +60,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -123,7 +130,30 @@ const (
 	// every command, while still letting a single random URL rotate inside the
 	// ten-minute cache TTL.
 	illustrationRefillInterval = 1 * time.Minute
-	illustrationAttemptLimit   = 64
+	// illustrationRemoteBatch* describe the on-disk prefetch batch used by
+	// remote-first mode. A request never waits for these downloads: the batch is
+	// filled by one detached worker and swapped in atomically only after at
+	// least one new picture passed validation. The bucket directory is keyed by
+	// the effective source list plus allow_private_hosts, so an internal source
+	// can never fill the bucket another account later reads.
+	illustrationRemoteBatchTarget      = 10
+	illustrationRemoteBatchMax         = 12
+	illustrationRemoteBatchBytes       = 24 << 20
+	illustrationRemoteBatchDirName     = ".remote-batch"
+	illustrationRemoteBatchManifest    = "state.json"
+	illustrationRemoteBatchVersion     = 1
+	illustrationRemoteBatchInterval    = 48 * time.Hour
+	illustrationRemoteBatchMinInterval = 1 * time.Hour
+	illustrationRemoteBatchMaxInterval = 30 * 24 * time.Hour
+	// illustrationRemoteBatchRetry is the backoff after a failed batch refresh.
+	// The old batch keeps serving during the wait; a transient outage must not
+	// turn into one download storm per card.
+	illustrationRemoteBatchRetry = 15 * time.Minute
+	// illustrationBatchCacheTTL keeps a loaded batch in memory between card
+	// renders. A successful swap invalidates the entry immediately, so this TTL
+	// only bounds idle memory and does not delay the day-to-day rotation.
+	illustrationBatchCacheTTL = 12 * time.Hour
+	illustrationAttemptLimit  = 64
 	// illustrationFailureLimit bounds the live backoff entries. The map is
 	// normally one entry per configured source, but policy-specific keys and
 	// foreign settings revisions make a hard active-entry cap necessary.
@@ -279,12 +309,13 @@ type illustrationProvider struct {
 	rnd       func(n int) int
 	logger    *slog.Logger
 
-	cache   *illustrationCache
-	local   *illustrationLocalCache
-	flights *illustrationFlights
-	backoff *illustrationFailures
-	probes  *illustrationAttempts
-	client  *httpDoer
+	cache      *illustrationCache
+	local      *illustrationLocalCache
+	batchCache *illustrationLocalCache
+	flights    *illustrationFlights
+	backoff    *illustrationFailures
+	probes     *illustrationAttempts
+	client     *httpDoer
 
 	// bgCtx parents every detached download and the refill worker, so Close can
 	// stop work that no caller is waiting for any more.
@@ -300,6 +331,16 @@ type illustrationProvider struct {
 	refillExit chan struct{}
 	closed     bool
 	closeDone  chan struct{}
+
+	// batchMu holds the per-policy refresh bookkeeping. batchBusy is a single-
+	// flight latch across all policies: one detached worker at a time, and Close
+	// waits for it through bgWork before returning.
+	batchMu   sync.Mutex
+	batchCond *sync.Cond
+	batches   map[string]*illustrationBatchState
+	batchBusy bool
+	batchExit chan struct{}
+	bgWork    sync.WaitGroup
 }
 
 // NewIllustrationProvider builds the provider. It performs no IO at
@@ -343,8 +384,11 @@ func NewIllustrationProvider(opts IllustrationOptions) IllustrationProvider {
 		bgCancel:  cancel,
 	}
 	p.local = newIllustrationLocalCache(now, ctx)
+	p.batchCache = newIllustrationBatchCache(now, ctx)
 	p.client = newIllustrationClient()
 	p.refillCond = sync.NewCond(&p.refillMu)
+	p.batchCond = sync.NewCond(&p.batchMu)
+	p.batches = make(map[string]*illustrationBatchState)
 	return p
 }
 
@@ -377,6 +421,11 @@ func (p *illustrationProvider) Close() error {
 	if exit != nil {
 		<-exit
 	}
+	// The batch worker is parented by bgCtx and each download has its own
+	// deadline, so this wait is bounded by the fetch deadline rather than by the
+	// remote server. A transport that ignores context cancellation is not owned
+	// by this provider; only the worker that started the fetch is joined.
+	p.bgWork.Wait()
 	p.refillMu.Lock()
 	for p.refilling {
 		p.refillCond.Wait()
@@ -488,45 +537,6 @@ func IllustrationJPEGBox(ctx context.Context, provider IllustrationProvider, req
 	return template.URL(image.DataURI()), height
 }
 
-// illustrationCoverDataURI crops a validated illustration to the requested
-// aspect and scales it to the exact pixel box. Horizontal cropping stays centred;
-// portrait cropping keeps the upper 8% to match the embedded hero's face focus.
-// Encoding uses the same white-flattening and bounded JPEG path as other heroes.
-func illustrationCoverDataURI(data []byte, width, height int) (string, error) {
-	if width <= 0 || height <= 0 {
-		return "", fmt.Errorf("%w: invalid cover dimensions", errIllustrationInvalid)
-	}
-	source, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return "", fmt.Errorf("%w: decode cover", errIllustrationInvalid)
-	}
-	bounds := source.Bounds()
-	sourceWidth, sourceHeight := bounds.Dx(), bounds.Dy()
-	if sourceWidth <= 0 || sourceHeight <= 0 {
-		return "", fmt.Errorf("%w: empty cover", errIllustrationInvalid)
-	}
-	targetAspect := float64(width) / float64(height)
-	crop := bounds
-	if float64(sourceWidth)/float64(sourceHeight) > targetAspect {
-		cropWidth := max(1, int(math.Round(float64(sourceHeight)*targetAspect)))
-		left := bounds.Min.X + (sourceWidth-cropWidth)/2
-		crop = image.Rect(left, bounds.Min.Y, left+cropWidth, bounds.Max.Y)
-	} else {
-		cropHeight := max(1, int(math.Round(float64(sourceWidth)/targetAspect)))
-		top := bounds.Min.Y + int(math.Round(float64(sourceHeight-cropHeight)*0.08))
-		crop = image.Rect(bounds.Min.X, top, bounds.Max.X, top+cropHeight)
-	}
-	cropped := image.NewNRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
-	draw.Draw(cropped, cropped.Bounds(), source, crop.Min, draw.Src)
-	cover := image.NewNRGBA(image.Rect(0, 0, width, height))
-	draw.CatmullRom.Scale(cover, cover.Bounds(), cropped, cropped.Bounds(), draw.Src, nil)
-	encoded, mime, err := encodeIllustrationJPEGWithin(cover, illustrationMaxInlineBytes)
-	if err != nil {
-		return "", err
-	}
-	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(encoded), nil
-}
-
 // IllustrationBox is the display box for one card's illustration slot. The
 // height follows the picture's aspect ratio at the card's inner width and is
 // clamped so an unusual aspect cannot push the rest of the card out of the
@@ -559,16 +569,33 @@ func (p *illustrationProvider) Illustration(ctx context.Context, request Illustr
 	}
 	settings := illustrationSettingsFrom(p.view(request.AccountID, request.GroupID))
 
-	// New remote mode (remote_illustration_enabled + illustration_urls) is
-	// remote-first: every enabled request asks for a fresh picture before the
-	// local gallery, and any timeout/failure falls through to the real local
-	// images below.
+	// New remote mode (remote_illustration_enabled + illustration_urls) serves
+	// from the hand-managed gallery plus the validated on-disk batch. It never
+	// waits for a download while any local material exists: the batch refresh is
+	// detached and a due swap is picked up by the next render. Only a completely
+	// empty pool pays one bounded, ctx-aware fetch, so a fresh install still gets
+	// a picture on its first card.
 	if settings.RemoteFirst && settings.RemoteEnabled && len(settings.RemoteSources) > 0 {
+		p.maybeBatchRefresh(settings)
+		pool := p.localPool(ctx, settings)
+		if len(pool) == 0 {
+			allowed := illustrationAllowedSources(settings.RemoteSources)
+			if cached, ok := p.cache.randomSource(p.now(), p.rnd, allowed, settings.AllowPrivate); ok {
+				pool = []Illustration{cached}
+			}
+		}
+		if len(pool) > 0 {
+			return p.pickForUser(ctx, request, pool), nil
+		}
 		if image, err := p.fetchRemote(ctx, settings); err == nil {
 			return image, nil
 		} else if ctxErr := ctx.Err(); ctxErr != nil {
 			return Illustration{}, ctxErr
 		}
+		if len(p.fullPool) > 0 && len(p.fullPool[0].Data) > 0 {
+			return p.pickForUser(ctx, request, p.fullPool), nil
+		}
+		return Illustration{}, errIllustrationUnavailable
 	}
 
 	local := p.local.images(ctx, settings.localPaths(p.localDir))
@@ -602,6 +629,495 @@ func (p *illustrationProvider) Illustration(ctx context.Context, request Illustr
 		return p.pickForUser(ctx, request, p.fullPool), nil
 	}
 	return Illustration{}, errIllustrationUnavailable
+}
+
+// localPool merges the operator's gallery with this policy's validated remote
+// batch. The batch is a hidden sibling of the gallery, never part of the generic
+// recursive scan: the merge happens here so one account cannot read another
+// policy's bucket through illustration_dir.
+func (p *illustrationProvider) localPool(ctx context.Context, settings illustrationSettings) []Illustration {
+	local := p.local.images(ctx, settings.localPaths(p.localDir))
+	bucket, ok := p.batchBucket(settings)
+	if !ok {
+		return local
+	}
+	batch := p.batchImages(ctx, bucket)
+	if len(batch) == 0 {
+		return local
+	}
+	pool := make([]Illustration, 0, len(local)+len(batch))
+	seen := make(map[string]bool, len(local)+len(batch))
+	for _, group := range [][]Illustration{local, batch} {
+		for _, image := range group {
+			key := illustrationID(image)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			pool = append(pool, image)
+		}
+	}
+	return pool
+}
+
+// batchBucket resolves <localDir>/.remote-batch/<policy-key>. The key hashes the
+// effective remote source list together with allow_private_hosts, so an account
+// that allowed a private host can never leave bytes in a bucket a public-only
+// account will read.
+func (p *illustrationProvider) batchBucket(settings illustrationSettings) (string, bool) {
+	if !settings.RemoteFirst || !settings.RemoteEnabled || len(settings.RemoteSources) == 0 {
+		return "", false
+	}
+	dir := p.localDir
+	if settings.LocalDirSet {
+		dir = settings.LocalDir
+	}
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return "", false
+	}
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	clean := filepath.Clean(absolute)
+	if !illustrationLocalPathAllowed(clean) {
+		return "", false
+	}
+	return filepath.Join(clean, illustrationRemoteBatchDirName, illustrationBatchPolicyKey(settings)), true
+}
+
+func illustrationBatchPolicyKey(settings illustrationSettings) string {
+	hash := sha256.New()
+	_, _ = hash.Write([]byte("otonashi.illustration.batch.v1\n"))
+	if settings.AllowPrivate {
+		_, _ = hash.Write([]byte("private=1\n"))
+	} else {
+		_, _ = hash.Write([]byte("private=0\n"))
+	}
+	for _, source := range settings.RemoteSources {
+		if settings.usesPluginRemote(source) {
+			_, _ = hash.Write([]byte("pluginkit:"))
+		} else {
+			_, _ = hash.Write([]byte("source:"))
+		}
+		_, _ = hash.Write([]byte(source))
+		_, _ = hash.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(hash.Sum(nil))[:32]
+}
+
+func (p *illustrationProvider) batchImages(ctx context.Context, bucket string) []Illustration {
+	if p.batchCache == nil {
+		return nil
+	}
+	images, err := p.batchCache.load(ctx, "batch:"+bucket, func() ([]Illustration, error) {
+		return loadIllustrationBatch(bucket)
+	})
+	if err != nil {
+		return nil
+	}
+	return images
+}
+
+// illustrationBatchState is the in-memory view of one bucket manifest. The
+// manifest itself is the durable timestamp; losing this map on restart simply
+// re-reads it once.
+type illustrationBatchState struct {
+	bucket      string
+	loaded      bool
+	lastSuccess time.Time
+	nextAttempt time.Time
+}
+
+func (s *illustrationBatchState) load(bucket string) {
+	s.loaded = true
+	manifest, err := readIllustrationBatchManifest(bucket)
+	if err != nil || manifest == nil {
+		return
+	}
+	if info, err := os.Stat(filepath.Join(bucket, manifest.Batch)); err != nil || !info.IsDir() {
+		// A manifest whose batch directory vanished must not suppress a repair
+		// for a whole interval.
+		return
+	}
+	s.lastSuccess = manifest.Updated
+}
+
+// maybeBatchRefresh starts at most one detached batch refresh when the current
+// policy is due. It is called on the request path but performs no network IO;
+// the card is already being served from the old batch.
+func (p *illustrationProvider) maybeBatchRefresh(settings illustrationSettings) {
+	bucket, ok := p.batchBucket(settings)
+	if !ok {
+		return
+	}
+	interval := normalizeIllustrationBatchInterval(settings.BatchInterval)
+	now := p.now()
+	p.batchMu.Lock()
+	state := p.batches[bucket]
+	if state == nil {
+		state = &illustrationBatchState{bucket: bucket}
+		p.batches[bucket] = state
+	}
+	if !state.loaded {
+		state.load(bucket)
+	}
+	if p.batchBusy || p.bgCtx.Err() != nil || now.Before(state.nextAttempt) {
+		p.batchMu.Unlock()
+		return
+	}
+	if !state.lastSuccess.IsZero() && now.Sub(state.lastSuccess) < interval {
+		p.batchMu.Unlock()
+		return
+	}
+	p.batchBusy = true
+	exit := make(chan struct{})
+	p.batchExit = exit
+	p.batchMu.Unlock()
+
+	// Register the worker under refillMu, the same lock Close uses to publish
+	// closed/cancel: either the count is visible before Wait starts, or the new
+	// worker observes closed and never starts.
+	p.refillMu.Lock()
+	if p.closed || p.bgCtx.Err() != nil {
+		p.refillMu.Unlock()
+		p.batchMu.Lock()
+		p.batchBusy = false
+		p.batchExit = nil
+		close(exit)
+		p.batchCond.Broadcast()
+		p.batchMu.Unlock()
+		return
+	}
+	p.bgWork.Add(1)
+	p.refillMu.Unlock()
+
+	go func() {
+		defer p.bgWork.Done()
+		defer func() {
+			p.batchMu.Lock()
+			p.batchBusy = false
+			p.batchExit = nil
+			close(exit)
+			p.batchCond.Broadcast()
+			p.batchMu.Unlock()
+		}()
+		err := p.refreshBatch(bucket, settings)
+		finished := p.now()
+		p.batchMu.Lock()
+		if err != nil {
+			state.nextAttempt = finished.Add(illustrationRemoteBatchRetry)
+		} else {
+			state.lastSuccess = finished
+			state.nextAttempt = finished.Add(interval)
+		}
+		p.batchMu.Unlock()
+		if err != nil && p.bgCtx.Err() == nil {
+			p.logger.Warn("illustration batch refresh failed",
+				"reason", illustrationErrorReason(err),
+			)
+		}
+	}()
+}
+
+// refreshBatch downloads into a hidden staging directory and only publishes the
+// new batch after at least one complete picture exists. A failed run removes the
+// staging directory and leaves the live manifest untouched, so the previous
+// batch keeps serving.
+func (p *illustrationProvider) refreshBatch(bucket string, settings illustrationSettings) error {
+	if err := os.MkdirAll(bucket, 0o700); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(bucket, ".staging-")
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.RemoveAll(staging)
+		}
+	}()
+
+	target := illustrationRemoteBatchTarget
+	if len(settings.RemoteSources) > 1 && len(settings.RemoteSources) < target {
+		// Several fixed URLs each contribute at most one picture. A single URL may
+		// return a different picture per request, so it is allowed to fill the
+		// whole batch.
+		target = len(settings.RemoteSources)
+	}
+	if target < 1 {
+		target = 1
+	}
+	if target > illustrationRemoteBatchMax {
+		target = illustrationRemoteBatchMax
+	}
+	order := p.sourceOrder(settings.RemoteSources)
+	attempts := target
+	if len(order) == 1 {
+		// A single random-image endpoint may return the same picture twice; a
+		// bounded second pass still fills a useful batch without hammering it.
+		attempts = target * 2
+	}
+	if attempts < len(order) {
+		attempts = len(order)
+	}
+	if attempts > illustrationRemoteBatchMax*2 {
+		attempts = illustrationRemoteBatchMax * 2
+	}
+
+	seen := make(map[string]bool)
+	files := make([]string, 0, target)
+	var total int64
+	for attempt := 0; attempt < attempts && len(files) < target; attempt++ {
+		if p.bgCtx.Err() != nil {
+			return p.bgCtx.Err()
+		}
+		source := order[attempt%len(order)]
+		viaPluginkit := settings.usesPluginRemote(source)
+		policy := p.fetchPolicyKey(source, settings.AllowPrivate, viaPluginkit)
+		if !p.backoff.available(policy) {
+			continue
+		}
+		p.probes.mark(policy)
+		image, err := p.fetchOne(p.bgCtx, source, settings.AllowPrivate, viaPluginkit)
+		if err != nil {
+			if p.bgCtx.Err() != nil {
+				return p.bgCtx.Err()
+			}
+			p.backoff.fail(policy)
+			p.logFailure(source, err)
+			continue
+		}
+		p.backoff.success(policy)
+		normalized, err := normalizeIllustrationJPEG(image)
+		if err != nil {
+			p.logFailure(source, err)
+			continue
+		}
+		if seen[normalized.ID] {
+			continue
+		}
+		if total+int64(len(normalized.Data)) > illustrationRemoteBatchBytes {
+			break
+		}
+		name := fmt.Sprintf("%03d.jpg", len(files)+1)
+		if err := os.WriteFile(filepath.Join(staging, name), normalized.Data, 0o600); err != nil {
+			return err
+		}
+		seen[normalized.ID] = true
+		files = append(files, name)
+		total += int64(len(normalized.Data))
+	}
+	if len(files) == 0 {
+		return errIllustrationUnavailable
+	}
+
+	batchName := fmt.Sprintf("batch-%d", p.now().UnixNano())
+	final := filepath.Join(bucket, batchName)
+	if err := os.Rename(staging, final); err != nil {
+		return err
+	}
+	committed = true
+	manifest := illustrationBatchManifest{
+		Version: illustrationRemoteBatchVersion,
+		Policy:  filepath.Base(bucket),
+		Updated: p.now(),
+		Batch:   batchName,
+		Files:   files,
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		_ = os.RemoveAll(final)
+		return err
+	}
+	if err := writeIllustrationBatchManifest(bucket, encoded); err != nil {
+		_ = os.RemoveAll(final)
+		return err
+	}
+	if p.batchCache != nil {
+		p.batchCache.invalidate("batch:" + bucket)
+	}
+	cleanupIllustrationBatchDirs(bucket, batchName)
+	return nil
+}
+
+type illustrationBatchManifest struct {
+	Version int       `json:"version"`
+	Policy  string    `json:"policy"`
+	Updated time.Time `json:"updated"`
+	Batch   string    `json:"batch"`
+	Files   []string  `json:"files"`
+}
+
+func readIllustrationBatchManifest(bucket string) (*illustrationBatchManifest, error) {
+	data, err := os.ReadFile(filepath.Join(bucket, illustrationRemoteBatchManifest))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var manifest illustrationBatchManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("%w: batch manifest", errIllustrationInvalid)
+	}
+	if manifest.Version != illustrationRemoteBatchVersion || manifest.Updated.IsZero() {
+		return nil, errIllustrationInvalid
+	}
+	if manifest.Policy != filepath.Base(bucket) {
+		return nil, errIllustrationInvalid
+	}
+	if manifest.Batch == "" || manifest.Batch != filepath.Base(manifest.Batch) || !strings.HasPrefix(manifest.Batch, "batch-") {
+		return nil, errIllustrationInvalid
+	}
+	if len(manifest.Files) == 0 || len(manifest.Files) > illustrationRemoteBatchMax {
+		return nil, errIllustrationInvalid
+	}
+	return &manifest, nil
+}
+
+func writeIllustrationBatchManifest(bucket string, encoded []byte) error {
+	file, err := os.CreateTemp(bucket, ".state-*.json")
+	if err != nil {
+		return err
+	}
+	name := file.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, err := file.Write(encoded); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, filepath.Join(bucket, illustrationRemoteBatchManifest))
+}
+
+// cleanupIllustrationBatchDirs removes staging leftovers and superseded batch
+// directories. It never touches files outside the policy bucket, and therefore
+// never touches the operator's gallery or its hand-placed 01..08.webp.
+func cleanupIllustrationBatchDirs(bucket, current string) {
+	entries, err := os.ReadDir(bucket)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || name == current {
+			continue
+		}
+		if strings.HasPrefix(name, ".staging-") || strings.HasPrefix(name, "batch-") {
+			_ = os.RemoveAll(filepath.Join(bucket, name))
+		}
+	}
+}
+
+// loadIllustrationBatch reads the live manifest and validates every referenced
+// file again. A missing or malformed entry is skipped; when nothing usable is
+// left the caller falls back to the gallery and the next refresh repairs it.
+func loadIllustrationBatch(bucket string) ([]Illustration, error) {
+	manifest, err := readIllustrationBatchManifest(bucket)
+	if err != nil || manifest == nil {
+		return nil, errIllustrationUnavailable
+	}
+	batchDir := filepath.Join(bucket, manifest.Batch)
+	var images []Illustration
+	var total int64
+	for _, name := range manifest.Files {
+		if len(images) >= illustrationRemoteBatchMax {
+			break
+		}
+		if !illustrationBatchFileName(name) {
+			continue
+		}
+		path := filepath.Join(batchDir, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		image, err := loadIllustrationFile(path)
+		if err != nil {
+			continue
+		}
+		if total+int64(len(image.Data)) > illustrationRemoteBatchBytes {
+			break
+		}
+		total += int64(len(image.Data))
+		images = append(images, image)
+	}
+	if len(images) == 0 {
+		return nil, errIllustrationUnavailable
+	}
+	return images, nil
+}
+
+func illustrationBatchFileName(name string) bool {
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return false
+	}
+	return strings.EqualFold(filepath.Ext(name), ".jpg")
+}
+
+// normalizeIllustrationJPEG applies the same re-encoding as the inline card
+// path before anything lands on disk: bounded width, bounded bytes, and a real
+// decode so a corrupt download cannot poison a later restart.
+func normalizeIllustrationJPEG(source Illustration) (Illustration, error) {
+	if len(source.Data) == 0 {
+		return Illustration{}, errIllustrationInvalid
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(source.Data))
+	if err != nil {
+		return Illustration{}, fmt.Errorf("%w: batch decode", errIllustrationInvalid)
+	}
+	normalized := decoded
+	if width := decoded.Bounds().Dx(); width > illustrationRemoteMaxWidth {
+		normalized = scaleIllustration(decoded, float64(illustrationRemoteMaxWidth)/float64(width))
+	}
+	data, mime, err := encodeIllustrationJPEGWithin(normalized, illustrationMaxInlineBytes)
+	if err != nil {
+		return Illustration{}, err
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return Illustration{}, fmt.Errorf("%w: batch header", errIllustrationInvalid)
+	}
+	return Illustration{
+		Data:   data,
+		MIME:   mime,
+		Width:  config.Width,
+		Height: config.Height,
+		ID:     illustrationKey(data),
+		Source: "local",
+	}, nil
+}
+
+func normalizeIllustrationBatchInterval(interval time.Duration) time.Duration {
+	if interval <= 0 {
+		return illustrationRemoteBatchInterval
+	}
+	if interval < illustrationRemoteBatchMinInterval {
+		return illustrationRemoteBatchMinInterval
+	}
+	if interval > illustrationRemoteBatchMaxInterval {
+		return illustrationRemoteBatchMaxInterval
+	}
+	return interval
+}
+
+// waitBatchRefresh blocks until the current detached batch refresh finished.
+// Production never calls it; tests use it as a completion barrier.
+func (p *illustrationProvider) waitBatchRefresh() {
+	p.batchMu.Lock()
+	for p.batchBusy {
+		p.batchCond.Wait()
+	}
+	p.batchMu.Unlock()
 }
 
 // fetchRemote walks the configured sources with the per-policy backoff and
@@ -1037,8 +1553,11 @@ type illustrationSettings struct {
 	// RemoteFirst marks the new illustration_urls mode: when enabled, a live
 	// remote request is attempted before the local gallery, then local images are
 	// the fallback. Legacy remote_enabled+sources keep the old local-first path.
-	RemoteFirst   bool
-	AllowPrivate  bool
+	RemoteFirst  bool
+	AllowPrivate bool
+	// BatchInterval overrides the 48h remote batch rotation. Zero means the
+	// default; values are clamped by normalizeIllustrationBatchInterval.
+	BatchInterval time.Duration
 	AvatarEnabled bool
 	AvatarSource  string
 }
@@ -1145,6 +1664,9 @@ func illustrationSettingsFrom(view sdk.ConfigView) illustrationSettings {
 			settings.AllowPrivate = value
 		}
 	}
+	if raw, ok := view.Get("remote_batch_interval"); ok {
+		settings.BatchInterval = illustrationBatchInterval(raw)
+	}
 	if raw, ok := view.Get("avatar_enabled"); ok {
 		if value, valid := illustrationBool(raw); valid {
 			settings.AvatarEnabled = value
@@ -1196,6 +1718,32 @@ func illustrationBool(raw json.RawMessage) (bool, bool) {
 		}
 	}
 	return false, false
+}
+
+// illustrationBatchInterval accepts a Go duration string ("48h", "90m") or a
+// JSON number of seconds. Invalid values return zero so the caller falls back to
+// the 48h default instead of silently disabling rotation.
+func illustrationBatchInterval(raw json.RawMessage) time.Duration {
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		text = strings.TrimSpace(text)
+		duration, err := time.ParseDuration(text)
+		if err == nil {
+			return duration
+		}
+		// The control plane stores this field as a JSON string, while older YAML
+		// may use a number of seconds. Accept a numeric string too so editing the
+		// form does not silently fall back to the 48h default.
+		if seconds, err := strconv.ParseFloat(text, 64); err == nil && seconds > 0 {
+			return time.Duration(seconds * float64(time.Second))
+		}
+		return 0
+	}
+	var seconds float64
+	if err := json.Unmarshal(raw, &seconds); err == nil && seconds > 0 {
+		return time.Duration(seconds * float64(time.Second))
+	}
+	return 0
 }
 
 func isIllustrationRemoteSource(source string) bool {
@@ -1501,6 +2049,17 @@ func newIllustrationLocalCache(now func() time.Time, parent context.Context) *il
 	}
 }
 
+// newIllustrationBatchCache is a second, policy-bucketed snapshot cache for
+// .remote-batch. It has its own byte budget so a full gallery cannot evict the
+// live batch on every render.
+func newIllustrationBatchCache(now func() time.Time, parent context.Context) *illustrationLocalCache {
+	cache := newIllustrationLocalCache(now, parent)
+	cache.ttl = illustrationBatchCacheTTL
+	cache.maxEntries = illustrationLocalCachePaths
+	cache.maxBytes = illustrationRemoteBatchBytes
+	return cache
+}
+
 func (c *illustrationLocalCache) images(ctx context.Context, paths []string) []Illustration {
 	if len(paths) == 0 {
 		return nil
@@ -1526,23 +2085,47 @@ func (c *illustrationLocalCache) images(ctx context.Context, paths []string) []I
 }
 
 func (c *illustrationLocalCache) imagesForPath(ctx context.Context, path string) []Illustration {
-	now := c.now()
-	c.mu.Lock()
-	if entry, ok := c.entries[path]; ok && now.Before(entry.expires) {
-		entry.used = now
-		c.entries[path] = entry
-		c.mu.Unlock()
-		return entry.images
-	}
-	c.mu.Unlock()
-	images, err := c.flights.do(ctx, path, func(context.Context) ([]Illustration, error) {
+	images, err := c.load(ctx, path, func() ([]Illustration, error) {
 		return loadIllustrationPath(path)
 	})
 	if err != nil {
 		return nil
 	}
-	c.store(path, images)
 	return images
+}
+
+// load is the shared snapshot path. cacheKey may be a filesystem path or a
+// namespaced pseudo-key such as "batch:<abs bucket>"; the loader owns the actual
+// read so the same TTL, single-flight and byte budget cover both galleries and
+// policy batches.
+func (c *illustrationLocalCache) load(ctx context.Context, cacheKey string, loader func() ([]Illustration, error)) ([]Illustration, error) {
+	now := c.now()
+	c.mu.Lock()
+	if entry, ok := c.entries[cacheKey]; ok && now.Before(entry.expires) {
+		entry.used = now
+		c.entries[cacheKey] = entry
+		c.mu.Unlock()
+		return entry.images, nil
+	}
+	c.mu.Unlock()
+	images, err := c.flights.do(ctx, cacheKey, func(context.Context) ([]Illustration, error) {
+		return loader()
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.store(cacheKey, images)
+	return images, nil
+}
+
+// invalidate drops one snapshot so the next request reloads it. A successful
+// batch swap calls this instead of waiting for the TTL.
+func (c *illustrationLocalCache) invalidate(cacheKey string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.entries[cacheKey]; ok {
+		c.removeLocked(cacheKey, entry)
+	}
 }
 
 // store replaces one path's snapshot and then brings the shared cache back
@@ -1638,6 +2221,13 @@ func loadIllustrationPath(path string) ([]Illustration, error) {
 			return nil
 		}
 		if entry.IsDir() {
+			// Hidden subdirectories are reserved for policy-scoped remote batches.
+			// They are merged only through localPool for the matching settings
+			// view; letting the generic scan descend here would hand one account's
+			// private-source batch to every other account sharing the gallery.
+			if current != path && strings.HasPrefix(entry.Name(), ".") {
+				return filepath.SkipDir
+			}
 			if strings.Count(filepath.Clean(current), string(os.PathSeparator))-baseDepth > illustrationMaxLocalDepth {
 				return filepath.SkipDir
 			}

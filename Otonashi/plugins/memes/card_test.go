@@ -79,9 +79,10 @@ func TestMemeListCardGlassLayersHTML(t *testing.T) {
 	for _, want := range []string{
 		"html,body{background:transparent}",
 		".backdrop{position:absolute;inset:24px;overflow:hidden;border-radius:22px",
-		"backdrop-filter:blur(18px)",
-		"backdrop-filter:blur(12px)",
-		"backdrop-filter:blur(6px)",
+		"backdrop-filter:blur(2px)",
+		"backdrop-filter:blur(9px)",
+		"backdrop-filter:blur(7px)",
+		"backdrop-filter:blur(3px)",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("glass card HTML misses %q", want)
@@ -89,6 +90,22 @@ func TestMemeListCardGlassLayersHTML(t *testing.T) {
 	}
 	if strings.Contains(html, "body::after") {
 		t.Fatal("glass card still paints an opaque page-level overlay outside the rounded card")
+	}
+}
+
+func TestMemeListCardStatsStackVertically(t *testing.T) {
+	f := newMemeFixture(t)
+	html, err := renderMemeListCard(f.plugin.listCard(""))
+	if err != nil {
+		t.Fatalf("renderMemeListCard: %v", err)
+	}
+	for _, want := range []string{
+		".stat b{display:block;font-size:24px;line-height:30px;color:#FFE3F3}",
+		".stat span{display:block;font-size:12px;line-height:17px;color:#DDE2F6}",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("stat value and label must stack vertically; HTML misses %q", want)
+		}
 	}
 }
 

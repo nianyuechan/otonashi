@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/nianyuechan/otonashi/Otonashi/internal/adapter/onebotv11"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/message"
 )
@@ -28,12 +29,13 @@ type reverseAction struct {
 func TestReverseWSServesEventsAndOutboundActions(t *testing.T) {
 	addr := freeTCPAddr(t)
 	cfg := config.Default()
-	cfg.Storage.Path = t.TempDir() + "/plugins.sqlite"
+	cfg.Storage.Path = sqliteTempDir(t) + "/plugins.sqlite"
 	cfg.OneBot.URL = ""
 	cfg.OneBot.AccessToken = "reverse-token"
 	cfg.OneBot.ReverseWS = config.ReverseWS{
 		Enabled: true, Listen: addr, Path: config.DefaultReverseWSPath,
 	}
+	withOfflineMemes(t, &cfg)
 	application, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +117,155 @@ func TestReverseWSServesEventsAndOutboundActions(t *testing.T) {
 	}
 
 	_ = conn.Close(websocket.StatusNormalClosure, "test done")
+	cancel()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatalf("application Run() error = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("application did not stop after reverse disconnect")
+	}
+	stopped = true
+}
+
+func waitForReverseAccountsGone(t *testing.T, application *App) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		application.accounts.mu.RLock()
+		clients := len(application.accounts.clients)
+		application.accounts.mu.RUnlock()
+		online := 0
+		for _, status := range application.accounts.AccountStatuses() {
+			if status.Online {
+				online++
+			}
+		}
+		if clients == 0 && online == 0 {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("reverse clients were not removed: clients/stats=%+v", application.accounts.Stats())
+}
+
+func waitForReverseStats(t *testing.T, application *App, want func(onebotv11.Stats) bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	var last onebotv11.Stats
+	for time.Now().Before(deadline) {
+		last = application.accounts.Stats()
+		if want(last) {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("reverse stats did not reach expectation: %+v", last)
+}
+
+func TestReverseWSDisconnectArchivesCountersAcrossReconnects(t *testing.T) {
+	addr := freeTCPAddr(t)
+	cfg := config.Default()
+	cfg.Storage.Path = sqliteTempDir(t) + "/plugins.sqlite"
+	cfg.OneBot.URL = ""
+	cfg.OneBot.AccessToken = "reverse-token"
+	cfg.OneBot.ReverseWS = config.ReverseWS{
+		Enabled: true, Listen: addr, Path: config.DefaultReverseWSPath,
+	}
+	withOfflineMemes(t, &cfg)
+	application, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan error, 1)
+	stopped := false
+	go func() { finished <- application.Run(ctx) }()
+	defer func() {
+		cancel()
+		if stopped {
+			return
+		}
+		select {
+		case err := <-finished:
+			if err != nil {
+				t.Errorf("application Run() error = %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("application did not stop")
+		}
+	}()
+
+	header := http.Header{
+		"Authorization": []string{"Bearer reverse-token"},
+		"X-Self-ID":     []string{"10001"},
+	}
+	dial := func() *websocket.Conn {
+		conn, _, err := websocket.Dial(ctx, "ws://"+application.reverseAddr(t)+config.DefaultReverseWSPath,
+			&websocket.DialOptions{HTTPHeader: header})
+		if err != nil {
+			t.Fatalf("reverse dial error = %v", err)
+		}
+		return conn
+	}
+
+	// First connection: send a malformed frame so MalformedEventsTotal advances,
+	// close normally, and wait until the router has removed the client.
+	firstConn := dial()
+	waitForReverseAccountsOnline(t, application, 1)
+	if err := firstConn.Write(ctx, websocket.MessageText, []byte("{malformed")); err != nil {
+		t.Fatal(err)
+	}
+	waitForReverseStats(t, application, func(stats onebotv11.Stats) bool {
+		return stats.Connected && stats.ConnectTotal == 1 && stats.DisconnectTotal == 0 && stats.MalformedEventsTotal == 1
+	})
+	application.accounts.mu.RLock()
+	firstClient := application.accounts.routes[10001].client
+	application.accounts.mu.RUnlock()
+	if firstClient == nil {
+		t.Fatal("first reverse client was not routed")
+	}
+	_ = firstConn.Close(websocket.StatusNormalClosure, "first done")
+	waitForReverseAccountsGone(t, application)
+	stats := application.accounts.Stats()
+	if stats.Connected || stats.ConnectTotal != 1 || stats.DisconnectTotal != 1 || stats.MalformedEventsTotal != 1 {
+		t.Fatalf("stats after first disconnect = %+v, want Connected=false 1/1/1", stats)
+	}
+	// A duplicate cleanup call for the already-removed client must not
+	// double-count the archived counters.
+	application.accounts.removeClient(firstClient)
+	stats = application.accounts.Stats()
+	if stats.ConnectTotal != 1 || stats.DisconnectTotal != 1 || stats.MalformedEventsTotal != 1 {
+		t.Fatalf("duplicate removeClient changed stats = %+v, want 1/1/1", stats)
+	}
+
+	// Second connection with the same self_id: counters must accumulate rather
+	// than reset or double-count during predecessor replacement.
+	secondConn := dial()
+	waitForReverseAccountsOnline(t, application, 1)
+	if err := secondConn.Write(ctx, websocket.MessageText, []byte("{malformed-again")); err != nil {
+		t.Fatal(err)
+	}
+	waitForReverseStats(t, application, func(stats onebotv11.Stats) bool {
+		return stats.Connected && stats.ConnectTotal == 2 && stats.DisconnectTotal == 1 && stats.MalformedEventsTotal == 2
+	})
+	_ = secondConn.Close(websocket.StatusNormalClosure, "second done")
+	waitForReverseAccountsGone(t, application)
+	stats = application.accounts.Stats()
+	if stats.Connected || stats.ConnectTotal != 2 || stats.DisconnectTotal != 2 || stats.MalformedEventsTotal != 2 {
+		t.Fatalf("stats after second disconnect = %+v, want Connected=false 2/2/2", stats)
+	}
+	if len(application.accounts.AccountStatuses()) > 0 {
+		for _, status := range application.accounts.AccountStatuses() {
+			if status.Online {
+				t.Fatalf("offline reverse account still reported online: %+v", application.accounts.AccountStatuses())
+			}
+		}
+	}
+
 	cancel()
 	select {
 	case err := <-finished:

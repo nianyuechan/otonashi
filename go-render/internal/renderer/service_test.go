@@ -2,9 +2,14 @@ package renderer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +17,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/nianyuechan/otonashi/go-render/internal/httpapi"
 	"github.com/nianyuechan/otonashi/go-render/pkg/render/api"
 )
 
@@ -668,5 +674,121 @@ func TestServiceRecoversPageRenderPanicAsPageCrash(t *testing.T) {
 	}
 	if string(got) != "recovered-png" || pages.Load() != 2 {
 		t.Fatalf("got = %q, pages = %d; want recovered-png and page replacement", got, pages.Load())
+	}
+}
+
+// TestServiceRecoversFromBrowserDeathOnNextRequest pins the documented crash
+// deployment boundary: after the browser process dies on its own (no request in
+// flight) /readyz turns 503 immediately, the service stays not-ready with no
+// background watcher, and the next concurrent render requests lazily start a
+// new browser generation, succeed, and flip /readyz back to 200.
+func TestServiceRecoversFromBrowserDeathOnNextRequest(t *testing.T) {
+	var browserStarts, pageStarts atomic.Int32
+	var pagesMu sync.Mutex
+	var createdPages []*fakePage
+	var browsersMu sync.Mutex
+	var createdBrowsers []*fakeBrowser
+	factory := func(context.Context) (Browser, error) {
+		browserStarts.Add(1)
+		browser := &fakeBrowser{done: make(chan struct{})}
+		browsersMu.Lock()
+		createdBrowsers = append(createdBrowsers, browser)
+		browsersMu.Unlock()
+		browser.newPage = func() Page {
+			pageStarts.Add(1)
+			page := &fakePage{render: func(context.Context, api.Request) ([]byte, error) {
+				return []byte("png"), nil
+			}}
+			pagesMu.Lock()
+			createdPages = append(createdPages, page)
+			pagesMu.Unlock()
+			return page
+		}
+		return browser, nil
+	}
+	cfg := Config{Concurrency: 2, QueueSize: 4, BrowserStartTimeout: time.Second}
+	service := startService(t, cfg, factory)
+	defer closeService(t, service)
+	handler := httpapi.NewHandler(service, httpapi.Config{
+		MaxTimeout: 30 * time.Second, BodyLimit: 4096, Logger: testLogger(), Registry: prometheus.NewRegistry(),
+	})
+	readyz := func() (int, api.Readiness) {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		var state api.Readiness
+		if err := json.Unmarshal(recorder.Body.Bytes(), &state); err != nil {
+			t.Fatalf("decode /readyz body %q: %v", recorder.Body.String(), err)
+		}
+		return recorder.Code, state
+	}
+
+	status, before := readyz()
+	if status != http.StatusOK || !before.Ready || !before.BrowserAlive || before.BrowserGeneration == 0 {
+		t.Fatalf("initial /readyz = %d %+v, want ready with a live browser", status, before)
+	}
+
+	// Simulate Chromium dying on its own while no request is in flight.
+	browsersMu.Lock()
+	crashed := createdBrowsers[0]
+	browsersMu.Unlock()
+	close(crashed.done)
+	status, dead := readyz()
+	if status != http.StatusServiceUnavailable || dead.Ready || dead.BrowserAlive || dead.Reason != "chromium browser is not running" {
+		t.Fatalf("/readyz after browser death = %d %+v, want 503 not ready", status, dead)
+	}
+	// There is deliberately no background recovery loop: the probe stays 503
+	// until traffic arrives.
+	time.Sleep(30 * time.Millisecond)
+	if status, again := readyz(); status != http.StatusServiceUnavailable || again.BrowserAlive {
+		t.Fatalf("/readyz without traffic = %d %+v, want 503 until the next request", status, again)
+	}
+
+	// The first post-crash requests (all workers) trigger one lazy rebuild.
+	const requests = 3
+	var wg sync.WaitGroup
+	errs := make(chan error, requests)
+	for i := 0; i < requests; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v1/render", strings.NewReader(`{"html":"<p>ok</p>"}`))
+			request.Header.Set("Content-Type", "application/json")
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusOK || recorder.Body.String() != "png" {
+				errs <- fmt.Errorf("post-crash render status=%d body=%q", recorder.Code, recorder.Body.String())
+				return
+			}
+			errs <- nil
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := browserStarts.Load(); got != 2 {
+		t.Fatalf("browser starts = %d, want 2 (one lazy rebuild, no start storm)", got)
+	}
+	if got := pageStarts.Load(); got != 4 {
+		t.Fatalf("page starts = %d, want 4 (2 initial + 1 per worker on the new generation)", got)
+	}
+	status, after := readyz()
+	if status != http.StatusOK || !after.Ready || !after.BrowserAlive || after.BrowserGeneration != before.BrowserGeneration+1 {
+		t.Fatalf("/readyz after lazy recovery = %d %+v, want 200 with generation %d", status, after, before.BrowserGeneration+1)
+	}
+	pagesMu.Lock()
+	oldClosed := 0
+	for i := 0; i < 2; i++ {
+		if createdPages[i].closed.Load() > 0 {
+			oldClosed++
+		}
+	}
+	pagesMu.Unlock()
+	if oldClosed != 2 {
+		t.Fatalf("crashed-generation pages closed = %d, want 2", oldClosed)
 	}
 }

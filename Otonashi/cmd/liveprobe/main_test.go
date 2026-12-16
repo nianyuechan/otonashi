@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,32 +16,75 @@ import (
 )
 
 const (
-	testToken  = "liveprobe-test-token"
-	loginEcho  = "liveprobe-get_login_info"
-	statusEcho = "liveprobe-get_status"
+	testToken     = "liveprobe-test-token"
+	testSelfID    = int64(200001)
+	testPrivateID = int64(100001)
+	testGroupID   = int64(900001)
+	loginEcho     = "liveprobe-get_login_info"
+	statusEcho    = "liveprobe-get_status"
 )
 
+// liveEnv returns the allowlist environment used by non-allowlist tests;
+// overrides lets a test blank a key (simulating an unset variable) or inject an
+// invalid value. Every call gets its own map so tests stay independent.
+func liveEnv(overrides map[string]string) func(string) string {
+	values := map[string]string{
+		"SNOWLUMA_TOKEN": testToken,
+		envSelfID:        strconv.FormatInt(testSelfID, 10),
+		envPrivate:       strconv.FormatInt(testPrivateID, 10),
+		envGroup:         strconv.FormatInt(testGroupID, 10),
+	}
+	for key, value := range overrides {
+		values[key] = value
+	}
+	return func(key string) string { return values[key] }
+}
+
+func liveArgs() []string {
+	return []string{
+		"-enable-live-send",
+		"-private", strconv.FormatInt(testPrivateID, 10),
+		"-group", strconv.FormatInt(testGroupID, 10),
+	}
+}
+
 // ---------------------------------------------------------------------------
-// prepare: the existing explicit-enable / fixed-target / token contract.
+// prepare: explicit enable, positive environment allowlist, exact flag match,
+// and token.
 // ---------------------------------------------------------------------------
 
 func TestPrepareRequiresExplicitEnable(t *testing.T) {
-	getenv := func(string) string { return "token" }
-	if _, err := prepare([]string{"-private", "1486632609", "-group", "975187093"}, getenv); err == nil {
+	if _, err := prepare([]string{"-private", "100001", "-group", "900001"}, liveEnv(nil)); err == nil {
 		t.Fatal("prepare accepted a run without -enable-live-send")
 	}
 }
 
-func TestPrepareRejectsOtherTargets(t *testing.T) {
-	getenv := func(string) string { return "token" }
-	for name, args := range map[string][]string{
-		"other private": {"-enable-live-send", "-private", "123456", "-group", "975187093"},
-		"other group":   {"-enable-live-send", "-private", "1486632609", "-group", "123456"},
-		"zero private":  {"-enable-live-send", "-group", "975187093"},
-		"zero group":    {"-enable-live-send", "-private", "1486632609"},
+func TestPrepareRequiresPositiveAllowlist(t *testing.T) {
+	for name, overrides := range map[string]map[string]string{
+		"missing self":      {envSelfID: ""},
+		"missing private":   {envPrivate: ""},
+		"missing group":     {envGroup: ""},
+		"zero self":         {envSelfID: "0"},
+		"negative private":  {envPrivate: "-1"},
+		"non-numeric group": {envGroup: "group"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := prepare(args, getenv); err == nil {
+			if _, err := prepare(liveArgs(), liveEnv(overrides)); err == nil {
+				t.Fatalf("prepare accepted allowlist %v", overrides)
+			}
+		})
+	}
+}
+
+func TestPrepareRejectsFlagsThatDifferFromAllowlist(t *testing.T) {
+	for name, args := range map[string][]string{
+		"other private": {"-enable-live-send", "-private", "123456", "-group", "900001"},
+		"other group":   {"-enable-live-send", "-private", "100001", "-group", "123456"},
+		"zero private":  {"-enable-live-send", "-group", "900001"},
+		"zero group":    {"-enable-live-send", "-private", "100001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := prepare(args, liveEnv(nil)); err == nil {
 				t.Fatalf("prepare accepted %v", args)
 			}
 		})
@@ -48,27 +92,20 @@ func TestPrepareRejectsOtherTargets(t *testing.T) {
 }
 
 func TestPrepareRequiresToken(t *testing.T) {
-	getenv := func(string) string { return "  " }
-	if _, err := prepare([]string{"-enable-live-send", "-private", "1486632609", "-group", "975187093"}, getenv); err == nil ||
+	if _, err := prepare(liveArgs(), liveEnv(map[string]string{"SNOWLUMA_TOKEN": "  "})); err == nil ||
 		!strings.Contains(err.Error(), "SNOWLUMA_TOKEN") {
 		t.Fatalf("prepare error = %v, want a missing token error", err)
 	}
 }
 
-func TestPrepareAcceptsTheTwoFixedTargets(t *testing.T) {
-	getenv := func(key string) string {
-		if key == "SNOWLUMA_TOKEN" {
-			return "token"
-		}
-		return ""
-	}
-	options, err := prepare([]string{"-enable-live-send", "-private", "1486632609", "-group", "975187093"}, getenv)
+func TestPrepareAcceptsConfiguredAllowlist(t *testing.T) {
+	options, err := prepare(liveArgs(), liveEnv(nil))
 	if err != nil {
-		t.Fatalf("prepare rejected the authorised targets: %v", err)
+		t.Fatalf("prepare rejected the configured allowlist: %v", err)
 	}
-	if options.private != privateTarget || options.group != groupTarget {
-		t.Fatalf("prepare returned targets %d/%d, want %d/%d",
-			options.private, options.group, privateTarget, groupTarget)
+	if options.selfID != testSelfID || options.private != testPrivateID || options.group != testGroupID {
+		t.Fatalf("prepare returned self/private/group %d/%d/%d, want %d/%d/%d",
+			options.selfID, options.private, options.group, testSelfID, testPrivateID, testGroupID)
 	}
 }
 
@@ -188,15 +225,7 @@ func (f *fakeLuma) run(t *testing.T) probeOutcome {
 	var stdout, stderr bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	code := run(ctx,
-		[]string{"-enable-live-send", "-private", "1486632609", "-group", "975187093"},
-		func(key string) string {
-			if key == "SNOWLUMA_TOKEN" {
-				return testToken
-			}
-			return ""
-		},
-		&stdout, &stderr, f.endpoint())
+	code := run(ctx, liveArgs(), liveEnv(nil), &stdout, &stderr, f.endpoint())
 	outcome := probeOutcome{code: code, stderr: stderr.String(), stdout: stdout.String()}
 	outcome.evidence = strings.TrimSpace(stdout.String() + "\n" + stderr.String())
 	if strings.TrimSpace(stdout.String()) != "" {
@@ -232,7 +261,7 @@ func frameWithoutData(echo string, retcode any) []byte {
 }
 
 func okLoginFrame(echo string) []byte {
-	return replyFrame(echo, 0, map[string]any{"user_id": expectedSelfID, "nickname": "local-fake"})
+	return replyFrame(echo, 0, map[string]any{"user_id": testSelfID, "nickname": "local-fake"})
 }
 
 func okStatusFrame(echo string) []byte {
@@ -289,9 +318,9 @@ func TestRunSuccessWithNegativeMessageIDs(t *testing.T) {
 			t.Fatalf("send #%d retcode = %v, want 0", index+1, got.Retcode)
 		}
 	}
-	if !outcome.report.Online || outcome.report.BotID != expectedSelfID {
+	if !outcome.report.Online || outcome.report.BotID != testSelfID {
 		t.Fatalf("report identity = bot %d online %v, want %d/true",
-			outcome.report.BotID, outcome.report.Online, expectedSelfID)
+			outcome.report.BotID, outcome.report.Online, testSelfID)
 	}
 }
 
@@ -382,18 +411,18 @@ func TestRunPreflightFailuresStopBeforeSending(t *testing.T) {
 		status     []byte
 		wantStderr string
 	}{
-		{"login retcode 7", replyFrame(loginEcho, 7, map[string]any{"user_id": expectedSelfID}), okStatusFrame(statusEcho), "get_login_info retcode=7"},
-		{"login retcode missing", frameWithoutRetcode(loginEcho, map[string]any{"user_id": expectedSelfID}), okStatusFrame(statusEcho), "get_login_info 响应缺少 retcode"},
-		{"login retcode overflow", replyFrame(loginEcho, json.RawMessage("9223372036854775808"), map[string]any{"user_id": expectedSelfID}), okStatusFrame(statusEcho), "get_login_info 响应 retcode 无效"},
+		{"login retcode 7", replyFrame(loginEcho, 7, map[string]any{"user_id": testSelfID}), okStatusFrame(statusEcho), "get_login_info retcode=7"},
+		{"login retcode missing", frameWithoutRetcode(loginEcho, map[string]any{"user_id": testSelfID}), okStatusFrame(statusEcho), "get_login_info 响应缺少 retcode"},
+		{"login retcode overflow", replyFrame(loginEcho, json.RawMessage("9223372036854775808"), map[string]any{"user_id": testSelfID}), okStatusFrame(statusEcho), "get_login_info 响应 retcode 无效"},
 		{"login data missing", frameWithoutData(loginEcho, 0), okStatusFrame(statusEcho), "身份数据无效"},
 		{"login data null", replyFrame(loginEcho, 0, nil), okStatusFrame(statusEcho), "身份数据无效"},
-		{"login data array", replyFrame(loginEcho, 0, []any{expectedSelfID}), okStatusFrame(statusEcho), "身份数据无效"},
+		{"login data array", replyFrame(loginEcho, 0, []any{testSelfID}), okStatusFrame(statusEcho), "身份数据无效"},
 		{"login user_id missing", replyFrame(loginEcho, 0, map[string]any{}), okStatusFrame(statusEcho), "user_id"},
 		{"login user_id null", replyFrame(loginEcho, 0, map[string]any{"user_id": nil}), okStatusFrame(statusEcho), "user_id"},
-		{"login user_id string", replyFrame(loginEcho, 0, map[string]any{"user_id": "2081344177"}), okStatusFrame(statusEcho), "user_id"},
-		{"login user_id fractional", replyFrame(loginEcho, 0, map[string]any{"user_id": 2081344177.5}), okStatusFrame(statusEcho), "user_id"},
+		{"login user_id string", replyFrame(loginEcho, 0, map[string]any{"user_id": "200001"}), okStatusFrame(statusEcho), "user_id"},
+		{"login user_id fractional", replyFrame(loginEcho, 0, map[string]any{"user_id": float64(testSelfID) + 0.5}), okStatusFrame(statusEcho), "user_id"},
 		{"login user_id overflow", replyFrame(loginEcho, 0, map[string]any{"user_id": json.RawMessage("9223372036854775808")}), okStatusFrame(statusEcho), "user_id"},
-		{"identity mismatch", replyFrame(loginEcho, 0, map[string]any{"user_id": int64(expectedSelfID + 1)}), okStatusFrame(statusEcho), "身份不符"},
+		{"identity mismatch", replyFrame(loginEcho, 0, map[string]any{"user_id": int64(testSelfID + 1)}), okStatusFrame(statusEcho), "身份不符"},
 		{"status retcode 7", okLoginFrame(loginEcho), replyFrame(statusEcho, 7, map[string]any{"online": true}), "get_status retcode=7"},
 		{"status retcode missing", okLoginFrame(loginEcho), frameWithoutRetcode(statusEcho, map[string]any{"online": true}), "get_status 响应缺少 retcode"},
 		{"status retcode overflow", okLoginFrame(loginEcho), replyFrame(statusEcho, json.RawMessage("9223372036854775808"), map[string]any{"online": true}), "get_status 响应 retcode 无效"},
@@ -487,7 +516,7 @@ func TestRunDataCannotOverrideEnvelopeFields(t *testing.T) {
 	})
 
 	t.Run("preflight success with data retcode 7 still sends", func(t *testing.T) {
-		login := replyFrame(loginEcho, 0, map[string]any{"retcode": 7, "user_id": expectedSelfID})
+		login := replyFrame(loginEcho, 0, map[string]any{"retcode": 7, "user_id": testSelfID})
 		status := replyFrame(statusEcho, 0, map[string]any{"retcode": 7, "online": true})
 		luma := newFakeLuma(t, handlerWith(login, status, func(echo string, sendIndex int) []byte {
 			return replyFrame(echo, 0, map[string]any{"message_id": 9000 + sendIndex})
@@ -505,7 +534,7 @@ func TestRunDataCannotOverrideEnvelopeFields(t *testing.T) {
 func TestRunIgnoresUnrelatedEchoAndEventFrames(t *testing.T) {
 	unrelated := func() [][]byte {
 		return [][]byte{
-			mustJSON(map[string]any{"post_type": "message", "self_id": expectedSelfID, "retcode": 7, "message_id": 999}),
+			mustJSON(map[string]any{"post_type": "message", "self_id": testSelfID, "retcode": 7, "message_id": 999}),
 			replyFrame("some-other-request", 7, map[string]any{"message_id": 999, "online": false}),
 		}
 	}

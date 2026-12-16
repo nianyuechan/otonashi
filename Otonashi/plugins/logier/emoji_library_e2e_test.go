@@ -137,7 +137,7 @@ func TestEmojiLibraryThroughOrdinaryConfigAndFakeOneBot(t *testing.T) {
 	defer onebot.Close()
 
 	onebotURL := "ws" + strings.TrimPrefix(onebot.URL, "http")
-	storagePath := filepath.ToSlash(filepath.Join(t.TempDir(), "emoji-library.sqlite"))
+	storagePath := filepath.ToSlash(filepath.Join(tempStoreDir(t), "emoji-library.sqlite"))
 	libraryRoot := filepath.ToSlash(root)
 	configPath := filepath.Join(t.TempDir(), "emoji-library.yaml")
 	document := fmt.Sprintf(`onebot:
@@ -165,6 +165,7 @@ plugins:
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatalf("app.New() rejected a valid library: %v", err)
@@ -364,8 +365,9 @@ func TestEmojiLibraryInvalidConfigFailsBeforeProtocolTraffic(t *testing.T) {
 	writeEmojiLibraryTestFile(t, root, "manifest.json", []byte(`{"version":1,"categories":{"a":["images/missing.png"]}}`))
 	cfg := config.Default()
 	cfg.OneBot.AccessToken = "emoji-library-invalid"
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "invalid.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "invalid.sqlite")
 	cfg.Plugins.EmojiLibraryRoot = root
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err == nil {
 		application.Close()
@@ -379,7 +381,7 @@ func TestEmojiLibraryInvalidConfigFailsBeforeProtocolTraffic(t *testing.T) {
 func TestEmojiLibrarySkippedWhenBuiltinPluginsDisabled(t *testing.T) {
 	cfg := config.Default()
 	cfg.OneBot.AccessToken = "emoji-library-bench"
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "bench.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "bench.sqlite")
 	cfg.Plugins.EmojiLibraryRoot = filepath.Join(t.TempDir(), "does-not-exist")
 	application, err := app.NewWith(cfg, app.Options{DisableBuiltinPlugins: true})
 	if err != nil {

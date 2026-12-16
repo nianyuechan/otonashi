@@ -180,12 +180,89 @@ function Cleanup-OldLogs {
         return
     }
     $files = Get-ChildItem -LiteralPath $Directory -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^(go-render|otonashi)-\d{8}-\d{6}(-\d{3})?(\.err)?\.log$' } |
+        Where-Object { $_.Name -match '^(go-render|otonashi|meme-generator)-\d{8}-\d{6}(-\d{3})?(\.err)?\.log$' } |
         Sort-Object LastWriteTime -Descending
     if ($files.Count -le $Keep) {
         return
     }
     $files | Select-Object -Skip $Keep | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
+# Rotate-MemeGeneratorLog 归档超过阈值的托管子进程日志。meme-generator.log 由
+# memes.core 托管的 Python 子进程持续追加，不带时间戳，因此不会被 Cleanup-OldLogs
+# 匹配到；超过 5 MiB 时按时间戳改名成 meme-generator-yyyyMMdd-HHmmss.log，纳入
+# 同一套保留份数管理。归档失败（文件仍被进程占用等）只告警，不阻断启动。
+function Rotate-MemeGeneratorLog {
+    param([string]$Directory, [int64]$MaxBytes = 5MB)
+    if (-not (Test-Path -LiteralPath $Directory)) {
+        return
+    }
+    $path = Join-Path $Directory 'meme-generator.log'
+    if (-not (Test-Path -LiteralPath $path)) {
+        return
+    }
+    try {
+        $item = Get-Item -LiteralPath $path -ErrorAction Stop
+    } catch {
+        Write-Warning "土块生成服务日志读取失败，跳过归档：$($_.Exception.Message)"
+        return
+    }
+    if ($item.Length -le $MaxBytes) {
+        return
+    }
+    $archive = Join-Path $Directory ("meme-generator-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    try {
+        Move-Item -LiteralPath $path -Destination $archive -ErrorAction Stop
+        Write-Host "土块生成服务日志已归档：$archive"
+    } catch {
+        Write-Warning "土块生成服务日志归档失败（可能仍被进程占用），本次保持原文件：$($_.Exception.Message)"
+    }
+}
+
+# ConvertTo-ProcessArgument quotes one argument with the Windows command-line
+# rules (backslash-doubling before a quote and at the closing quote). This keeps
+# paths with spaces independent of how Start-Process happens to join string[].
+function ConvertTo-ProcessArgument {
+    param([string]$Value)
+    if ([string]::IsNullOrEmpty($Value)) {
+        return '""'
+    }
+    if ($Value -notmatch '[\s"]') {
+        return $Value
+    }
+    $builder = [System.Text.StringBuilder]::new()
+    [void]$builder.Append('"')
+    $backslashes = 0
+    foreach ($character in $Value.ToCharArray()) {
+        if ($character -eq [char]'\') {
+            $backslashes++
+            continue
+        }
+        if ($character -eq [char]'"') {
+            [void]$builder.Append(('\' * (($backslashes * 2) + 1)))
+            [void]$builder.Append('"')
+            $backslashes = 0
+            continue
+        }
+        if ($backslashes -gt 0) {
+            [void]$builder.Append(('\' * $backslashes))
+            $backslashes = 0
+        }
+        [void]$builder.Append($character)
+    }
+    if ($backslashes -gt 0) {
+        [void]$builder.Append(('\' * ($backslashes * 2)))
+    }
+    [void]$builder.Append('"')
+    return $builder.ToString()
+}
+
+function Join-ProcessArguments {
+    param([string[]]$ArgumentList)
+    $quoted = foreach ($argument in $ArgumentList) {
+        ConvertTo-ProcessArgument -Value $argument
+    }
+    return ($quoted -join ' ')
 }
 
 function Start-LoggedProcess {
@@ -195,7 +272,11 @@ function Start-LoggedProcess {
         [string]$StdoutPath,
         [string]$StderrPath
     )
-    return Start-Process -FilePath $FilePath -ArgumentList $Arguments `
+    # Build one command line explicitly. Passing a string[] to Start-Process
+    # relies on its implicit join and embedded-quote handling, which is exactly
+    # where a Chromium path containing spaces can lose its quoting boundary.
+    $argumentLine = Join-ProcessArguments -ArgumentList $Arguments
+    return Start-Process -FilePath $FilePath -ArgumentList $argumentLine `
         -WorkingDirectory $root `
         -RedirectStandardOutput $StdoutPath -RedirectStandardError $StderrPath `
         -WindowStyle Hidden -PassThru
@@ -250,10 +331,65 @@ function Find-Chromium {
     return $null
 }
 
+function Write-StartResult {
+    param(
+        [string]$Path,
+        [int]$ExitCode,
+        $OtonashiProcess,
+        $GoRenderProcess,
+        [string]$StatusURL,
+        [bool]$Succeeded
+    )
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        return
+    }
+    try {
+        $directory = Split-Path -Parent $Path
+        if ($directory -and -not (Test-Path -LiteralPath $directory)) {
+            New-Item -ItemType Directory -Force -Path $directory | Out-Null
+        }
+        $otonashiPid = if ($OtonashiProcess) { $OtonashiProcess.Id } else { $null }
+        $goRenderPid = if ($GoRenderProcess) { $GoRenderProcess.Id } else { $null }
+        $statusValue = if ([string]::IsNullOrWhiteSpace($StatusURL)) { $null } else { $StatusURL }
+        $payload = [ordered]@{
+            exit_code     = $ExitCode
+            success       = $Succeeded
+            otonashi_pid  = $otonashiPid
+            go_render_pid = $goRenderPid
+            status_url    = $statusValue
+            timestamp     = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK')
+        }
+        $json = $payload | ConvertTo-Json -Depth 3
+        [System.IO.File]::WriteAllText($Path, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+    } catch {
+        Write-Warning "写入启动结果失败：$($_.Exception.Message)"
+    }
+}
+
+$logDir = Resolve-RepoPath -Value $LogDirectory -DefaultValue 'logs'
+$resultPath = Join-Path $logDir 'start-result.json'
+$renderProc = $null
+$otonashiProc = $null
+$statusEndpoint = $null
+$statusURLValue = ''
+$script:startResultWritten = $false
+
+# Any terminating error (missing config, port conflict, health timeout, build
+# failure) lands here after the main finally block has cleaned up. Record a
+# nonzero result when the main finally did not already write one, then exit 1.
+trap {
+    $failureMessage = $_.Exception.Message
+    if (-not $script:startResultWritten) {
+        Write-StartResult -Path $resultPath -ExitCode 1 -OtonashiProcess $otonashiProc -GoRenderProcess $renderProc -StatusURL $statusURLValue -Succeeded $false
+        $script:startResultWritten = $true
+    }
+    [Console]::Error.WriteLine($failureMessage)
+    exit 1
+}
+
 $configPath = Resolve-RepoPath -Value $Config -DefaultValue 'Otonashi\config.local.yaml'
 $renderer = Resolve-RepoPath -Value $GoRenderBin -DefaultValue 'bin\go-render.exe'
 $otonashi = Resolve-RepoPath -Value $OtonashiBin -DefaultValue 'bin\otonashi.exe'
-$logDir = Resolve-RepoPath -Value $LogDirectory -DefaultValue 'logs'
 $renderEndpoint = ConvertTo-LoopbackEndpoint -Address $RenderAddr -Label '-RenderAddr'
 $renderURL = $renderEndpoint.URL
 
@@ -340,6 +476,7 @@ if (-not $NoRender) {
 }
 
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+Rotate-MemeGeneratorLog -Directory $logDir
 if ($KeepLogFiles -ge 1) {
     Cleanup-OldLogs -Directory $logDir -Keep $KeepLogFiles
 }
@@ -355,6 +492,7 @@ if (-not [string]::IsNullOrWhiteSpace($StatusAddr)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($statusToUse)) {
     $statusEndpoint = ConvertTo-LoopbackEndpoint -Address $statusToUse -Label 'observability.status_addr'
+    $statusURLValue = "$($statusEndpoint.URL)/status"
 }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -365,10 +503,19 @@ $otonashiStderr = Join-Path $logDir "otonashi-$stamp.err.log"
 
 $renderArguments = @(
     '-addr', ($renderEndpoint.Listen + ':' + $renderEndpoint.Port),
-    '-chromium', "`"$chromium`"",
+    '-chromium', $chromium,
     '-concurrency', '2',
-    '-queue-size', '16'
+    '-queue-size', '16',
+    # 保留历史大文档的兼容余量；音无原生 miao 玻璃卡只内联必要素材，
+    # 独立满足 go-render 默认 4 MiB 请求预算，不依赖这个提升值。
+    '-body-limit', '33554432'
 )
+# 保留 ADR 0017 的可选 file:// 能力：白名单根使受信静态文档及其
+# 子资源都合法；原生 miao 卡片不再依赖临时 file:// 文档。
+$miaoTempHtml = Join-Path $root 'mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai'
+if (Test-Path -LiteralPath $miaoTempHtml) {
+    $renderArguments += @('-render-file-root', $miaoTempHtml)
+}
 if (-not $NoRender -and $AllowWebpage) {
     if ($WebpageConcurrency -le 0) {
         $WebpageConcurrency = 2
@@ -411,7 +558,23 @@ try {
         if (-not $env:OTONASHI_MEMES_BASE_URL) { $env:OTONASHI_MEMES_BASE_URL = 'http://127.0.0.1:8000/memes/' }
         Write-Host "土块生成服务：随音无托管启动（$memeServerWorkDir）"
     }
-    $otonashiArguments = @('-config', "`"$configPath`"")
+    # 喵喵面板：资源根只读引用原 TRSS 角色元数据与图片（不修改 mysy2）。
+    # 仅在本机元数据完整时启用；已设置的环境变量优先，便于其他部署覆盖。
+    $miaoResourceRoot = Join-Path $root 'mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai'
+    $miaoMetadata = Join-Path $miaoResourceRoot 'plugins\miao-plugin\resources\meta-gs\character\data.json'
+    $miaoMetadataSR = Join-Path $miaoResourceRoot 'plugins\miao-plugin\resources\meta-sr\character\data.json'
+    $miaoLiangshiCalc = Join-Path $miaoResourceRoot 'plugins\liangshi-calc\package.json'
+    if ((Test-Path -LiteralPath $miaoMetadata) -and (Test-Path -LiteralPath $miaoMetadataSR)) {
+        if (-not $env:OTONASHI_MIAO_RESOURCE_ROOT) { $env:OTONASHI_MIAO_RESOURCE_ROOT = $miaoResourceRoot }
+        Write-Host "喵喵面板：资源根 $miaoResourceRoot（音无原生玻璃卡与轻量内联渲染）"
+        # Go 源码默认关闭 liangshi-calc；仅当本机存在只读规则且调用方未显式
+        # 设置（'0'/'false' 等非空值均视为显式覆盖）时由启动脚本注入 1。
+        if ((Test-Path -LiteralPath $miaoLiangshiCalc) -and -not $env:OTONASHI_MIAO_LIANGSHI_CALC) {
+            $env:OTONASHI_MIAO_LIANGSHI_CALC = '1'
+            Write-Host '喵喵面板：检测到本机 liangshi-calc，已自动设置 OTONASHI_MIAO_LIANGSHI_CALC=1（显式环境变量优先）'
+        }
+    }
+    $otonashiArguments = @('-config', $configPath)
 
     if ($Background) {
         $otonashiProc = Start-LoggedProcess -FilePath $otonashi -Arguments $otonashiArguments `
@@ -439,6 +602,8 @@ try {
         if ($statusEndpoint) {
             Write-Host "status: $($statusEndpoint.URL)/status"
         }
+        Write-StartResult -Path $resultPath -ExitCode 0 -OtonashiProcess $otonashiProc -GoRenderProcess $renderProc -StatusURL $statusURLValue -Succeeded $true
+        $script:startResultWritten = $true
         exit 0
     }
 
@@ -465,6 +630,14 @@ finally {
         }
     } else {
         Stop-ProcessTree -Process $renderProc
+    }
+    if (-not $script:startResultWritten) {
+        $finalExit = $exitCode
+        if (-not $success) {
+            $finalExit = if ($exitCode -ne 0) { $exitCode } else { 1 }
+        }
+        Write-StartResult -Path $resultPath -ExitCode $finalExit -OtonashiProcess $otonashiProc -GoRenderProcess $renderProc -StatusURL $statusURLValue -Succeeded ($finalExit -eq 0)
+        $script:startResultWritten = $true
     }
 }
 

@@ -28,6 +28,8 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"sync"
 	"time"
 )
@@ -235,7 +237,15 @@ func defaultMemeHTTPClient() *http.Client {
 		MaxIdleConnsPerHost:   8,
 		ForceAttemptHTTP2:     true,
 	}
-	return &http.Client{Transport: transport, Timeout: defaultMemeTimeout}
+	// Only the redirect guard is shared. A loopback/private-IP dial policy must
+	// NOT be added here: the managed meme-generator listens on 127.0.0.1:8000 in
+	// production, and ProxyFromEnvironment means the peer can legitimately be a
+	// local proxy.
+	return &http.Client{
+		Transport:     transport,
+		Timeout:       defaultMemeTimeout,
+		CheckRedirect: pluginkit.RedirectPolicy(pluginkit.DefaultMaxRedirects),
+	}
 }
 
 // close releases pooled connections at plugin shutdown.
@@ -369,6 +379,11 @@ func (c *memeClient) fetchImage(ctx context.Context, rawURL string) ([]byte, err
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, fmt.Errorf("memes: invalid image URL")
+	}
+	// A URL carrying user:pass@ would put credentials into the request line,
+	// the error text and any proxy log. Reject it instead of sending it.
+	if parsed.User != nil {
+		return nil, fmt.Errorf("memes: image URL must not carry credentials")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {

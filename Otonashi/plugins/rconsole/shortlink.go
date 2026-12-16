@@ -18,6 +18,10 @@ import (
 const (
 	shortLinkMaxHops  = 4
 	shortLinkCacheTTL = 24 * time.Hour
+	// shortLinkTotalTimeout caps the whole redirect chain. Each hop already has
+	// a 10s client timeout, so four hops could otherwise spend 40s and blow the
+	// dispatcher's handler timeout on one short link.
+	shortLinkTotalTimeout = 8 * time.Second
 )
 
 type shortResolver struct {
@@ -25,6 +29,8 @@ type shortResolver struct {
 	maxHops   int
 	storeOnce sync.Once
 	cache     *pluginkit.Loader
+	// totalTimeout is a test seam; zero uses shortLinkTotalTimeout.
+	totalTimeout time.Duration
 }
 
 type shortLinkCacheEntry struct {
@@ -49,6 +55,14 @@ func newShortResolver(client *http.Client) *shortResolver {
 	}
 }
 
+// budget returns the whole-chain deadline, honouring the test override.
+func (r *shortResolver) budget() time.Duration {
+	if r.totalTimeout > 0 {
+		return r.totalTimeout
+	}
+	return shortLinkTotalTimeout
+}
+
 // bindStore installs the short-link cache. Only the first call wins because the
 // store handle is stable for a plugin generation.
 func (r *shortResolver) bindStore(store sdk.KVStore) {
@@ -69,6 +83,8 @@ func (r *shortResolver) resolve(ctx context.Context, ref videoRef) (videoRef, er
 	if ref.ID != "" {
 		return ref, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, r.budget())
+	defer cancel()
 	if !ref.isShort() {
 		return videoRef{}, errors.New("rconsole: not a short link")
 	}

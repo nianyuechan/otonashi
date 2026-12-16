@@ -14,16 +14,25 @@ type Stability = sdk.Stability
 // Every exported top-level symbol in this package must appear here; the
 // contract test in stability_test.go reads the package AST and fails otherwise.
 var stabilityIndex = map[string]Stability{
+	// Text command helpers.
+	"CommandText": sdk.StabilityExperimental,
+	"ReplyText":   sdk.StabilityExperimental,
+
 	// Shared QQ avatar fetching and caching.
-	"QQAvatarPrimarySize":           sdk.StabilityStable,
-	"QQAvatarFallbackSize":          sdk.StabilityStable,
-	"QQAvatarOutputSize":            sdk.StabilityStable,
-	"QQAvatarCacheTTL":              sdk.StabilityStable,
-	"QQAvatarEndpoint":              sdk.StabilityStable,
-	"AvatarFetcher":                 sdk.StabilityStable,
-	"NewAvatarFetcher":              sdk.StabilityStable,
-	"FetchQQAvatarDataURI":          sdk.StabilityStable,
-	"FetchQQAvatarDataURIWithStore": sdk.StabilityStable,
+	"QQAvatarPrimarySize":              sdk.StabilityStable,
+	"QQAvatarFallbackSize":             sdk.StabilityStable,
+	"QQAvatarOutputSize":               sdk.StabilityStable,
+	"QQAvatarCacheTTL":                 sdk.StabilityStable,
+	"QQAvatarEndpoint":                 sdk.StabilityStable,
+	"AvatarFetcher":                    sdk.StabilityStable,
+	"NewAvatarFetcher":                 sdk.StabilityStable,
+	"FetchQQAvatarDataURI":             sdk.StabilityStable,
+	"GroupAvatarCachePrefix":           sdk.StabilityStable,
+	"GroupAvatarEndpoint":              sdk.StabilityStable,
+	"NewGroupAvatarFetcher":            sdk.StabilityStable,
+	"FetchGroupAvatarDataURI":          sdk.StabilityStable,
+	"FetchGroupAvatarDataURIWithStore": sdk.StabilityStable,
+	"FetchQQAvatarDataURIWithStore":    sdk.StabilityStable,
 
 	// Card rendering and bounded image payloads.
 	"MaxCardBytes":                sdk.StabilityStable,
@@ -48,6 +57,7 @@ var stabilityIndex = map[string]Stability{
 	"DefaultHTTPTimeout":  sdk.StabilityStable,
 	"HTTPClient":          sdk.StabilityStable,
 	"NewHTTPClient":       sdk.StabilityStable,
+	"RedirectPolicy":      sdk.StabilityStable,
 
 	// Cover and image data URI helpers.
 	"DefaultCoverMaxWidth": sdk.StabilityStable,
@@ -59,6 +69,11 @@ var stabilityIndex = map[string]Stability{
 	// KV-backed single-flight loader.
 	"Loader":    sdk.StabilityStable,
 	"NewLoader": sdk.StabilityStable,
+
+	// Finished help-card PNG cache.
+	"CardPNGCache":    sdk.StabilityStable,
+	"NewCardPNGCache": sdk.StabilityStable,
+	"CardPNGKey":      sdk.StabilityStable,
 
 	// Shared card themes and CSS fragments.
 	"CardTheme":          sdk.StabilityStable,
@@ -74,6 +89,7 @@ var stabilityIndex = map[string]Stability{
 	"CoverScrimCSS":      sdk.StabilityStable,
 	"BrandWatermarkHTML": sdk.StabilityStable,
 	"JournalCornersHTML": sdk.StabilityStable,
+	"PosterGlassCSS":     sdk.StabilityStable,
 
 	// Shared original-image receipts and command arbitration.
 	"OriginCommandText":       sdk.StabilityStable,

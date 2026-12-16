@@ -1,0 +1,9 @@
+[
+  {
+    "id": "speech.water_god",
+    "name": "水群之神",
+    "desc": "本群累计发言达到 50000 条",
+    "tier": "legendary",
+    "condition": { "type": "total_count", "value": 50000 }
+  }
+]

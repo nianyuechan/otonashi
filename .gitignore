@@ -28,6 +28,8 @@ config.local.*
 *.local.yaml
 config.yaml
 **/config.yaml
+*.yaml.bak
+*.yaml.tmp-*
 .env
 .env.*
 !.env.example
@@ -44,6 +46,7 @@ config.yaml
 2026-11-12/
 2026-11-13/
 docs/evidence/
+docs/next-agent-prompt.md
 reference/
 **/reference/
 

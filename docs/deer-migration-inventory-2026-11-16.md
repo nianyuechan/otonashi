@@ -99,9 +99,9 @@ Batch 1 提交信息：`fix(deer): enforce one time snapshot and strict month re
 
 ## 6. 真实浏览器证据
 
-- 请求：`F:\Work\音无\verification-logs\deer-render-requests-20261116-batch3.json`（74,555 B，12 例，由真实处理器导出）。
-- 输出：`F:\Work\音无\verification-logs\deer-cards-20261116-batch3\`（12 张 deer PNG + 10 张 logier PNG，2x）。
-- 浏览器：本机 Edge `C:\Program Files (x86)\Microsoft\EdgeCore\157.0.4341.46\msedge.exe`。
+- 请求：`[workspace]\音无\verification-logs\deer-render-requests-20261116-batch3.json`（74,555 B，12 例，由真实处理器导出）。
+- 输出：`[workspace]\音无\verification-logs\deer-cards-20261116-batch3\`（12 张 deer PNG + 10 张 logier PNG，2x）。
+- 浏览器：本机 Edge `[program-files] (x86)\Microsoft\EdgeCore\157.0.4341.46\msedge.exe`。
 - 结果：deer 12/12、logier 10/10，22/22 子测试 PASS，无 skipped；纯 deer 12 例 18.68s，整体 18.793s，exit=0；日志 `browser-smoke-20261116-batch3.log`。
 - 覆盖：普通 6 周月历、4 周二月、闰年二月、六周含 0/1/99/100、长群名片、普通榜、戒鹿榜、25 人截取 + 长成员名、普通好友列表、25 人长名好友列表、帮助成功、长名帮助成功。
 - 「四周闰年二月」在周一为首列时数学上不可能（29 天 + 偏移 ≥5 行）；以 `2021-02`（4 周）与 `2028-02`（闰年 5 周）分别覆盖，已在报告登记。

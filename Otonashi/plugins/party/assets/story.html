@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>故事接龙合集</title>
+<style>
+{{.Style}}
+{{.HeroCSS}}
+</style>
+</head>
+<body>
+<div class="card{{if .HasHero}} has-hero{{end}}" id="card">
+  <div class="hero-bg"></div>
+  <div class="hero-veil"></div>
+  <div class="glass">
+    <div class="head">
+      <div class="head-main">
+        <div class="kicker">{{.Kicker}}</div>
+        <div class="title">{{.Title}}</div>
+      </div>
+      <div class="badge">{{.Badge}}</div>
+    </div>
+    <div class="summary">{{.Summary}}</div>
+    <div class="story-opening">
+      <div class="story-label">开篇</div>
+      <div class="story-text">{{.Opening}}</div>
+    </div>
+    {{range .Segments}}
+    <div class="story-seg">
+      <div class="seg-head">{{.Head}}</div>
+      <div class="story-text">{{.Text}}</div>
+    </div>
+    {{end}}
+    <div class="story-meta">
+      <div class="meta-line">{{.ParticipantsLine}}</div>
+      <div class="meta-line">{{.KeywordsLine}}</div>
+    </div>
+    <div class="footer"><span class="brand">{{.FooterLeft}}</span><span>{{.FooterRight}}</span></div>
+  </div>
+  <div id="ready"></div>
+</div>
+</body>
+</html>

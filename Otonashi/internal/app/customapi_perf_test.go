@@ -222,11 +222,12 @@ func TestCustomAPIPerfTraffic(t *testing.T) {
 	fixtures := newDefaultAssemblyFixtures(t)
 	renderPNG := assemblyRenderPNG(t)
 	harness := newAssemblyHarness(t, ctx, customAPIPerfToken, renderPNG)
-	configPath := writeCustomAPIPerfConfig(t, harness, filepath.Join(t.TempDir(), "customapi-perf.sqlite"), fixtures)
+	configPath := writeCustomAPIPerfConfig(t, harness, filepath.Join(sqliteTempDir(t), "customapi-perf.sqlite"), fixtures)
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemesEnabled(t, &cfg)
 	application, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New(config) error = %v", err)

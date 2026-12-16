@@ -83,7 +83,7 @@ func TestHelloRoundTripThroughFakeOneBot(t *testing.T) {
 	defer onebot.Close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "hello.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "hello.sqlite")
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(onebot.URL, "http")
 	cfg.OneBot.AccessToken = "logier-hello-e2e"
 	// One worker makes the per-partition queue order deterministic for the
@@ -95,6 +95,7 @@ func TestHelloRoundTripThroughFakeOneBot(t *testing.T) {
 			Groups:   map[string]map[string]any{"100": {"enabled": false}},
 		},
 	}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)

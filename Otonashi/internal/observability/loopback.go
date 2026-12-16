@@ -30,3 +30,19 @@ func resolveLoopbackAddr(addr string) (*net.TCPAddr, error) {
 	}
 	return tcpAddr, nil
 }
+
+// ListenLoopback binds addr after proving it resolves to a loopback address.
+// The resolved TCP address is reused for the bind, so the check and the
+// listener cannot disagree. Debug, status and control servers all use this
+// entry point instead of duplicating the loopback policy.
+func ListenLoopback(addr string) (net.Listener, error) {
+	tcpAddr, err := resolveLoopbackAddr(addr)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := net.ListenTCP("tcp", tcpAddr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	return listener, nil
+}

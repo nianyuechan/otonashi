@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>多人21点</title>
+<style>
+{{.Style}}
+{{.HeroCSS}}
+</style>
+</head>
+<body>
+<div class="card{{if .HasHero}} has-hero{{end}}" id="card">
+  <div class="hero-bg"></div>
+  <div class="hero-veil"></div>
+  <div class="glass">
+    <div class="head">
+      <div class="head-main">
+        <div class="kicker">{{.Kicker}}</div>
+        <div class="title">{{.Title}}</div>
+      </div>
+      <div class="badge">{{.Badge}}</div>
+    </div>
+    <div class="summary">{{.Summary}}</div>
+    <div class="hand-block">
+      <div class="hand-label"><span>庄家 DEALER</span><span class="hand-total">{{.DealerTotal}}</span></div>
+      <div class="hand-cards">
+        {{range .DealerCards}}
+        {{if .Hidden}}
+        <div class="pcard back"><span class="pcard-back">?</span></div>
+        {{else}}
+        <div class="pcard face {{if .Red}}red{{else}}black{{end}}">
+          <span class="pcard-rank">{{.Rank}}</span>
+          <span class="pcard-suit">{{.Suit}}</span>
+        </div>
+        {{end}}
+        {{end}}
+      </div>
+    </div>
+    <div class="table-rows">
+      {{range .Rows}}
+      <div class="trow{{if .Active}} active{{end}}{{if .Winner}} winner{{end}}">
+        <div class="seat">{{.Seat}}</div>
+        <div class="trow-who"><div class="tname">{{.Name}}</div></div>
+        <div class="tcards">
+          {{range .Cards}}
+          <div class="tcard {{if .Red}}red{{else}}black{{end}}">
+            <span class="tcard-rank">{{.Rank}}</span>
+            <span class="tcard-suit">{{.Suit}}</span>
+          </div>
+          {{end}}
+        </div>
+        <div class="tright">
+          <span class="tpoints">{{.Points}}</span>
+          <span class="tpill">{{.Pill}}</span>
+        </div>
+      </div>
+      {{end}}
+    </div>
+    <div class="table-note">
+      <div class="table-note-line">{{.NoteLine1}}</div>
+      <div class="table-note-line sub">{{.NoteLine2}}</div>
+    </div>
+    <div class="footer"><span class="brand">{{.FooterLeft}}</span><span>{{.FooterRight}}</span></div>
+  </div>
+  <div id="ready"></div>
+</div>
+</body>
+</html>

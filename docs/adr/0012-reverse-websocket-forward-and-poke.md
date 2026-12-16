@@ -20,6 +20,8 @@
 - 接受连接后由 App 构造 `NewAcceptedClient`，复用 `Client` 的 `serve`、`readLoop`、`call`、`pending` 清理和 `OnConnectionState`。正向与反向连接的动作路径完全一致。
 - 每个反向连接以一个动态账号注册进 `accountRouter`：`SelfID` 固定为握手头，重复连接在旧连接离线时替换，仍在线时拒绝冲突。连接结束后保留已知但离线的路由，显式发送得到 `ErrAccountOffline`。
 - 反向监听、所有已接受连接的关闭以及 Accept 回调都挂在 `accountRouter.Run` 的同一个 `ctx` 上；`ReverseServer.Run` 取消时先关闭监听与全部 websocket，再等待回调退出，保证进入插件停机前不再有反向事件流入。
+- **反向连接断开后的累计统计归档（2026-12-15 补遗）**：`accountRouter` 在 `r.mu` 保护下新增归档计数 `archived onebotv11.Stats`（只累计 `ConnectTotal`、`DisconnectTotal`、`MalformedEventsTotal` 三个单调字段，绝不继承 `Connected`）。`removeClientLocked` 仅当确实从 `r.clients` 切片中找到并移出该客户端（`removed == true`）时读取其 `Stats()` 原子计数并一次性累加到归档；未在活跃列表中的重复清理（例如 `addReverseClient` 先清理离线前任后，外层 `defer accounts.removeClient(oldClient)` 再次调用）不归档，保证精确归档一次、不重复计算。`Stats()` 在同一 `RLock` 内拷贝活跃客户端切片与归档值，以归档三项计数初始化聚合值（`Connected=false`）后再叠加活跃客户端的实时 `Connected` 与三项计数；反向连接断开移出活跃列表后累计连接/断开/损坏事件统计单调不回退，多轮断连重连逐轮累加且无中间跌落或双倍计数。
+- **接入 runner 提前退出即致命错误（2026-12-15 补遗）**：核实真实实现后，正向 `Client.Run(ctx)` 在普通断线、协议端未启动或拨号失败时只在内部退避重连，只有 ctx 取消才返回 `nil`（不会因网络错误提前返回非 nil）；反向 `ReverseServer.Run(ctx)` 在监听绑定失败（如端口占用）或 HTTP Serve 异常退出时立即返回非 nil 错误，ctx 取消时返回 `nil`。`accountRouter.Run` 为所有 runner 派生共享子 context：任一 runner 在父 ctx 尚未取消时返回（非 nil 错误、`safeRun` 捕获的 panic，或意外提前返回 nil），即视为接入层致命故障——取消共享子 context 让其余连接停止接收（不再无限等待仍在重连的正向客户端），`accountRouter.Run` 汇总返回 `errors.Join` 错误；`App.Run` 收到该错误后照常走完整停机链（断接入 → drain → `plugins.Stop` → final flush）并向上返回错误。父 ctx 正常取消时各 runner 返回 `nil`，不计为错误；多账号下单个正向连接断线重连不会走该路径，保持各账号独立。
 
 ### 2. 发送能力用可选接口扩展，不改稳定 `Sender`
 

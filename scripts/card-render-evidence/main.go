@@ -113,6 +113,8 @@ func main() {
 	deerPath := flag.String("deer", "", "exported deer request JSON")
 	helpPath := flag.String("help", "", "exported help request JSON")
 	accountHelpPath := flag.String("account-help", "", "exported account-help request JSON")
+	pluginHelpPath := flag.String("plugin-help", "", "exported plugin-help request JSON")
+	rconsoleHelpPath := flag.String("rconsole-help", "", "exported rconsole-help request JSON")
 	head := flag.String("head", "", "git HEAD")
 	branch := flag.String("branch", "", "git branch")
 	worktree := flag.String("worktree", "", "git worktree state")
@@ -133,14 +135,16 @@ func main() {
 	}, groupSpec{Label: "logier", Path: *logierPath, Expected: 24},
 		groupSpec{Label: "deer", Path: *deerPath, Expected: 12},
 		groupSpec{Label: "help", Path: *helpPath, Expected: 7},
-		groupSpec{Label: "help-account", Path: *accountHelpPath, Expected: 5}); err != nil {
+		groupSpec{Label: "help-account", Path: *accountHelpPath, Expected: 5},
+		groupSpec{Label: "plugin-help", Path: *pluginHelpPath, Expected: 4},
+		groupSpec{Label: "rconsole-help", Path: *rconsoleHelpPath, Expected: 2}); err != nil {
 		failf("%v", err)
 	}
 }
 
 func run(root string, meta runMeta, specs ...groupSpec) error {
-	if len(specs) != 4 {
-		return errors.New("internal: expected four groups")
+	if len(specs) != 6 {
+		return errors.New("internal: expected six groups")
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -259,8 +263,8 @@ func run(root string, meta runMeta, specs ...groupSpec) error {
 			return fmt.Errorf("unexpected PNG %s in output directory", entry.Name())
 		}
 	}
-	if len(cards) != 48 {
-		return fmt.Errorf("validated card count=%d, want 48", len(cards))
+	if len(cards) != 54 {
+		return fmt.Errorf("validated card count=%d, want 54", len(cards))
 	}
 
 	dimensions := make(map[string]bool)

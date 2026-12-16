@@ -28,6 +28,15 @@ const (
 	githubRulePattern  = `(?i)(?:^|[\s(<"'“‘（【《]|https?://(?:www\.)?)github\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})?/[A-Za-z0-9._-]{1,100}`
 	githubDefaultRunes = 260
 	maxGitHubCardBytes = 4 << 20
+
+	// cardImageBudget bounds the whole image phase (all candidates and
+	// retries) so the text fallback still fits inside the handler timeout.
+	cardImageBudget = 12 * time.Second
+	// cardImageAttempts is the per-candidate attempt count. GitHub's card CDN
+	// answers transient 429/5xx under load, and the repository card must stay an
+	// image instead of degrading to a long README dump.
+	cardImageAttempts   = 3
+	cardImageRetryDelay = 300 * time.Millisecond
 )
 
 var (
@@ -110,6 +119,10 @@ func (t githubTarget) Display() string {
 type githubPlugin struct {
 	core    pageCore
 	limiter *rateLimiter
+
+	// imageBudget overrides cardImageBudget; zero uses the production value and
+	// tests shorten it to exercise budget exhaustion without waiting 12s.
+	imageBudget time.Duration
 }
 
 func NewGitHub(options Options) sdk.Plugin {
@@ -261,16 +274,10 @@ func (p *githubPlugin) execute(ctx context.Context, c *sdk.Context, config githu
 	}
 	extracted := extractHTML(page.Body, config.MaxTextRunes)
 
-	imageURL := p.cardImageURL(c, config, pageURL, target, extracted.ImageURL)
-	if imageURL != nil {
-		imageCtx, imageCancel := context.WithTimeout(ctx, staticTimeout)
-		imageSegment, imageErr := p.fetchCardImage(imageCtx, c, config, imageURL)
-		imageCancel()
-		if imageErr == nil {
-			// The OpenGraph card already carries the repository identity and
-			// description; a successful image is the whole reply.
-			return []sdk.Segment{imageSegment}, nil
-		}
+	if imageSegment, ok := p.cardImage(ctx, c, config, pageURL, target, extracted.ImageURL); ok {
+		// The OpenGraph card already carries the repository identity and
+		// description; a successful image is the whole reply.
+		return []sdk.Segment{imageSegment}, nil
 	}
 
 	// Only the text fallback needs extraction formatting and the optional URL.
@@ -279,18 +286,105 @@ func (p *githubPlugin) execute(ctx context.Context, c *sdk.Context, config githu
 	return []sdk.Segment{sdk.Text(text)}, nil
 }
 
-func (p *githubPlugin) cardImageURL(c *sdk.Context, config githubSettings, pageURL *url.URL, target githubTarget, raw string) *url.URL {
+// cardImage walks every trusted card image candidate until one downloads. The
+// page OpenGraph image is preferred; the deterministic repository card is the
+// second candidate even when a page-supplied image failed to download.
+func (p *githubPlugin) cardImage(ctx context.Context, c *sdk.Context, config githubSettings, pageURL *url.URL, target githubTarget, raw string) (sdk.Segment, bool) {
+	candidates := p.cardImageURLs(c, config, pageURL, target, raw)
+	if len(candidates) == 0 {
+		return sdk.Segment{}, false
+	}
+	budgetCtx, cancel := context.WithTimeout(ctx, p.cardImageTimeout())
+	defer cancel()
+	for _, candidate := range candidates {
+		if segment, err := p.fetchCardImageWithRetry(budgetCtx, c, config, candidate); err == nil {
+			return segment, true
+		}
+	}
+	return sdk.Segment{}, false
+}
+
+// cardImageTimeout returns the image-phase budget: all candidates and retries
+// share it so the text fallback still fits inside the handler timeout.
+func (p *githubPlugin) cardImageTimeout() time.Duration {
+	if p.imageBudget > 0 {
+		return p.imageBudget
+	}
+	return cardImageBudget
+}
+
+func (p *githubPlugin) cardImageURLs(c *sdk.Context, config githubSettings, pageURL *url.URL, target githubTarget, raw string) []*url.URL {
 	policy := p.imagePolicy(c, config)
-	raw = strings.TrimSpace(raw)
-	if raw != "" {
-		candidate, err := pageURL.Parse(raw)
-		if err == nil {
+	candidates := make([]*url.URL, 0, 2)
+	if raw = strings.TrimSpace(raw); raw != "" {
+		if candidate, err := pageURL.Parse(raw); err == nil {
 			if _, validateErr := policy.validate(candidate.String()); validateErr == nil {
-				return candidate
+				candidates = append(candidates, candidate)
 			}
 		}
 	}
-	return target.FallbackImage
+	if target.FallbackImage != nil {
+		duplicate := false
+		for _, candidate := range candidates {
+			if candidate.String() == target.FallbackImage.String() {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			candidates = append(candidates, target.FallbackImage)
+		}
+	}
+	return candidates
+}
+
+func (p *githubPlugin) fetchCardImageWithRetry(ctx context.Context, c *sdk.Context, config githubSettings, imageURL *url.URL) (sdk.Segment, error) {
+	var lastErr error
+	for attempt := 0; attempt < cardImageAttempts; attempt++ {
+		imageCtx, cancel := context.WithTimeout(ctx, staticTimeout)
+		segment, err := p.fetchCardImage(imageCtx, c, config, imageURL)
+		cancel()
+		if err == nil {
+			return segment, nil
+		}
+		lastErr = err
+		if attempt == cardImageAttempts-1 || !retryableCardImageError(err) {
+			break
+		}
+		if !sleepContext(ctx, cardImageRetryDelay<<attempt) {
+			break
+		}
+	}
+	return sdk.Segment{}, lastErr
+}
+
+// retryableCardImageError keeps policy and size rejections final while
+// retrying the transient CDN and transport failures that otherwise turn the
+// card into plain text.
+func retryableCardImageError(err error) bool {
+	var statusErr *webpageStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.statusCode == http.StatusTooManyRequests || statusErr.statusCode >= 500
+	}
+	switch {
+	case errors.Is(err, errTargetTooLarge), errors.Is(err, errTargetNotHTML),
+		errors.Is(err, errTargetBlocked), errors.Is(err, errTargetInvalid),
+		errors.Is(err, errTargetDomainBlocked), errors.Is(err, sdk.ErrWebpageTooLarge),
+		errors.Is(err, context.Canceled):
+		return false
+	}
+	return true
+}
+
+func sleepContext(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func (p *githubPlugin) imagePolicy(c *sdk.Context, config githubSettings) targetPolicy {

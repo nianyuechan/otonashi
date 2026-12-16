@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>21点</title>
+<style>
+{{.Style}}
+{{.HeroCSS}}
+</style>
+</head>
+<body>
+<div class="card{{if .HasHero}} has-hero{{end}}" id="card">
+  <div class="hero-bg"></div>
+  <div class="hero-veil"></div>
+  <div class="glass">
+    <div class="head">
+      <div class="head-main">
+        <div class="kicker">{{.Kicker}}</div>
+        <div class="title">{{.Title}}</div>
+      </div>
+      <div class="badge">{{.Badge}}</div>
+    </div>
+    <div class="summary">{{.Summary}}</div>
+    <div class="hand-block">
+      <div class="hand-label"><span>庄家 DEALER</span><span class="hand-total">{{.DealerTotal}}</span></div>
+      <div class="hand-cards">
+        {{range .DealerCards}}
+        {{if .Hidden}}
+        <div class="pcard back"><span class="pcard-back">?</span></div>
+        {{else}}
+        <div class="pcard face {{if .Red}}red{{else}}black{{end}}">
+          <span class="pcard-rank">{{.Rank}}</span>
+          <span class="pcard-suit">{{.Suit}}</span>
+        </div>
+        {{end}}
+        {{end}}
+      </div>
+    </div>
+    <div class="hand-block">
+      <div class="hand-label"><span>你 PLAYER</span><span class="hand-total">{{.PlayerTotal}}</span></div>
+      <div class="hand-cards">
+        {{range .PlayerCards}}
+        <div class="pcard face {{if .Red}}red{{else}}black{{end}}">
+          <span class="pcard-rank">{{.Rank}}</span>
+          <span class="pcard-suit">{{.Suit}}</span>
+        </div>
+        {{end}}
+      </div>
+    </div>
+    <div class="bj-status">
+      <div class="bj-line">{{.StatusLine}}</div>
+      <div class="bj-line sub">{{.HintLine}}</div>
+    </div>
+    <div class="footer"><span class="brand">{{.FooterLeft}}</span><span>{{.FooterRight}}</span></div>
+  </div>
+  <div id="ready"></div>
+</div>
+</body>
+</html>

@@ -28,6 +28,10 @@ const (
 
 	suanGuaDateLayout = "2006-01-02"
 
+	// suanGuaCASAttempts bounds the compare-and-swap retries; the local lock only
+	// removes same-process contention.
+	suanGuaCASAttempts = 16
+
 	suanGuaUnavailableText = "卦象记录暂时不可用，请稍后重试。"
 
 	// suanGuaMaxQuestionRunes bounds the question shown on the card and in the
@@ -217,6 +221,8 @@ func suanGuaKey(accountID, userID int64) string {
 	return fmt.Sprintf("suangua:%d:%d", accountID, userID)
 }
 
+var errSuanGuaConflict = errors.New("logier.suangua: record update conflict")
+
 func (p *suanGuaPlugin) handle(ctx context.Context, c *sdk.Context, redraw bool) (sdk.Result, error) {
 	if c == nil || c.Event == nil {
 		return sdk.Next, nil
@@ -252,80 +258,89 @@ func (p *suanGuaPlugin) apply(ctx context.Context, c *sdk.Context, redraw bool) 
 	defer unlock()
 
 	today := p.now().Format(suanGuaDateLayout)
-	record, found, err := p.loadRecord(ctx, c.Store, key)
-	if err != nil {
-		return suanGuaCardData{}, err
-	}
+	for attempt := 0; attempt < suanGuaCASAttempts; attempt++ {
+		record, raw, found, err := p.loadRecord(ctx, c.Store, key)
+		if err != nil {
+			return suanGuaCardData{}, err
+		}
 
-	status := ""
-	switch {
-	case redraw && !found:
-		// No usable history, including a corrupt record: the legacy path
-		// created a placeholder for today and immediately consumed the redraw
-		// budget. One draw replaces its two.
-		record = suanGuaRecord{Date: today, Index: p.pick(), Redrawn: true}
-		status = suanGuaRedrawnStatus
-		if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
+		status := ""
+		next := record
+		write := false
+		switch {
+		case redraw && !found:
+			// No usable history, including a corrupt record: the legacy path
+			// created a placeholder for today and immediately consumed the redraw
+			// budget. One draw replaces its two.
+			next = suanGuaRecord{Date: today, Index: p.pick(), Redrawn: true}
+			status = suanGuaRedrawnStatus
+			write = true
+		case redraw && record.Date != today:
+			// Cross-day redraw follows the legacy new-day branch: a fresh reading
+			// with the redraw budget untouched.
+			next = suanGuaRecord{Date: today, Index: p.pick()}
+			status = suanGuaFirstStatus
+			write = true
+		case redraw && record.Redrawn:
+			status = suanGuaExhaustedStatus
+		case redraw:
+			next.Index = p.pick()
+			next.Redrawn = true
+			status = suanGuaRedrawnStatus
+			write = true
+		case found && record.Date == today:
+			status = suanGuaReuseStatus
+		default:
+			next = suanGuaRecord{Date: today, Index: p.pick()}
+			status = suanGuaFirstStatus
+			write = true
+		}
+		if !write {
+			return p.cardData(c.Event, today, record, status), nil
+		}
+		encoded, err := json.Marshal(next)
+		if err != nil {
 			return suanGuaCardData{}, err
 		}
-	case redraw && record.Date != today:
-		// Cross-day redraw follows the legacy new-day branch: a fresh reading
-		// with the redraw budget untouched.
-		record = suanGuaRecord{Date: today, Index: p.pick()}
-		status = suanGuaFirstStatus
-		if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
+		swapped, err := c.Store.CompareAndSwap(ctx, key, raw, encoded, 0)
+		if err != nil {
 			return suanGuaCardData{}, err
 		}
-	case redraw && record.Redrawn:
-		status = suanGuaExhaustedStatus
-	case redraw:
-		record.Index = p.pick()
-		record.Redrawn = true
-		status = suanGuaRedrawnStatus
-		if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
-			return suanGuaCardData{}, err
+		if !swapped {
+			// Re-read and re-decide: another writer may already hold today's
+			// record (and its redraw budget).
+			continue
 		}
-	case found && record.Date == today:
-		status = suanGuaReuseStatus
-	default:
-		record = suanGuaRecord{Date: today, Index: p.pick()}
-		status = suanGuaFirstStatus
-		if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
-			return suanGuaCardData{}, err
-		}
+		return p.cardData(c.Event, today, next, status), nil
 	}
-
-	return p.cardData(c.Event, today, record, status), nil
+	return suanGuaCardData{}, errSuanGuaConflict
 }
 
 // loadRecord treats an absent key or an unusable record as "no history". A
 // corrupt record is therefore replaced by the next successful transition
 // instead of blocking the command forever. Storage failures stay distinct so
 // the caller can answer with the friendly message.
-func (p *suanGuaPlugin) loadRecord(ctx context.Context, store sdk.KVStore, key string) (suanGuaRecord, bool, error) {
+// loadRecord returns the decoded record plus the raw bytes a compare-and-swap
+// must expect: nil when the key is absent, the stored bytes when a value
+// exists but is unusable (corrupt, empty date or an out-of-range index). A
+// corrupt value still occupies the key, so treating it as nil would make every
+// swap fail forever (AGENTS.md §2).
+func (p *suanGuaPlugin) loadRecord(ctx context.Context, store sdk.KVStore, key string) (suanGuaRecord, []byte, bool, error) {
 	raw, err := store.Get(ctx, key)
 	if errors.Is(err, sdk.ErrKeyNotFound) {
-		return suanGuaRecord{}, false, nil
+		return suanGuaRecord{}, nil, false, nil
 	}
 	if err != nil {
-		return suanGuaRecord{}, false, err
+		return suanGuaRecord{}, nil, false, err
 	}
 	var record suanGuaRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
-		return suanGuaRecord{}, false, nil
+		return suanGuaRecord{}, raw, false, nil
 	}
 	if record.Date == "" || record.Index < 0 || record.Index >= len(p.guas) {
-		return suanGuaRecord{}, false, nil
+		return suanGuaRecord{}, raw, false, nil
 	}
-	return record, true, nil
-}
-
-func (p *suanGuaPlugin) saveRecord(ctx context.Context, store sdk.KVStore, key string, record suanGuaRecord) error {
-	raw, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return store.Set(ctx, key, raw, 0)
+	return record, raw, true, nil
 }
 
 // pick draws one index from the whole pool. It deliberately takes no exclude

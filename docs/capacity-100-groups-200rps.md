@@ -76,7 +76,7 @@
 & .\bench\scripts\Invoke-BenchScenario.ps1 `
   -Variant go -Workload reply -Scenario steady -Rate 700 -DurationSec 60 `
   -MessageType group -GroupCount 100 -UserCount 20000 `
-  -OutFile "G:\ALL WORK\音无\音无\bench\env\results\go-reply-group-700rps-verified-run1.json"
+  -OutFile "[workspace]\音无\音无\bench\env\results\go-reply-group-700rps-verified-run1.json"
 ```
 
 配置项：

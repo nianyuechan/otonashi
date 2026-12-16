@@ -37,6 +37,20 @@ const (
 
 	memeListFilterLimit = 20
 	memeListTagLimit    = 10
+	// memeAvailabilityTaskID is the one-shot startup task that filters the
+	// accept index to the generator's live template set. It runs outside Start
+	// so an unreachable generator can never block plugin startup.
+	memeAvailabilityTaskID = "memes.availability"
+	// memeAvailabilityTimeout is deliberately shorter than the plugin manager's
+	// shutdown budget: Stop cancels the task context and waits for this lookup.
+	memeAvailabilityTimeout = 3 * time.Second
+	// memeAcceptBudget bounds the whole bare-keyword accept path: template info,
+	// avatar downloads and generation otherwise each hold up to 15s in series
+	// and can eat the dispatcher's handler timeout on their own.
+	memeAcceptBudget = 20 * time.Second
+	// memeSwitchReadTimeout bounds the per-message switch read that runs on
+	// every accept before any later plugin gets the event.
+	memeSwitchReadTimeout = 500 * time.Millisecond
 )
 
 // BackgroundImageRequest identifies the event asking for a card backdrop.
@@ -92,12 +106,24 @@ type plugin struct {
 
 	infoMu    sync.Mutex
 	infoCache map[string]memeTemplateInfo
+
+	// acceptBudget is the generator sub-budget; zero uses memeAcceptBudget and
+	// tests may shorten it to prove the timeout branch without waiting 20s.
+	acceptBudget time.Duration
 }
 
 // currentIndex returns the availability-filtered index, rebuilt on Start when
 // the generator reports which templates it can actually render.
 func (p *plugin) currentIndex() *memeIndex {
 	return p.indexPtr.Load()
+}
+
+// generatorBudget returns the sub-budget that bounds the whole generator path.
+func (p *plugin) generatorBudget() time.Duration {
+	if p.acceptBudget > 0 {
+		return p.acceptBudget
+	}
+	return memeAcceptBudget
 }
 
 // New creates the 土块 meme plugin. The embedded corpus is parsed once here so
@@ -162,7 +188,12 @@ func (p *plugin) Register(router sdk.Router) error {
 			return err
 		}
 	}
-	return router.Accept(p.accept)
+	if err := router.Accept(p.accept); err != nil {
+		return err
+	}
+	// Availability is a one-shot task, not Start work: the plugin manager runs
+	// it after every plugin has started and cancels/waits for it during Stop.
+	return router.Task(sdk.Task{ID: memeAvailabilityTaskID, Every: 0}, p.refreshAvailableTemplatesTask)
 }
 
 func (p *plugin) handleOrigin(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
@@ -175,14 +206,25 @@ func (p *plugin) Start(ctx context.Context) error {
 	if err := p.server.start(ctx); err != nil {
 		return err
 	}
-	// After the generator is up, keep only the templates it can really render:
-	// unsupported keywords must not trigger any reply at all.
-	p.refreshAvailableTemplates(ctx)
+	// Do not call the generator here. Availability is refreshed by the
+	// memes.availability task so a slow or offline endpoint cannot delay Start
+	// or fail the whole plugin chain.
+	return nil
+}
+
+// refreshAvailableTemplatesTask is the one-shot startup task registered in
+// Register. The plugin manager owns its goroutine: it runs after Start, is
+// cancelled by Stop, and is waited for before the Stop hook returns.
+func (p *plugin) refreshAvailableTemplatesTask(ctx context.Context, _ *sdk.TaskContext) error {
+	probeCtx, cancel := context.WithTimeout(ctx, memeAvailabilityTimeout)
+	defer cancel()
+	p.refreshAvailableTemplates(probeCtx)
 	return nil
 }
 
 // refreshAvailableTemplates filters the accept index to the generator's live
-// template set. A failed lookup keeps the full corpus so startup never breaks.
+// template set. A failed or timed-out lookup keeps the full corpus so an
+// offline deployment still starts and still answers every locally known key.
 func (p *plugin) refreshAvailableTemplates(ctx context.Context) {
 	available, err := p.client.availableKeys(ctx)
 	if err != nil {
@@ -194,9 +236,12 @@ func (p *plugin) refreshAvailableTemplates(ctx context.Context) {
 }
 
 func (p *plugin) Stop(ctx context.Context) error {
-	p.server.stop(ctx)
+	var err error
+	if p.server != nil {
+		err = p.server.stop(ctx)
+	}
 	p.client.close()
-	return nil
+	return err
 }
 
 // accept handles bare-keyword generation. Ordinary chat costs one trie walk:
@@ -233,21 +278,31 @@ func (p *plugin) accept(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision
 		return sdk.AcceptNextPlugin, nil
 	}
 
-	parts := strings.Split(text, " ")
+	// Fields, not Split(" "): a mention drops a space between two text
+	// segments, so "5000兆 @目标 我去 洛天依" would otherwise yield an empty
+	// argument and the two-person template would lose its first text.
+	parts := strings.Fields(text)
 	targetID := c.Event.UserID
 	if extra != "" {
 		if parsed, err := strconv.ParseInt(extra, 10, 64); err == nil && parsed > 0 {
 			targetID = parsed
 		}
-	} else if at := memeFirstAt(c.Event); at > 0 {
+	} else if at := memeFirstAt(c.Event, memeSelfID(c)); at > 0 {
 		targetID = at
 	}
 
 	// The generator's own parameters win over the bundled bq.json: the official
 	// two-person templates need one image, and an unknown key must be reported
 	// as such instead of as an image-count problem.
+	// Every generator step below shares one sub-budget well under the handler
+	// timeout, so a slow generator yields a clean timeout reply instead of
+	// starving later plugins. Replies keep the outer context: after a long
+	// generation they must still use whatever budget the event has left.
+	genCtx, cancelGen := context.WithTimeout(ctx, p.generatorBudget())
+	defer cancelGen()
+
 	effective := entry
-	info, infoErr := p.templateInfo(ctx, entry.Key)
+	info, infoErr := p.templateInfo(genCtx, entry.Key)
 	if errors.Is(infoErr, errMemeUnknownTemplate) {
 		return p.replyText(ctx, c, "该表情模板暂不可用")
 	}
@@ -255,20 +310,28 @@ func (p *plugin) accept(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision
 		effective = withMemeParams(entry, info)
 	}
 
-	request := memeRequest{Entry: effective, UserName: p.targetName(ctx, c, targetID)}
+	request := memeRequest{Entry: effective, UserName: p.targetName(genCtx, c, targetID)}
 	if effective.MinTexts != 0 && len(parts) > 1 {
 		request.Texts = parts[1:]
 	}
 	if effective.MinTexts == 0 && len(parts) > 1 {
 		request.Arg = parts[1]
 	}
-	request.Images = p.collectImages(ctx, c, effective, targetID)
+	request.Images = p.collectImages(genCtx, c, effective, targetID)
 	if effective.MinImages > 0 && len(request.Images) == 0 {
 		return p.replyText(ctx, c, memeRequirementText(effective))
 	}
 
-	data, err := p.client.Generate(ctx, request)
+	data, err := p.client.Generate(genCtx, request)
 	if err != nil {
+		// The generator budget is ours, the handler budget is the dispatcher's.
+		// Only an exhausted generator budget earns a reply while the event is
+		// still live; a dead event stays silent because nobody can read it.
+		if genCtx.Err() != nil && ctx.Err() == nil {
+			p.logger.Warn("meme generation timed out",
+				"plugin", PluginID, "key", effective.Key, "budget", p.generatorBudget())
+			return p.replyText(ctx, c, "表情生成超时，请稍后重试。")
+		}
 		return p.handleGenerateError(ctx, c, effective, err)
 	}
 	if ctx.Err() != nil {
@@ -354,12 +417,8 @@ func (p *plugin) quotedImageURL(ctx context.Context, c *sdk.Context) string {
 		if segment.Type != "reply" {
 			continue
 		}
-		raw, ok := segment.Data["id"].(string)
+		messageID, ok := sdk.ReplyTargetMessageID(c.Event)
 		if !ok {
-			continue
-		}
-		messageID, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || messageID <= 0 {
 			continue
 		}
 		record, err := c.Query.GetMessage(ctx, messageID)
@@ -491,7 +550,7 @@ func (p *plugin) handleList(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	if err != nil {
 		return sdk.Stop, err
 	}
-	if result.MessageID > 0 {
+	if result.MessageID != 0 {
 		pluginkit.StoreCardOrigin(ctx, c, "memes", result.MessageID, background.Original, background.OriginalMIME, card.BackgroundURI != "")
 	}
 	return sdk.Stop, nil
@@ -541,7 +600,12 @@ func (p *plugin) switchDisabled(ctx context.Context, c *sdk.Context) bool {
 	if c.Store == nil {
 		return false
 	}
-	value, err := c.Store.Get(ctx, memeSwitchKey(c.Runtime.AccountID, c.Event.GroupID, c.Event.UserID))
+	// This read sits on every message's accept path, before every later
+	// plugin. A contended store must not spend the event's whole budget here:
+	// an unanswered read is treated as enabled, exactly like a store error.
+	readCtx, cancel := context.WithTimeout(ctx, memeSwitchReadTimeout)
+	defer cancel()
+	value, err := c.Store.Get(readCtx, memeSwitchKey(c.Runtime.AccountID, c.Event.GroupID, c.Event.UserID))
 	if err != nil {
 		return false
 	}
@@ -594,6 +658,10 @@ func memePrintableASCII(text string) bool {
 	return true
 }
 
+// memeMessageText is the text view used for the keyword trie. A QQ client
+// inserts a space after a tapped mention, so "@成员 抱" arrives as
+// [at, text(" 抱")]; without the trim the trie would look up a leading space
+// and silently miss every keyword (ADR 0030-style whitespace normalisation).
 func memeMessageText(event *sdk.Event) string {
 	if event == nil {
 		return ""
@@ -607,23 +675,75 @@ func memeMessageText(event *sdk.Event) string {
 			builder.WriteString(value)
 		}
 	}
-	return builder.String()
+	return strings.TrimSpace(builder.String())
 }
 
-func memeFirstAt(event *sdk.Event) int64 {
+// memeSelfID is the bot account the event belongs to; 0 means unknown.
+func memeSelfID(c *sdk.Context) int64 {
+	if c == nil {
+		return 0
+	}
+	if c.Runtime.AccountID > 0 {
+		return c.Runtime.AccountID
+	}
+	if c.Event != nil {
+		return c.Event.SelfID
+	}
+	return 0
+}
+
+// memeFirstAt picks the mention the template should use. "@机器人 @朋友 抱" is
+// a common shape, so the first mention that is NOT the bot wins; a message that
+// only mentions the bot still targets it. Values arrive as a string, an int or
+// a float depending on the driver, and "all" never names a person.
+func memeFirstAt(event *sdk.Event, selfID int64) int64 {
+	if event == nil {
+		return 0
+	}
+	firstAny := int64(0)
 	for _, segment := range event.Message {
 		if segment.Type != "at" {
 			continue
 		}
-		raw, ok := segment.Data["qq"].(string)
-		if !ok || raw == "all" {
+		id, ok := memeAtID(segment.Data["qq"])
+		if !ok {
 			continue
 		}
-		if id, err := strconv.ParseInt(raw, 10, 64); err == nil && id > 0 {
-			return id
+		if selfID > 0 && id == selfID {
+			if firstAny == 0 {
+				firstAny = id
+			}
+			continue
 		}
+		return id
 	}
-	return 0
+	return firstAny
+}
+
+func memeAtID(value any) (int64, bool) {
+	switch typed := value.(type) {
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" || strings.EqualFold(trimmed, "all") {
+			return 0, false
+		}
+		id, err := strconv.ParseInt(trimmed, 10, 64)
+		return id, err == nil && id > 0
+	case int:
+		return int64(typed), typed > 0
+	case int64:
+		return typed, typed > 0
+	case float64:
+		if typed <= 0 || typed != float64(int64(typed)) {
+			return 0, false
+		}
+		return int64(typed), true
+	case json.Number:
+		id, err := typed.Int64()
+		return id, err == nil && id > 0
+	default:
+		return 0, false
+	}
 }
 
 func memeFirstImageURL(event *sdk.Event) string {

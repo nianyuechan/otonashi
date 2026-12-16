@@ -23,5 +23,7 @@ func messageText(evt *sdk.Event) string {
 			builder.WriteString(value)
 		}
 	}
-	return builder.String()
+	// Same view as the dispatcher's pattern match: a tapped mention adds a
+	// leading space, which no ^# command should have to know about.
+	return strings.TrimSpace(builder.String())
 }

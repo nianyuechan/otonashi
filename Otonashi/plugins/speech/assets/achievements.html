@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>成就墙</title>
+<style>
+{{.Style}}
+{{.HeroCSS}}
+</style>
+</head>
+<body>
+<div class="card{{if .HasHero}} has-hero{{end}}" id="card">
+  <div class="hero-bg"></div>
+  <div class="hero-veil"></div>
+  <div class="glass">
+    <div class="head">
+      {{if .GroupAvatar}}<img class="head-avatar" src="{{.GroupAvatar}}" alt="">{{else if .GroupInitial}}<span class="head-initial">{{.GroupInitial}}</span>{{end}}
+      <div class="head-main">
+        <div class="kicker">{{.Kicker}}</div>
+        <div class="title">{{.Title}}</div>
+      </div>
+      <div class="badge">{{.Badge}}</div>
+    </div>
+    <div class="summary">{{.Summary}}</div>
+    {{if .Empty}}
+    <div class="empty">{{.EmptyText}}</div>
+    {{else}}
+    <div class="ach-grid">
+      {{range .Items}}
+      <div class="ach{{if .Locked}} locked{{end}}">
+        <div class="name">{{.Name}}</div>
+        <div class="desc">{{.Desc}}</div>
+        <div class="tier tier-{{.Tier}}">{{.TierText}}</div>
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+    <div class="footer"><span class="brand">Otonashi</span><span>{{.Footer}}</span></div>
+  </div>
+  <div id="ready"></div>
+</div>
+</body>
+</html>

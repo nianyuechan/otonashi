@@ -91,6 +91,11 @@ type HelpProvider interface {
 // ReloadFunc hot-reloads plugin settings from the active configuration file.
 type ReloadFunc func(context.Context) error
 
+// ControlLoginFunc issues a loopback direct-login URL and its remaining
+// lifetime. The application resolves the active control server on every call,
+// because system.New runs before App.Run starts that server.
+type ControlLoginFunc func(context.Context) (url string, expiresIn time.Duration, err error)
+
 // StatusProvider returns the current read-only runtime snapshot.
 type StatusProvider func() RuntimeStatus
 
@@ -98,9 +103,10 @@ type StatusProvider func() RuntimeStatus
 // that only knows process uptime; the application always injects the real
 // counters.
 type Options struct {
-	Status StatusProvider
-	Help   HelpProvider
-	Reload ReloadFunc
+	Status       StatusProvider
+	Help         HelpProvider
+	Reload       ReloadFunc
+	ControlLogin ControlLoginFunc
 }
 
 // New creates the built-in system plugin.
@@ -109,14 +115,15 @@ func New(opts Options) sdk.Plugin {
 	if status == nil {
 		status = localStatusProvider()
 	}
-	return &Plugin{status: status, help: opts.Help, reload: opts.Reload}
+	return &Plugin{status: status, help: opts.Help, reload: opts.Reload, controlLogin: opts.ControlLogin}
 }
 
 // Plugin implements the built-in system commands.
 type Plugin struct {
-	status StatusProvider
-	help   HelpProvider
-	reload ReloadFunc
+	status       StatusProvider
+	help         HelpProvider
+	reload       ReloadFunc
+	controlLogin ControlLoginFunc
 }
 
 // Descriptor identifies the system plugin.
@@ -125,7 +132,7 @@ func (p *Plugin) Descriptor() sdk.Descriptor {
 		ID:           PluginID,
 		Version:      Version,
 		Priority:     Priority,
-		Description:  "内置系统：撤回、状态、帮助与重载配置",
+		Description:  "内置系统：撤回、状态、帮助、登录与重载配置",
 		Events:       []string{"message"},
 		Capabilities: []sdk.Capability{sdk.CapabilityMessages},
 	}
@@ -155,6 +162,14 @@ func (p *Plugin) Register(router sdk.Router) error {
 		Pattern:     `^#?(帮助|菜单|help)$`,
 		Description: "查看全部已加载插件的可用指令",
 	}, p.handleHelp); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID:          "builtin.system.control_login",
+		Event:       "message",
+		Pattern:     `^#?(音无|控制面|控制台)登录$`,
+		Description: "获取本机 Web 控制面一次性登录链接（仅私聊、仅主人）",
+	}, p.handleControlLogin); err != nil {
 		return err
 	}
 	return router.Rule(sdk.Rule{
@@ -332,6 +347,40 @@ func formatHelp(groups []HelpPlugin) string {
 		}
 	}
 	return builder.String()
+}
+
+const controlLoginGroupHint = "为保护登录安全，请私聊我发送「#音无登录」获取一次性直达链接。"
+
+// handleControlLogin is intentionally master-only and private-only. A group
+// master receives only the short hint; the code and direct URL must never be
+// written into group history. Non-masters fall through without a reply.
+func (p *Plugin) handleControlLogin(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	if c == nil || c.Event == nil {
+		return sdk.Next, nil
+	}
+	if !c.Permissions.IsMaster {
+		return sdk.Next, nil
+	}
+	if c.Event.GroupID != 0 {
+		_, err := c.Reply(ctx, sdk.Text(controlLoginGroupHint))
+		return sdk.Stop, err
+	}
+	if p.controlLogin == nil {
+		_, err := c.Reply(ctx, sdk.Text("Web 控制面未启用，无法生成登录链接。"))
+		return sdk.Stop, errors.Join(errors.New("control login callback is not configured"), err)
+	}
+	link, expiresIn, err := p.controlLogin(ctx)
+	if err != nil || strings.TrimSpace(link) == "" || expiresIn <= 0 {
+		_, replyErr := c.Reply(ctx, sdk.Text("Web 控制面未启用或服务未运行，无法生成登录链接。"))
+		return sdk.Stop, errors.Join(err, replyErr)
+	}
+	minutes := int((expiresIn + time.Minute - 1) / time.Minute)
+	if minutes <= 0 {
+		minutes = 3
+	}
+	text := fmt.Sprintf("%s\n%d 分钟内单次有效、仅限本机浏览器打开，如已设也可在网页手动输入 control.token", link, minutes)
+	_, replyErr := c.Reply(ctx, sdk.Text(text))
+	return sdk.Stop, replyErr
 }
 
 // handleReload is a master-only command. Non-masters fall through silently,

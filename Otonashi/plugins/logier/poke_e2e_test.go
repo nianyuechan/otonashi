@@ -88,9 +88,10 @@ func TestPokeRoundTripThroughFakeOneBot(t *testing.T) {
 	defer server.Close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "poke.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "poke.sqlite")
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(server.URL, "http")
 	cfg.OneBot.AccessToken = "logier-e2e-token"
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)

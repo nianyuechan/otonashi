@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="mist" data-aura="cool">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#E8EDF8">
+  <title>音无 · 控制面</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true">
+    <span class="ambient__aurora ambient__aurora--one"></span>
+    <span class="ambient__aurora ambient__aurora--two"></span>
+    <img class="ambient__portrait" src="/assets/control-bg.webp" alt="" decoding="async" fetchpriority="low">
+    <span class="ambient__grain"></span>
+  </div>
+  <div id="root" class="root">
+    <div class="boot" role="status" aria-live="polite">
+      <span class="brand-star brand-star--boot" aria-hidden="true">
+        <svg viewBox="0 0 36 36" focusable="false" aria-hidden="true">
+          <path d="M18 2L22 14L34 18L22 22L18 34L14 22L2 18L14 14Z" fill="none" stroke="currentColor" stroke-width=".9"/>
+          <path d="M18 2L14 14L18 18Z" fill="currentColor" opacity=".82"/>
+          <path d="M18 2L22 14L18 18Z" fill="currentColor" opacity=".68"/>
+          <path d="M34 18L22 14L18 18Z" fill="currentColor" opacity=".54"/>
+          <path d="M34 18L22 22L18 18Z" fill="currentColor" opacity=".42"/>
+          <path d="M18 34L22 22L18 18Z" fill="currentColor" opacity=".34"/>
+          <path d="M18 34L14 22L18 18Z" fill="currentColor" opacity=".28"/>
+          <path d="M2 18L14 22L18 18Z" fill="currentColor" opacity=".54"/>
+          <path d="M2 18L14 14L18 18Z" fill="currentColor" opacity=".68"/>
+          <path d="M18 9.6L19.8 16.2L26.4 18L19.8 19.8L18 26.4L16.2 19.8L9.6 18L16.2 16.2Z" fill="#EEF2FF" opacity=".72"/>
+        </svg>
+      </span>
+      <p class="boot__title">OTONASHI</p>
+      <p class="boot__hint">正在连接本机控制面</p>
+      <span class="boot__line" aria-hidden="true"></span>
+    </div>
+  </div>
+  <noscript>
+    <div class="noscript">音无控制面需要启用 JavaScript。请从本机浏览器访问。</div>
+  </noscript>
+</body>
+</html>

@@ -37,6 +37,9 @@ type Config struct {
 	WebpageQueueSize    int
 	WebpageAllowedPorts string
 	WebpageProxy        string
+	// FileRoot is the optional allowlist directory for file_path rendering.
+	// Empty keeps file:// rendering disabled (the safe default).
+	FileRoot string
 }
 
 // Defaults 返回不带任何命令行覆盖时的配置。Chromium 路径取自
@@ -69,6 +72,7 @@ func Defaults(env envLookup) Config {
 		WebpageQueueSize:    8,
 		WebpageAllowedPorts: "80,443",
 		WebpageProxy:        env("OTONASHI_RENDER_WEBPAGE_PROXY"),
+		FileRoot:            env("OTONASHI_RENDER_FILE_ROOT"),
 	}
 }
 
@@ -110,6 +114,7 @@ func (c *Config) registerFlags(fs flagBinder, base Config) {
 	fs.IntVar(&c.WebpageQueueSize, "webpage-queue-size", base.WebpageQueueSize, "maximum number of queued webpage inspections")
 	fs.StringVar(&c.WebpageAllowedPorts, "webpage-allow-ports", base.WebpageAllowedPorts, "comma-separated destination ports allowed for webpage navigation")
 	fs.StringVar(&c.WebpageProxy, "webpage-proxy", base.WebpageProxy, "optional absolute http(s) upstream proxy for webpage egress (or OTONASHI_RENDER_WEBPAGE_PROXY); disabled when empty")
+	fs.StringVar(&c.FileRoot, "render-file-root", base.FileRoot, "optional allowlist directory for file_path rendering (or OTONASHI_RENDER_FILE_ROOT); file:// rendering is disabled when empty")
 }
 
 // ParseFlags 解析命令行参数并填充配置；解析失败或校验失败时返回错误。

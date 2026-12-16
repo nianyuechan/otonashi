@@ -3,7 +3,9 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -114,6 +116,9 @@ type Dispatcher struct {
 	delivered atomic.Uint64
 	dropped   atomic.Uint64
 	lastDrop  atomic.Int64
+	// messages 只统计成功入队的聊天消息事件（PostType == "message"）。
+	// 热路径上只有一次轻量条件判断与一次原子自增：不新增锁、阻塞、日志 IO 或分配。
+	messages atomic.Uint64
 
 	jobs       sync.WaitGroup
 	workerWait sync.WaitGroup
@@ -191,6 +196,12 @@ func (d *Dispatcher) Dispatch(ctx context.Context, evt *event.Event) {
 	d.stateMu.Unlock()
 
 	d.delivered.Add(1)
+	// 口径：只统计成功入队的聊天消息事件；notice / request 与 OneBot 心跳、
+	// 生命周期 meta_event 不计入，但它们与 message 一并计入 DeliveredCount()。
+	// 队列满被丢弃的事件在上面的 reserveQueueSlot 失败分支里已经返回，不会走到这里。
+	if evt != nil && evt.PostType == "message" {
+		d.messages.Add(1)
+	}
 }
 
 func (d *Dispatcher) reserveQueueSlot() bool {
@@ -280,6 +291,7 @@ func (d *Dispatcher) release(p *partition) {
 
 func (d *Dispatcher) process(ctx context.Context, evt *event.Event) {
 	defer d.jobs.Done()
+	started := time.Now()
 
 	handlerCtx, cancel := context.WithTimeout(ctx, d.handlerTimeout)
 	defer cancel()
@@ -289,7 +301,7 @@ func (d *Dispatcher) process(ctx context.Context, evt *event.Event) {
 	d.mu.RUnlock()
 
 	for _, handler := range handlers {
-		if err := callEventHandler(handler, handlerCtx, evt); err != nil {
+		if err := callEventHandler(d.logger, handler, handlerCtx, evt); err != nil {
 			d.logger.Error("event handler failed", "post_type", eventPostType(evt), "error", err)
 		}
 		// Once the event deadline fires, stop the chain and hand the partition
@@ -301,6 +313,7 @@ func (d *Dispatcher) process(ctx context.Context, evt *event.Event) {
 				d.logger.Warn("event handler timed out; releasing partition",
 					"post_type", eventPostType(evt),
 					"handler_timeout", d.handlerTimeout,
+					"late_ms", time.Since(started).Milliseconds(),
 				)
 			}
 			return
@@ -308,12 +321,19 @@ func (d *Dispatcher) process(ctx context.Context, evt *event.Event) {
 	}
 }
 
-func callEventHandler(handler event.Handler, ctx context.Context, evt *event.Event) (err error) {
+func callEventHandler(logger *slog.Logger, handler event.Handler, ctx context.Context, evt *event.Event) (err error) {
 	if handler == nil {
 		return nil
 	}
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			// 哨兵错误保持不变，调用方判断不受影响；现场与堆栈只进日志。
+			if logger != nil {
+				logger.Error("event handler panicked",
+					"post_type", eventPostType(evt),
+					"panic", fmt.Sprint(r),
+					"stack", string(debug.Stack()))
+			}
 			err = errEventHandlerPanicked
 		}
 	}()
@@ -337,6 +357,13 @@ func (d *Dispatcher) DeliveredCount() uint64 {
 // DroppedCount 返回因队列满被拒绝的事件数。
 func (d *Dispatcher) DroppedCount() uint64 {
 	return d.dropped.Load()
+}
+
+// MessagesCount 返回成功入队的聊天消息事件数（PostType == "message"）。
+// 它不包含 notice、request 与 OneBot 定时心跳/生命周期 meta_event；这些事件
+// 仍然计入 DeliveredCount()。队列满被丢弃的消息不计入本计数。
+func (d *Dispatcher) MessagesCount() uint64 {
+	return d.messages.Load()
 }
 
 // QueueDepth 返回当前等待执行的事件数（不含正在执行的事件）。

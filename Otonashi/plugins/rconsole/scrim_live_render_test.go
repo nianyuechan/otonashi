@@ -24,6 +24,10 @@ type scrimLiveCase struct {
 	data      any
 	height    int
 	waitUntil string
+	// scale is the device scale factor; 0 keeps the 1x default. budgetMS bounds
+	// the median render time; 0 keeps the 1x budget.
+	scale    float64
+	budgetMS int
 }
 
 func TestScrimBilibiliLiveRenderScenarios(t *testing.T) {
@@ -41,10 +45,10 @@ func TestScrimBilibiliLiveRenderScenarios(t *testing.T) {
 	noCover := scrimBiliData("", "无封面也能保持干净的奶霜纸底排版", "千问APP", "", false)
 
 	cases := []scrimLiveCase{
-		{name: "bili-scrim-16x9-desc", template: parsed, data: withDesc, height: biliCardHeight(withDesc), waitUntil: "document_stable"},
-		{name: "bili-scrim-16x9-no-desc", template: parsed, data: withoutDesc, height: biliCardHeight(withoutDesc), waitUntil: "document_stable"},
-		{name: "bili-scrim-bright-long", template: parsed, data: brightLong, height: biliCardHeight(brightLong), waitUntil: "document_stable"},
-		{name: "bili-scrim-no-cover", template: parsed, data: noCover, height: biliCardHeight(noCover), waitUntil: "document_stable"},
+		{name: "bili-glass-16x9-desc", template: parsed, data: withDesc, height: biliCardHeight(withDesc), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "bili-glass-16x9-no-desc", template: parsed, data: withoutDesc, height: biliCardHeight(withoutDesc), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "bili-glass-bright-long", template: parsed, data: brightLong, height: biliCardHeight(brightLong), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "bili-glass-no-cover", template: parsed, data: noCover, height: biliCardHeight(noCover), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
 	}
 	for _, testCase := range cases {
 		runScrimLiveCase(t, baseURL, testCase)
@@ -66,10 +70,10 @@ func TestScrimDouyinLiveRenderScenarios(t *testing.T) {
 	noCover := scrimDouyinData(t, "", 0, 0)
 
 	cases := []scrimLiveCase{
-		{name: "douyin-scrim-16x9", template: parsed, data: wide, height: douyinCardHeight(wide, true)},
-		{name: "douyin-scrim-4x3", template: parsed, data: fourThree, height: douyinCardHeight(fourThree, true)},
-		{name: "douyin-scrim-9x16", template: parsed, data: portrait, height: douyinCardHeight(portrait, true)},
-		{name: "douyin-scrim-no-cover", template: parsed, data: noCover, height: douyinCardHeight(noCover, false)},
+		{name: "douyin-glass-16x9", template: parsed, data: wide, height: douyinCardHeight(wide), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "douyin-glass-4x3", template: parsed, data: fourThree, height: douyinCardHeight(fourThree), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "douyin-glass-9x16", template: parsed, data: portrait, height: douyinCardHeight(portrait), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
+		{name: "douyin-glass-no-cover", template: parsed, data: noCover, height: douyinCardHeight(noCover), scale: 2, budgetMS: douyinGlassRenderBudgetMS},
 	}
 	for _, testCase := range cases {
 		runScrimLiveCase(t, baseURL, testCase)
@@ -88,12 +92,20 @@ func runScrimLiveCase(t *testing.T, baseURL string, testCase scrimLiveCase) {
 	}
 	waitUntil := testCase.waitUntil
 	if waitUntil == "" {
-		waitUntil = "load"
+		waitUntil = sdk.WaitDocumentStable
+	}
+	scale := testCase.scale
+	if scale <= 0 {
+		scale = 1
+	}
+	budget := testCase.budgetMS
+	if budget <= 0 {
+		budget = 200
 	}
 	request := renderclient.Request{
 		HTML: html,
 		Options: renderclient.RenderOptions{
-			Width: 700, Height: testCase.height, DeviceScaleFactor: 1,
+			Width: 700, Height: testCase.height, DeviceScaleFactor: scale,
 			WaitUntil: waitUntil, WaitSelector: "#ready",
 		},
 	}
@@ -115,8 +127,10 @@ func runScrimLiveCase(t *testing.T, baseURL string, testCase scrimLiveCase) {
 	}
 	sort.Ints(samples)
 	median := samples[len(samples)/2]
-	if rendered.Width != 700 || rendered.Height != testCase.height {
-		t.Fatalf("%s size = %dx%d, want 700x%d", testCase.name, rendered.Width, rendered.Height, testCase.height)
+	wantWidth := int(float64(700) * scale)
+	wantHeight := int(float64(testCase.height) * scale)
+	if rendered.Width != wantWidth || rendered.Height != wantHeight {
+		t.Fatalf("%s size = %dx%d, want %dx%d", testCase.name, rendered.Width, rendered.Height, wantWidth, wantHeight)
 	}
 	rawBytes, outBytes, format := writeLiveCard(t, testCase.name, rendered.Data)
 	t.Logf("%s: samples_ms=%v median_ms=%d width=%d height=%d raw_bytes=%d outbound_bytes=%d format=%s",
@@ -124,8 +138,8 @@ func runScrimLiveCase(t *testing.T, baseURL string, testCase scrimLiveCase) {
 	if outBytes > pluginkit.MaxCardBytes {
 		t.Fatalf("%s outbound = %d bytes, limit %d", testCase.name, outBytes, pluginkit.MaxCardBytes)
 	}
-	if !raceInstrumented && median >= 200 {
-		t.Errorf("%s median = %dms, want < 200ms", testCase.name, median)
+	if !raceInstrumented && median >= budget {
+		t.Errorf("%s median = %dms, want < %dms", testCase.name, median, budget)
 	}
 }
 
@@ -142,10 +156,8 @@ func scrimBiliData(cover, title, owner, desc string, online bool) cardData {
 	if cover != "" {
 		data.Cover = template.URL(cover)
 		data.HasCover = true
-		data.IsPortrait = false
-		data.CoverHeight = biliCoverDefaultHeight
+		data.CoverHeight = glassCoverBandHeight(1280, 720)
 	}
-	data.ContentTop = biliContentTop(data)
 	return data
 }
 
@@ -162,9 +174,8 @@ func scrimDouyinData(t *testing.T, cover string, coverW, coverH int) douyinCardD
 	if cover != "" {
 		data.Cover = template.URL(cover)
 		data.HasCover = true
-		data.CoverHeight, data.IsPortrait = douyinCoverLayout(coverW, coverH)
+		data.CoverHeight = glassCoverBandHeight(coverW, coverH)
 	}
-	data.ContentTop = douyinContentTop(data, data.HasCover)
 	return data
 }
 

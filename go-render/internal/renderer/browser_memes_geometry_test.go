@@ -41,6 +41,8 @@ type memePageGeometry struct {
 	FooterContent        memeRect   `json:"footerContent"`
 	Stats                memeRect   `json:"stats"`
 	FirstStatContent     memeRect   `json:"firstStatContent"`
+	FirstStatValue       memeRect   `json:"firstStatValue"`
+	FirstStatLabel       memeRect   `json:"firstStatLabel"`
 	LastStatContent      memeRect   `json:"lastStatContent"`
 	Usage                memeRect   `json:"usage"`
 	UsageContent         memeRect   `json:"usageContent"`
@@ -151,6 +153,15 @@ func assertMemeGeometry(t *testing.T, geometry memePageGeometry) {
 			geometry.Name, geometry.DocumentScrollWidth, geometry.ViewportWidth)
 	}
 	assertMemeGrid(t, geometry)
+	if geometry.Stats.Width > 0 {
+		if geometry.FirstStatValue.Height <= 0 || geometry.FirstStatLabel.Height <= 0 {
+			t.Errorf("%s: stat value/label must both be visible: value=%+v label=%+v",
+				geometry.Name, geometry.FirstStatValue, geometry.FirstStatLabel)
+		} else if geometry.FirstStatValue.Bottom > geometry.FirstStatLabel.Top+0.5 {
+			t.Errorf("%s: stat value bottom %.2f must stay above label top %.2f (vertical stack)",
+				geometry.Name, geometry.FirstStatValue.Bottom, geometry.FirstStatLabel.Top)
+		}
+	}
 }
 
 func assertMemeGrid(t *testing.T, geometry memePageGeometry) {
@@ -212,6 +223,8 @@ const memeGeometryExpression = `(() => {
     footerContent: contentRect(document.querySelector('.footer')),
     stats: rect(document.querySelector('.stats')),
     firstStatContent: contentRect(document.querySelector('.stat')),
+    firstStatValue: rect(document.querySelector('.stat b')),
+    firstStatLabel: rect(document.querySelector('.stat span')),
     lastStatContent: contentRect(document.querySelector('.stat:last-child')),
     usage: rect(document.querySelector('.usage')),
     usageContent: contentRect(document.querySelector('.usage')),

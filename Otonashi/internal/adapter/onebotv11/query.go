@@ -17,6 +17,20 @@ var _ sdk.Querier = (*Client)(nil)
 // Compile-time proof that the adapter serves the optional member-list query.
 var _ sdk.GroupMemberLister = (*Client)(nil)
 
+// Compile-time proof that the adapter serves the optional group-info query.
+var _ sdk.GroupInfoQuerier = (*Client)(nil)
+
+type groupInfoParams struct {
+	GroupID int64 `json:"group_id"`
+}
+
+type groupInfoResponse struct {
+	GroupID        int64  `json:"group_id"`
+	GroupName      string `json:"group_name"`
+	MemberCount    int    `json:"member_count"`
+	MaxMemberCount int    `json:"max_member_count"`
+}
+
 type loginInfoResponse struct {
 	UserID   int64  `json:"user_id"`
 	Nickname string `json:"nickname"`
@@ -75,13 +89,14 @@ func (c *Client) GetLoginInfo(ctx context.Context) (sdk.LoginInfo, error) {
 	return sdk.LoginInfo{UserID: response.UserID, Nickname: response.Nickname}, nil
 }
 
-// GetMessage 按 message_id 读取一条历史消息（OneBot v11 get_msg）。非正
-// message_id 在本地直接拒绝，不发请求。标准响应只承诺 sender.user_id，
+// GetMessage 按 message_id 读取一条历史消息（OneBot v11 get_msg）。零
+// message_id 在本地直接拒绝，不发请求；SnowLuma 的负数 ID 是有效只读引用。
+// 标准响应只承诺 sender.user_id，
 // 因此有效发送者从顶层 user_id 或 sender.user_id 归一化取得；两个非零值
 // 冲突、message_id 与请求不一致、对象为空或损坏都作为查询失败。
 func (c *Client) GetMessage(ctx context.Context, messageID int64) (sdk.MessageRecord, error) {
-	if messageID <= 0 {
-		return sdk.MessageRecord{}, fmt.Errorf("get_msg requires a positive message_id")
+	if messageID == 0 {
+		return sdk.MessageRecord{}, fmt.Errorf("get_msg requires a non-zero message_id")
 	}
 	data, _, err := c.call(ctx, "get_msg", messageIDParams{MessageID: messageID})
 	if err != nil {
@@ -261,4 +276,38 @@ func describeMemberListDecodeError(err error) error {
 		return fmt.Errorf("decode get_group_member_list response: field %q has the wrong type", typeErr.Field)
 	}
 	return fmt.Errorf("decode get_group_member_list response: malformed payload")
+}
+
+// GetGroupInfo 查询一个群的名称与成员数（OneBot v11 get_group_info）。
+// 非正群号在本地拒绝、不发请求；响应必须是对象且回显与请求一致的
+// group_id，null/数组/错群都算查询失败。任何错误文案都不回显群名。
+func (c *Client) GetGroupInfo(ctx context.Context, groupID int64) (sdk.GroupInfo, error) {
+	if groupID <= 0 {
+		return sdk.GroupInfo{}, fmt.Errorf("get_group_info requires a positive group_id")
+	}
+	data, _, err := c.call(ctx, "get_group_info", groupInfoParams{GroupID: groupID})
+	if err != nil {
+		return sdk.GroupInfo{}, err
+	}
+	raw := bytes.TrimSpace(data)
+	if len(raw) == 0 {
+		return sdk.GroupInfo{}, fmt.Errorf("get_group_info response has no data")
+	}
+	if raw[0] != '{' {
+		return sdk.GroupInfo{}, fmt.Errorf("get_group_info requires an object response (got %s)", jsonShape(raw))
+	}
+	var response groupInfoResponse
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return sdk.GroupInfo{}, fmt.Errorf("decode get_group_info response: %w", err)
+	}
+	if response.GroupID != groupID {
+		// A mismatched echo would poison the caller's per-group cache.
+		return sdk.GroupInfo{}, fmt.Errorf("get_group_info returned a different group_id")
+	}
+	return sdk.GroupInfo{
+		GroupID:        response.GroupID,
+		GroupName:      response.GroupName,
+		MemberCount:    response.MemberCount,
+		MaxMemberCount: response.MaxMemberCount,
+	}, nil
 }

@@ -192,9 +192,9 @@ Go 正则使用 RE2；JS `$` 允许末尾换行命中的差异本轮未改变（
 
 ## 9. 真实浏览器证据
 
-- 请求文件：`F:\Work\音无\verification-logs\deer-render-requests-20261116-batch3.json`（74,555 B，12 例，由真实处理器导出；`TestCaptureDeerRenderRequests` 维护）。
-- 输出：`F:\Work\音无\verification-logs\deer-cards-20261116-batch3\`（12 张 deer PNG + 10 张 logier PNG）。
-- 浏览器：本机 Edge `C:\Program Files (x86)\Microsoft\EdgeCore\157.0.4341.46\msedge.exe`；`700` CSS px、`DeviceScaleFactor 2`、`network_idle`、`#ready`。
+- 请求文件：`[workspace]\音无\verification-logs\deer-render-requests-20261116-batch3.json`（74,555 B，12 例，由真实处理器导出；`TestCaptureDeerRenderRequests` 维护）。
+- 输出：`[workspace]\音无\verification-logs\deer-cards-20261116-batch3\`（12 张 deer PNG + 10 张 logier PNG）。
+- 浏览器：本机 Edge `[program-files] (x86)\Microsoft\EdgeCore\157.0.4341.46\msedge.exe`；`700` CSS px、`DeviceScaleFactor 2`、`network_idle`、`#ready`。
 - 纯 deer 12 例：18.68s PASS，22/22 子测试（含 logier 10 例）全部 PASS，无 skipped；整体包测试 18.793s，exit=0。
 - 既有 8 张 deer 卡尺寸/字节与上一轮一致（normal 262,489；four-week 209,476；leap 242,636；six-week 267,310；long-name 270,072；board-normal 187,564；board-reverse 190,415；board-over-20 316,598）。
 - 新增 4 张：`deer-friends-normal` 700×302 CSS / 1400×604 PNG / 164,807 B；`deer-friends-over-20-long-name` 700×1130 / 1400×2260 / 261,252 B；`deer-help-success` 700×782 / 1400×1564 / 265,285 B；`deer-help-long-name` 700×782 / 1400×1564 / 274,739 B。均小于 8 MiB。

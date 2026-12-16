@@ -15,6 +15,9 @@ import (
 const (
 	deerMonthVersion = 1
 	deerMonthLayout  = "2006-01"
+	// deerCASAttempts bounds the compare-and-swap retries for one month key; the
+	// per-key lock only removes same-process contention.
+	deerCASAttempts = 16
 	// deerDayLimit is the largest day number any month can contain. The per
 	// month check below is stricter (28-31), this bound only rejects values that
 	// cannot belong to any month before a time.Parse is attempted.
@@ -34,6 +37,9 @@ var (
 	// checked before any write and are reported with different text.
 	errDeerOverflow    = errors.New("deer month total overflow")
 	errDeerDayOverflow = errors.New("deer day count overflow")
+	// errDeerConflict reports that every compare-and-swap attempt lost. Callers
+	// surface it as "store unavailable" rather than silently dropping the change.
+	errDeerConflict = errors.New("deer month record update conflict")
 	// errDeerHelpUnauthorized means the target has not granted this sender.
 	// It is distinct from a failed read so the reply never suggests a retry can
 	// turn an absent grant into a successful help.
@@ -81,22 +87,24 @@ func deerDaysInMonth(month string) (int, error) {
 	return time.Date(parsed.Year(), parsed.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day(), nil
 }
 
-// deerLoadMonth returns the record, whether the storage key existed, and an
-// error. A missing key is an empty month with found=false; a corrupt value is
-// found=true plus errDeerCorrupt so callers can refuse to write.
-func deerLoadMonth(ctx context.Context, store sdk.KVStore, key, month string) (deerMonthRecord, bool, error) {
+// deerLoadMonth returns the record, the raw bytes a compare-and-swap must
+// expect, whether the storage key existed, and an error. A missing key is an
+// empty month with found=false and raw=nil; a corrupt value is found=true with
+// its raw bytes and errDeerCorrupt so callers can refuse to write without
+// losing the compare operand (AGENTS.md §2).
+func deerLoadMonth(ctx context.Context, store sdk.KVStore, key, month string) (deerMonthRecord, []byte, bool, error) {
 	raw, err := store.Get(ctx, key)
 	if errors.Is(err, sdk.ErrKeyNotFound) {
-		return deerEmptyMonth(month), false, nil
+		return deerEmptyMonth(month), nil, false, nil
 	}
 	if err != nil {
-		return deerMonthRecord{}, false, fmt.Errorf("%w: %v", errDeerStore, err)
+		return deerMonthRecord{}, nil, false, fmt.Errorf("%w: %v", errDeerStore, err)
 	}
 	record, err := deerParseMonth(raw, month)
 	if err != nil {
-		return deerMonthRecord{}, true, err
+		return deerMonthRecord{}, raw, true, err
 	}
-	return record, true, nil
+	return record, raw, true, nil
 }
 
 // deerParseMonth validates the exact wire shape before any write can happen.
@@ -176,16 +184,27 @@ func deerParseMonth(raw []byte, month string) (deerMonthRecord, error) {
 	return record, nil
 }
 
-func deerSaveMonth(ctx context.Context, store sdk.KVStore, key string, record deerMonthRecord) error {
+// deerEncodeMonth normalizes the record into its canonical wire form. Every
+// write is a compare-and-swap on the bytes read in the same attempt, so the
+// encoding must be deterministic.
+func deerEncodeMonth(record deerMonthRecord) ([]byte, error) {
 	record.Version = deerMonthVersion
 	raw, err := json.Marshal(record)
 	if err != nil {
-		return fmt.Errorf("%w: %v", errDeerStore, err)
+		return nil, fmt.Errorf("%w: %v", errDeerStore, err)
 	}
-	if err := store.Set(ctx, key, raw, 0); err != nil {
-		return fmt.Errorf("%w: %v", errDeerStore, err)
+	return raw, nil
+}
+
+// deerStoreMonth compares the freshly encoded record against the bytes read in
+// this attempt and reports whether it landed. A false result is a normal race
+// the caller retries, never a storage failure.
+func deerStoreMonth(ctx context.Context, store sdk.KVStore, key string, rawOld, rawNew []byte) (bool, error) {
+	swapped, err := store.CompareAndSwap(ctx, key, rawOld, rawNew, 0)
+	if err != nil {
+		return false, fmt.Errorf("%w: %v", errDeerStore, err)
 	}
-	return nil
+	return swapped, nil
 }
 
 // deerEnsureUser returns the member's day map and whether the member was newly
@@ -301,23 +320,33 @@ func (p *deerPlugin) mutateToday(ctx context.Context, c *sdk.Context, now deerNo
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
-	if err != nil {
-		return deerMutationResult{}, err
+	for attempt := 0; attempt < deerCASAttempts; attempt++ {
+		record, raw, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		days, _ := deerEnsureUser(&record, c.Event.UserID)
+		current := days[deerDayKey(now.Today)]
+		if current == math.MaxInt64 {
+			return deerMutationResult{}, errDeerDayOverflow
+		}
+		if err := deerCheckAddWithinMonth(days, current, current+1); err != nil {
+			return deerMutationResult{}, err
+		}
+		days[deerDayKey(now.Today)] = current + 1
+		encoded, err := deerEncodeMonth(record)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		swapped, err := deerStoreMonth(ctx, c.Store, key, raw, encoded)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		if swapped {
+			return deerMutationResult{Record: record, Status: fmt.Sprintf("今天第 %d 次", current+1), Today: now.Today}, nil
+		}
 	}
-	days, _ := deerEnsureUser(&record, c.Event.UserID)
-	current := days[deerDayKey(now.Today)]
-	if current == math.MaxInt64 {
-		return deerMutationResult{}, errDeerDayOverflow
-	}
-	if err := deerCheckAddWithinMonth(days, current, current+1); err != nil {
-		return deerMutationResult{}, err
-	}
-	days[deerDayKey(now.Today)] = current + 1
-	if err := deerSaveMonth(ctx, c.Store, key, record); err != nil {
-		return deerMutationResult{}, err
-	}
-	return deerMutationResult{Record: record, Status: fmt.Sprintf("今天第 %d 次", current+1), Today: now.Today}, nil
+	return deerMutationResult{}, errDeerConflict
 }
 
 // mutateMakeup only fills an empty day. It never reduces an existing positive
@@ -329,27 +358,37 @@ func (p *deerPlugin) mutateMakeup(ctx context.Context, c *sdk.Context, day int, 
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
-	if err != nil {
-		return deerMutationResult{}, err
+	for attempt := 0; attempt < deerCASAttempts; attempt++ {
+		record, raw, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		days, _ := deerEnsureUser(&record, c.Event.UserID)
+		current := days[deerDayKey(day)]
+		if current > 0 {
+			return deerMutationResult{
+				Record: record,
+				Status: fmt.Sprintf("%d 日已有 %d 次，保持不变", day, current),
+				Today:  now.Today,
+			}, nil
+		}
+		if err := deerCheckAddWithinMonth(days, current, 1); err != nil {
+			return deerMutationResult{}, err
+		}
+		days[deerDayKey(day)] = 1
+		encoded, err := deerEncodeMonth(record)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		swapped, err := deerStoreMonth(ctx, c.Store, key, raw, encoded)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		if swapped {
+			return deerMutationResult{Record: record, Status: fmt.Sprintf("补签 %d 日成功", day), Today: now.Today}, nil
+		}
 	}
-	days, _ := deerEnsureUser(&record, c.Event.UserID)
-	current := days[deerDayKey(day)]
-	if current > 0 {
-		return deerMutationResult{
-			Record: record,
-			Status: fmt.Sprintf("%d 日已有 %d 次，保持不变", day, current),
-			Today:  now.Today,
-		}, nil
-	}
-	if err := deerCheckAddWithinMonth(days, current, 1); err != nil {
-		return deerMutationResult{}, err
-	}
-	days[deerDayKey(day)] = 1
-	if err := deerSaveMonth(ctx, c.Store, key, record); err != nil {
-		return deerMutationResult{}, err
-	}
-	return deerMutationResult{Record: record, Status: fmt.Sprintf("补签 %d 日成功", day), Today: now.Today}, nil
+	return deerMutationResult{}, errDeerConflict
 }
 
 // mutateHelpLocked increments the target's count for today. The caller must
@@ -362,23 +401,33 @@ func (p *deerPlugin) mutateHelpLocked(ctx context.Context, c *sdk.Context, targe
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
-	if err != nil {
-		return deerMutationResult{}, err
+	for attempt := 0; attempt < deerCASAttempts; attempt++ {
+		record, raw, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		days, _ := deerEnsureUser(&record, targetID)
+		current := days[deerDayKey(now.Today)]
+		if current == math.MaxInt64 {
+			return deerMutationResult{}, errDeerDayOverflow
+		}
+		if err := deerCheckAddWithinMonth(days, current, current+1); err != nil {
+			return deerMutationResult{}, err
+		}
+		days[deerDayKey(now.Today)] = current + 1
+		encoded, err := deerEncodeMonth(record)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		swapped, err := deerStoreMonth(ctx, c.Store, key, raw, encoded)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		if swapped {
+			return deerMutationResult{Record: record, Status: fmt.Sprintf("今天第 %d 次", current+1), Today: now.Today}, nil
+		}
 	}
-	days, _ := deerEnsureUser(&record, targetID)
-	current := days[deerDayKey(now.Today)]
-	if current == math.MaxInt64 {
-		return deerMutationResult{}, errDeerDayOverflow
-	}
-	if err := deerCheckAddWithinMonth(days, current, current+1); err != nil {
-		return deerMutationResult{}, err
-	}
-	days[deerDayKey(now.Today)] = current + 1
-	if err := deerSaveMonth(ctx, c.Store, key, record); err != nil {
-		return deerMutationResult{}, err
-	}
-	return deerMutationResult{Record: record, Status: fmt.Sprintf("今天第 %d 次", current+1), Today: now.Today}, nil
+	return deerMutationResult{}, errDeerConflict
 }
 
 // mutateWithdraw decrements today (floor zero) or clears a past day. It never
@@ -389,42 +438,57 @@ func (p *deerPlugin) mutateWithdraw(ctx context.Context, c *sdk.Context, day int
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
-	if err != nil {
-		return deerMutationResult{}, err
-	}
-	days, created := deerEnsureUser(&record, c.Event.UserID)
-
-	if !explicit || day == now.Today {
-		current := days[deerDayKey(now.Today)]
-		if current > 0 {
-			current--
-			days[deerDayKey(now.Today)] = current
-			if err := deerSaveMonth(ctx, c.Store, key, record); err != nil {
-				return deerMutationResult{}, err
-			}
-			return deerMutationResult{Record: record, Status: fmt.Sprintf("今天减为 %d 次", current), Today: now.Today}, nil
-		}
-		if created {
-			if err := deerSaveMonth(ctx, c.Store, key, record); err != nil {
-				return deerMutationResult{}, err
-			}
-		}
-		return deerMutationResult{Record: record, Status: "今天已经是 0 次", Today: now.Today}, nil
-	}
-
-	current := days[deerDayKey(day)]
-	if current > 0 {
-		days[deerDayKey(day)] = 0
-		if err := deerSaveMonth(ctx, c.Store, key, record); err != nil {
+	for attempt := 0; attempt < deerCASAttempts; attempt++ {
+		record, raw, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
+		if err != nil {
 			return deerMutationResult{}, err
 		}
-		return deerMutationResult{Record: record, Status: fmt.Sprintf("%d 日已清零", day), Today: now.Today}, nil
-	}
-	if created {
-		if err := deerSaveMonth(ctx, c.Store, key, record); err != nil {
+		days, created := deerEnsureUser(&record, c.Event.UserID)
+
+		status := ""
+		write := false
+		if !explicit || day == now.Today {
+			current := days[deerDayKey(now.Today)]
+			if current > 0 {
+				current--
+				days[deerDayKey(now.Today)] = current
+				status = fmt.Sprintf("今天减为 %d 次", current)
+				write = true
+			} else if created {
+				// A newly created member is persisted even at zero so the record
+				// exists for the leaderboard.
+				status = "今天已经是 0 次"
+				write = true
+			} else {
+				return deerMutationResult{Record: record, Status: "今天已经是 0 次", Today: now.Today}, nil
+			}
+		} else {
+			current := days[deerDayKey(day)]
+			if current > 0 {
+				days[deerDayKey(day)] = 0
+				status = fmt.Sprintf("%d 日已清零", day)
+				write = true
+			} else if created {
+				status = fmt.Sprintf("%d 日已经是 0 次", day)
+				write = true
+			} else {
+				return deerMutationResult{Record: record, Status: fmt.Sprintf("%d 日已经是 0 次", day), Today: now.Today}, nil
+			}
+		}
+		if !write {
+			return deerMutationResult{Record: record, Status: status, Today: now.Today}, nil
+		}
+		encoded, err := deerEncodeMonth(record)
+		if err != nil {
 			return deerMutationResult{}, err
 		}
+		swapped, err := deerStoreMonth(ctx, c.Store, key, raw, encoded)
+		if err != nil {
+			return deerMutationResult{}, err
+		}
+		if swapped {
+			return deerMutationResult{Record: record, Status: status, Today: now.Today}, nil
+		}
 	}
-	return deerMutationResult{Record: record, Status: fmt.Sprintf("%d 日已经是 0 次", day), Today: now.Today}, nil
+	return deerMutationResult{}, errDeerConflict
 }

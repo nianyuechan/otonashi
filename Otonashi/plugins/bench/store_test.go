@@ -81,7 +81,7 @@ func storeEvent(messageType string, groupID, userID int64, text string) *sdk.Con
 			Message:     []sdk.Segment{{Type: "text", Data: map[string]any{"text": text}}},
 		},
 		Runtime: sdk.RuntimeContext{
-			AccountID:   2081344177,
+			AccountID:   200001,
 			UserID:      int64(userID),
 			GroupID:     int64(groupID),
 			MessageType: messageType,
@@ -138,11 +138,11 @@ func TestStorePluginWritesPerUserSession(t *testing.T) {
 	if len(keys) != 2 {
 		t.Fatalf("expected 2 isolated keys (per group+user), got %d: %v", len(keys), keys)
 	}
-	value := string(store.data["bench:a:2081344177:t:group:g:20001:u:10001"])
+	value := string(store.data["bench:a:200001:t:group:g:20001:u:10001"])
 	if value != "bench 2" {
 		t.Fatalf("same-user value = %q, want overwritten \"bench 2\"", value)
 	}
-	value = string(store.data["bench:a:2081344177:t:group:g:20002:u:10002"])
+	value = string(store.data["bench:a:200001:t:group:g:20002:u:10002"])
 	if value != "bench 3" {
 		t.Fatalf("other-user value = %q, want \"bench 3\"", value)
 	}
@@ -186,7 +186,7 @@ func TestStorePluginGroupKeyFallsBackToSender(t *testing.T) {
 			Sender:      sdk.SenderInfo{UserID: 10001},
 		},
 		Runtime: sdk.RuntimeContext{
-			AccountID:   2081344177,
+			AccountID:   200001,
 			MessageType: "group",
 			GroupID:     20001,
 		},
@@ -196,7 +196,7 @@ func TestStorePluginGroupKeyFallsBackToSender(t *testing.T) {
 		t.Fatalf("group write failed: %v", err)
 	}
 	store := ctx.Store.(*stubStore)
-	if _, ok := store.data["bench:a:2081344177:t:group:g:20001:u:10001"]; !ok {
+	if _, ok := store.data["bench:a:200001:t:group:g:20001:u:10001"]; !ok {
 		keys := make([]string, 0, len(store.data))
 		for key := range store.data {
 			keys = append(keys, key)

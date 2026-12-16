@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$RoundDirectory = 'F:\Work\音无\verification-logs\e2e-perf-20261118\rounds',
-    [string]$OutDirectory = 'F:\Work\音无\verification-logs\e2e-perf-20261118',
+    [string]$RoundDirectory = '',
+    [string]$OutDirectory = '',
     [string]$SummaryName = 'summary-corrected',
     [int]$RendererPages = 2,
     [string[]]$NormalFiles = @('edge-r1-normal.json', 'edge-r4-normal.json'),
@@ -10,6 +10,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $RoundDirectory -or -not $OutDirectory) {
+    $workspace = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    if (-not $RoundDirectory) { $RoundDirectory = Join-Path $workspace 'verification-logs\e2e-perf-20261118\rounds' }
+    if (-not $OutDirectory) { $OutDirectory = Join-Path $workspace 'verification-logs\e2e-perf-20261118' }
+}
 New-Item -ItemType Directory -Force -Path $OutDirectory | Out-Null
 
 # Median/p95 are computed the same way as the Go harness. The previous script

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "speech.streak_30",
+    "name": "三十日传说",
+    "desc": "连续三十天在群里说话",
+    "tier": "epic",
+    "condition": { "type": "daily_streak", "value": 30 }
+  },
+  {
+    "id": "speech.total_10000",
+    "name": "万句神话",
+    "desc": "本群累计发言达到 10000 条",
+    "tier": "epic",
+    "condition": { "type": "total_count", "value": 10000 }
+  },
+  {
+    "id": "speech.greeting_30",
+    "name": "早八斗士",
+    "desc": "累计 30 次在清晨打招呼",
+    "tier": "epic",
+    "condition": { "type": "text_contains_times", "times": 30, "text": ["早安", "早上好", "早呀"] }
+  }
+]

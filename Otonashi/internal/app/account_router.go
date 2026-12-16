@@ -61,6 +61,11 @@ type accountRouter struct {
 	// reverse accepts protocol-side initiated websockets. It is nil unless
 	// onebot.reverse_ws.enabled is true.
 	reverse *onebotv11.ReverseServer
+	// archived accumulates the monotonic counters of clients that have been
+	// removed from r.clients (for example reverse connections that ended).
+	// Connected is never archived: it only reflects live clients in Stats().
+	// Guarded by r.mu.
+	archived onebotv11.Stats
 }
 
 var (
@@ -158,11 +163,23 @@ func (r *accountRouter) removeClient(client *onebotv11.Client) {
 }
 
 func (r *accountRouter) removeClientLocked(client *onebotv11.Client) {
+	removed := false
 	for i, candidate := range r.clients {
 		if candidate == client {
 			r.clients = append(r.clients[:i], r.clients[i+1:]...)
+			removed = true
 			break
 		}
+	}
+	if removed {
+		// Archive the monotonic counters exactly once, only when the client was
+		// actually present in the active list. Duplicate cleanup calls (for
+		// example addReverseClient replacing an offline predecessor followed by
+		// the old handler's deferred removeClient) must not double-count.
+		stats := client.Stats()
+		r.archived.ConnectTotal += stats.ConnectTotal
+		r.archived.DisconnectTotal += stats.DisconnectTotal
+		r.archived.MalformedEventsTotal += stats.MalformedEventsTotal
 	}
 	delete(r.expected, client)
 	for _, route := range r.routes {
@@ -402,6 +419,18 @@ func (r *accountRouter) GetGroupMemberList(ctx context.Context, groupID int64) (
 	return r.GetGroupMemberListForAccount(ctx, 0, groupID)
 }
 
+func (r *accountRouter) GetGroupInfo(ctx context.Context, groupID int64) (sdk.GroupInfo, error) {
+	return r.GetGroupInfoForAccount(ctx, 0, groupID)
+}
+
+func (r *accountRouter) GetGroupInfoForAccount(ctx context.Context, accountID int64, groupID int64) (sdk.GroupInfo, error) {
+	client, err := r.route(accountID)
+	if err != nil {
+		return sdk.GroupInfo{}, err
+	}
+	return client.GetGroupInfo(ctx, groupID)
+}
+
 func (r *accountRouter) GetGroupMemberListForAccount(ctx context.Context, accountID int64, groupID int64) ([]sdk.GroupMemberInfo, error) {
 	client, err := r.route(accountID)
 	if err != nil {
@@ -457,8 +486,16 @@ func (r *accountRouter) AccountStatuses() []accountStatus {
 func (r *accountRouter) Stats() onebotv11.Stats {
 	r.mu.RLock()
 	clients := append([]*onebotv11.Client(nil), r.clients...)
+	archived := r.archived
 	r.mu.RUnlock()
-	var aggregate onebotv11.Stats
+	// Start from the counters of clients that were already removed (with
+	// Connected=false) so disconnect/reconnect cycles stay monotonic and never
+	// dip while a client moves from the active list to the archive.
+	aggregate := onebotv11.Stats{
+		ConnectTotal:         archived.ConnectTotal,
+		DisconnectTotal:      archived.DisconnectTotal,
+		MalformedEventsTotal: archived.MalformedEventsTotal,
+	}
 	for _, client := range clients {
 		stats := client.Stats()
 		aggregate.Connected = aggregate.Connected || stats.Connected
@@ -473,35 +510,51 @@ func (r *accountRouter) Stats() onebotv11.Stats {
 // observe the same context cancellation. This is the protocol-intake stage of
 // App.Run: no dispatcher drain or plugin stop begins until every connection has
 // stopped receiving events.
+//
+// Forward Client.Run reconnects forever until its context ends; ReverseServer.Run
+// returns immediately on a fatal listen/serve error. All runners share a child
+// context: the first runner that returns while the caller's context is still
+// live (an error, a recovered panic, or an unexpected early nil) cancels the
+// siblings and is reported, so a dead reverse listener or a panicked client
+// cannot stay hidden behind still-reconnecting forward clients.
 func (r *accountRouter) Run(ctx context.Context) error {
 	r.mu.RLock()
 	clients := append([]*onebotv11.Client(nil), r.clients...)
 	reverse := r.reverse
 	r.mu.RUnlock()
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	var wg sync.WaitGroup
 	runs := len(clients)
 	if reverse != nil {
 		runs++
 	}
 	errCh := make(chan error, runs)
+	watch := func(name string, run func(context.Context) error) {
+		defer wg.Done()
+		err := safeRun(func() error { return run(runCtx) }, r.logger)
+		if runCtx.Err() != nil {
+			// Normal stop: the caller cancelled, or a sibling already reported
+			// the fault that ended the shared context.
+			return
+		}
+		if err != nil {
+			errCh <- fmt.Errorf("%s: %w", name, err)
+		} else {
+			errCh <- fmt.Errorf("%s exited unexpectedly", name)
+		}
+		cancel()
+	}
 	for _, client := range clients {
 		client := client
 		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := safeRun(func() error { return client.Run(ctx) }); err != nil && ctx.Err() == nil {
-				errCh <- err
-			}
-		}()
+		go watch("onebot client", func(ctx context.Context) error { return client.Run(ctx) })
 	}
 	if reverse != nil {
 		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := safeRun(func() error { return reverse.Run(ctx) }); err != nil && ctx.Err() == nil {
-				errCh <- err
-			}
-		}()
+		go watch("reverse websocket", func(ctx context.Context) error { return reverse.Run(ctx) })
 	}
 	wg.Wait()
 	close(errCh)

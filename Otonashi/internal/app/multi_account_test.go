@@ -199,7 +199,7 @@ func TestMultiAccountOutboundAndQueriesRouteBySelfID(t *testing.T) {
 	defer second.close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = t.TempDir() + "/plugins.sqlite"
+	cfg.Storage.Path = sqliteTempDir(t) + "/plugins.sqlite"
 	cfg.Debug.Enabled = false
 	cfg.OneBot.URL = first.wsURL()
 	cfg.OneBot.AccessToken = "multi-account-token"
@@ -208,6 +208,7 @@ func TestMultiAccountOutboundAndQueriesRouteBySelfID(t *testing.T) {
 		{SelfID: 10002, URL: second.wsURL(), AccessToken: "multi-account-token"},
 	}
 	cfg.OneBot.DefaultAccount = 10001
+	withOfflineMemes(t, &cfg)
 	application, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

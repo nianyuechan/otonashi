@@ -14,7 +14,19 @@ import (
 // OneBot v11 implementations disagree on the wire type of reply.data.id:
 // strings like "12345", JSON numbers decoded as float64, and ints all occur.
 // The helper accepts them without forcing a plugin to hand-parse map values.
+// 这个仅接受正数的入口保留给撤回等破坏性操作。
 func ReplyTargetID(evt *Event) (int64, bool) {
+	return replyTargetSegmentID(evt, true)
+}
+
+// ReplyTargetMessageID 提取只读查询使用的非零有符号引用消息 ID。
+// SnowLuma 的消息 ID 是有符号哈希，因此负数在这里是有效引用；破坏性操作
+// 仍使用会拒绝负数的 ReplyTargetID。
+func ReplyTargetMessageID(evt *Event) (int64, bool) {
+	return replyTargetSegmentID(evt, false)
+}
+
+func replyTargetSegmentID(evt *Event, positiveOnly bool) (int64, bool) {
 	if evt == nil {
 		return 0, false
 	}
@@ -22,52 +34,60 @@ func ReplyTargetID(evt *Event) (int64, bool) {
 		if segment.Type != "reply" {
 			continue
 		}
-		return positiveSegmentID(segment.Data["id"])
+		return segmentID(segment.Data["id"], positiveOnly)
 	}
 	return 0, false
 }
 
-func positiveSegmentID(value any) (int64, bool) {
+func segmentID(value any, positiveOnly bool) (int64, bool) {
+	valid := func(id int64) bool {
+		if positiveOnly {
+			return id > 0
+		}
+		return id != 0
+	}
 	switch typed := value.(type) {
 	case string:
 		id, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
-		if err != nil || id <= 0 {
+		if err != nil || !valid(id) {
 			return 0, false
 		}
 		return id, true
 	case int:
-		if typed <= 0 {
+		id := int64(typed)
+		if !valid(id) {
 			return 0, false
 		}
-		return int64(typed), true
+		return id, true
 	case int64:
-		if typed <= 0 {
+		if !valid(typed) {
 			return 0, false
 		}
 		return typed, true
 	case int32:
-		if typed <= 0 {
+		id := int64(typed)
+		if !valid(id) {
 			return 0, false
 		}
-		return int64(typed), true
+		return id, true
 	case uint64:
 		if typed == 0 || typed > math.MaxInt64 {
 			return 0, false
 		}
 		return int64(typed), true
 	case float64:
-		if typed <= 0 || math.IsNaN(typed) || math.IsInf(typed, 0) || typed != math.Trunc(typed) {
+		if (positiveOnly && typed <= 0) || typed == 0 || math.IsNaN(typed) || math.IsInf(typed, 0) || typed != math.Trunc(typed) {
 			return 0, false
 		}
-		// float64 cannot represent MaxInt64 exactly; anything at or above 2^63
-		// would overflow the int64 conversion.
-		if typed >= float64(1<<63) {
+		// float64 cannot represent MaxInt64 exactly; values outside the int64
+		// interval would overflow the conversion.
+		if typed >= float64(1<<63) || typed < -float64(1<<63) {
 			return 0, false
 		}
 		return int64(typed), true
 	case json.Number:
 		id, ok := exactDecimalInt64(string(typed))
-		if !ok || id <= 0 {
+		if !ok || !valid(id) {
 			return 0, false
 		}
 		return id, true

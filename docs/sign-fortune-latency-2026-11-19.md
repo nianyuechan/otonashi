@@ -91,7 +91,7 @@
 
 ## 证据与复现
 
-- 证据目录：`F:\Work\音无\verification-logs\otonashi-sign-fortune-latency-20261119\`
+- 证据目录：`[workspace]\音无\verification-logs\otonashi-sign-fortune-latency-20261119\`
   - `rounds\det-*.json`：12 轮正式 A/B 原始报告；`rounds\base-*.json`：首轮随机卡片的初步定位（不用于 A/B 结论）。
   - `logs\<label>\`：harness 与渲染器 stdout/stderr（含 renderstage 阶段行）。
   - `png\`：代表 PNG，按内容寻址硬链接去重；`pixel\`：解码像素对比；`analysis-det.json`：汇总与对照计算；`tools\`：运行脚本、候选补丁、探针源码、分析脚本。

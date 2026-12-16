@@ -59,6 +59,10 @@ func main() {
 	cancelStart()
 
 	var webpageService *renderer.WebpageService
+	// webpageRenderer stays a true nil interface unless the pool really started,
+	// so the handler's own nil check sees "disabled" instead of a typed-nil
+	// pointer that only the Inspect receiver guard can catch.
+	var webpageRenderer httpapi.WebpageRenderer
 	if cfg.AllowWebpage {
 		ports, err := cfg.WebpagePorts()
 		if err != nil {
@@ -85,6 +89,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer func() { _ = webpageService.Close() }()
+		webpageRenderer = webpageService
 		logger.Info("webpage inspection pool started", "concurrency", cfg.WebpageConcurrency, "queue_size", cfg.WebpageQueueSize, "upstream_proxy_enabled", upstreamProxy != nil)
 	}
 
@@ -96,7 +101,8 @@ func main() {
 			AuthToken:  cfg.AuthToken,
 			Logger:     logger,
 			Registry:   registry,
-			Webpage:    webpageService,
+			Webpage:    webpageRenderer,
+			FileRoot:   cfg.FileRoot,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -122,7 +128,7 @@ func main() {
 	shutdownErr := server.Shutdown(shutdownCtx)
 	var webpageCloseErr error
 	if webpageService != nil {
-		webpageCloseErr = webpageService.Close()
+		webpageCloseErr = webpageService.CloseContext(shutdownCtx)
 	}
 	closeErr := service.Close(shutdownCtx)
 	if shutdownErr != nil || closeErr != nil || webpageCloseErr != nil || (serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed)) {

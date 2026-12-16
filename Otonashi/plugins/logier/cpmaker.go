@@ -44,11 +44,16 @@ const (
 
 	cpFirstStatus = "今日新配对"
 	cpReuseStatus = "今天已经配过了"
+
+	// cpCASAttempts bounds the compare-and-swap retries. A lost swap is a normal
+	// race; the loop exists so a busy key cannot livelock forever.
+	cpCASAttempts = 16
 )
 
 var (
 	errCPNoCandidates = errors.New("logier.cpmaker: no eligible group members")
 	errCPMemberQuery  = errors.New("logier.cpmaker: group member query failed")
+	errCPConflict     = errors.New("logier.cpmaker: record update conflict")
 )
 
 // CPMakerOptions injects the clock and randomness. Zero values use time.Now and
@@ -148,14 +153,16 @@ func (p *cpMakerPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result,
 }
 
 // apply protects the complete read-check-sample-write transition with one
-// per-key lock. A valid same-day record is reused without querying the group
-// member list; the original queried the member map before checking the date.
+// per-key lock for same-process contention, and the write itself is a
+// compare-and-swap on the raw value read in this attempt. A valid same-day
+// record is reused without querying the group member list; the original queried
+// the member map before checking the date (AGENTS.md §2).
 func (p *cpMakerPlugin) apply(ctx context.Context, c *sdk.Context, today string) (cpCardData, error) {
 	key := cpKey(c.Runtime.AccountID, c.Event.GroupID, c.Event.UserID)
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, found, err := p.loadRecord(ctx, c.Store, key)
+	record, raw, found, err := p.loadRecord(ctx, c.Store, key)
 	if err != nil {
 		return cpCardData{}, err
 	}
@@ -177,10 +184,31 @@ func (p *cpMakerPlugin) apply(ctx context.Context, c *sdk.Context, today string)
 		PartnerID:   candidate.ID,
 		PartnerName: candidate.Name,
 	}
-	if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
+	encoded, err := json.Marshal(record)
+	if err != nil {
 		return cpCardData{}, err
 	}
-	return cpCardDataOf(c.Event, today, record, false), nil
+	for attempt := 0; attempt < cpCASAttempts; attempt++ {
+		swapped, err := c.Store.CompareAndSwap(ctx, key, raw, encoded, 0)
+		if err != nil {
+			return cpCardData{}, err
+		}
+		if swapped {
+			return cpCardDataOf(c.Event, today, record, false), nil
+		}
+		// Somebody else wrote in between. Re-read: a concurrent process may have
+		// stored today's valid record already, in which case it is reused instead
+		// of overwriting it with a second draw.
+		latest, latestRaw, latestFound, err := p.loadRecord(ctx, c.Store, key)
+		if err != nil {
+			return cpCardData{}, err
+		}
+		if latestFound && latest.Date == today && validCPRecord(latest) {
+			return cpCardDataOf(c.Event, today, latest, true), nil
+		}
+		raw = latestRaw
+	}
+	return cpCardData{}, errCPConflict
 }
 
 func (p *cpMakerPlugin) listMembers(ctx context.Context, c *sdk.Context) ([]sdk.GroupMemberInfo, error) {
@@ -193,32 +221,26 @@ func (p *cpMakerPlugin) listMembers(ctx context.Context, c *sdk.Context) ([]sdk.
 
 // loadRecord treats an absent key or a record with an unknown version/schema as
 // "no usable record", so a corrupt value is replaced by the next successful
-// draw instead of blocking today's command forever. Storage read errors are
-// returned and never treated as an empty record.
-func (p *cpMakerPlugin) loadRecord(ctx context.Context, store sdk.KVStore, key string) (cpRecord, bool, error) {
+// draw instead of blocking today's command forever. The raw bytes are returned
+// separately: a missing key must be compared as nil ("must be absent"), while a
+// corrupt or stale value must be compared byte-for-byte, otherwise the real
+// store would reject every swap (AGENTS.md §2).
+func (p *cpMakerPlugin) loadRecord(ctx context.Context, store sdk.KVStore, key string) (cpRecord, []byte, bool, error) {
 	raw, err := store.Get(ctx, key)
 	if errors.Is(err, sdk.ErrKeyNotFound) {
-		return cpRecord{}, false, nil
+		return cpRecord{}, nil, false, nil
 	}
 	if err != nil {
-		return cpRecord{}, false, err
+		return cpRecord{}, nil, false, err
 	}
 	var record cpRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
-		return cpRecord{}, false, nil
+		return cpRecord{}, raw, false, nil
 	}
 	if record.Version != cpRecordVer {
-		return cpRecord{}, false, nil
+		return cpRecord{}, raw, false, nil
 	}
-	return record, true, nil
-}
-
-func (p *cpMakerPlugin) saveRecord(ctx context.Context, store sdk.KVStore, key string, record cpRecord) error {
-	raw, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return store.Set(ctx, key, raw, 0)
+	return record, raw, true, nil
 }
 
 func validCPRecord(record cpRecord) bool {

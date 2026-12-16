@@ -1,0 +1,13 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
+/* theme */
+h1{font-size:26px;margin:14px 0 12px}h1 span{font-size:19px;margin-left:20px;color:var(--accent-ink)}
+.board{display:grid;grid-template-columns:repeat(16,38px);grid-auto-rows:38px;justify-content:center;background:#e3eee7;padding:7px;border:1px solid var(--line);border-radius:16px}
+b,i{display:grid;place-items:center;font:600 15px system-ui;color:#56776c}
+i{background:linear-gradient(#8cae9e,#8cae9e) center/1px 100% no-repeat,linear-gradient(#8cae9e,#8cae9e) center/100% 1px no-repeat}
+i:after{content:"";height:31px;width:31px;border-radius:50%}.black:after{background:radial-gradient(circle at 30% 22%,#52676b,#172933 70%)}.white:after{background:#fff;border:1px solid #96a7aa;box-shadow:0 2px 3px #47685c30}.last:after{outline:3px solid #dd8053}
+footer{margin-top:16px;font-size:16px;color:var(--muted);text-align:center}
+</style><body><main id="ready" class="card"><article class="paper">
+<header class="card-header"><div class="source-badge"><span class="dot"></span>OTONASHI · 音无</div><div class="pill">第 {{.Moves}} 手　{{.Last}}</div></header>
+<h1>五子棋<span>{{.Status}}</span></h1>
+<div class="board">{{range .Grid}}{{if or (eq . "empty") (eq . "black") (eq . "white") (eq . "white last") (eq . "black last")}}<i class="{{.}}"></i>{{else}}<b>{{.}}</b>{{end}}{{end}}</div>
+<footer>{{.Hint}}</footer></article></main></body></html>

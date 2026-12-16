@@ -112,7 +112,7 @@ func TestExtractSequence(t *testing.T) {
 
 // TestRespondAnswersActions 验证动作应答负载与回复配对。
 func TestRespondAnswersActions(t *testing.T) {
-	cfg := Config{SelfID: 2081344177, UserID: 10001, GroupID: 20001, Workload: WorkloadReply}
+	cfg := Config{SelfID: 200001, UserID: 10001, GroupID: 20001, Workload: WorkloadReply}
 	session := newSession(cfg, nil, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})))
 
 	// 预置一条已推送的可配对事件。
@@ -160,7 +160,7 @@ func TestRespondAnswersActions(t *testing.T) {
 
 // TestRespondCoversOldInitSequence 验证旧版 connect() 初始化动作的应答形状。
 func TestRespondCoversOldInitSequence(t *testing.T) {
-	cfg := Config{SelfID: 2081344177, UserID: 10001, GroupID: 20001, Workload: WorkloadReply}
+	cfg := Config{SelfID: 200001, UserID: 10001, GroupID: 20001, Workload: WorkloadReply}
 	session := newSession(cfg, nil, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})))
 
 	actions := []struct {
@@ -503,7 +503,7 @@ func TestGeneratorRenderWorkload(t *testing.T) {
 // TestRespondCountsTextReplies 验证非序号文本回复计数与样本采集；可配对序号
 // 回复不计入。
 func TestRespondCountsTextReplies(t *testing.T) {
-	cfg := Config{SelfID: 2081344177, UserID: 10001, GroupID: 20001, Workload: WorkloadReply}
+	cfg := Config{SelfID: 200001, UserID: 10001, GroupID: 20001, Workload: WorkloadReply}
 	session := newSession(cfg, nil, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})))
 
 	fallback := incomingAction{

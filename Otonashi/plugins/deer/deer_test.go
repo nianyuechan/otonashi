@@ -2,6 +2,7 @@ package deer_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,20 +19,26 @@ import (
 	pluginmanager "github.com/nianyuechan/otonashi/Otonashi/internal/plugin"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/storage"
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/deer"
 )
 
 type deerCaptureSender struct {
-	mu       sync.Mutex
-	outgoing []message.Outgoing
+	mu        sync.Mutex
+	outgoing  []message.Outgoing
+	messageID int64
 }
 
 func (s *deerCaptureSender) SendMessage(_ context.Context, outgoing message.Outgoing) (message.Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.outgoing = append(s.outgoing, outgoing)
-	return message.Result{MessageID: int64(len(s.outgoing))}, nil
+	messageID := int64(len(s.outgoing))
+	if s.messageID != 0 {
+		messageID = s.messageID
+	}
+	return message.Result{MessageID: messageID}, nil
 }
 
 func (s *deerCaptureSender) DeleteMessage(context.Context, int64) error { return nil }
@@ -148,6 +155,22 @@ func newDeerHarnessWithMemory(t *testing.T, clock *deerClock, renderer sdk.Rende
 	if clock == nil {
 		clock = newDeerClock(time.Date(2026, 11, 16, 10, 0, 0, 0, time.Local))
 	}
+	harness := newDeerHarnessWithMemoryOptions(t, deer.Options{Now: clock.Now}, renderer, query, stores, defaults, memory)
+	harness.clock = clock
+	return harness
+}
+
+func newDeerHarnessWithOptions(t *testing.T, options deer.Options, renderer sdk.Renderer, query sdk.Querier) *deerHarness {
+	t.Helper()
+	return newDeerHarnessWithMemoryOptions(t, options, renderer, query, nil, nil, storage.NewMemory())
+}
+
+func newDeerHarnessWithMemoryOptions(t *testing.T, options deer.Options, renderer sdk.Renderer, query sdk.Querier, stores pluginmanager.StoreProvider, defaults map[string]any, memory *storage.Memory) *deerHarness {
+	t.Helper()
+	clock := newDeerClock(time.Date(2026, 11, 16, 10, 0, 0, 0, time.Local))
+	if options.Now == nil {
+		options.Now = clock.Now
+	}
 	if renderer == nil {
 		renderer = &deerFakeRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
 	}
@@ -167,7 +190,7 @@ func newDeerHarnessWithMemory(t *testing.T, clock *deerClock, renderer sdk.Rende
 		Render:  renderer,
 		Config:  registry,
 	})
-	if err := manager.Register(deer.New(deer.Options{Now: clock.Now})); err != nil {
+	if err := manager.Register(deer.New(options)); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Start(context.Background()); err != nil {
@@ -273,6 +296,138 @@ func deerMatch(pattern *regexp.Regexp, html string) string {
 		return ""
 	}
 	return match[len(match)-1]
+}
+
+const deerTestBackgroundURI = "data:image/png;base64,QUJD"
+
+func TestDeerCardsUseInjectedBackgroundAndStoreSignedOrigins(t *testing.T) {
+	original := []byte("original-deer-background")
+	tests := []struct {
+		name  string
+		query sdk.Querier
+		seed  func(*deerHarness)
+		event *event.Event
+	}{
+		{
+			name: "calendar",
+			seed: func(h *deerHarness) {
+				h.seedMonth(10, "2026-11", `{"version":1,"month":"2026-11","users":{"20":{"days":{"16":2}}}}`)
+			},
+			event: deerGroupEvent(10, 100, 20, "看鹿"),
+		},
+		{
+			name:  "friends",
+			query: &deerFakeQuerier{members: []sdk.GroupMemberInfo{{UserID: 20, Card: "名片20"}, {UserID: 21, Card: "名片21"}}},
+			seed: func(h *deerHarness) {
+				h.seedFriends(10, 20, `{"version":1,"owner":20,"trusted":[21]}`)
+			},
+			event: deerGroupEvent(10, 100, 20, "我的鹿友"),
+		},
+		{
+			name:  "board",
+			query: &deerFakeQuerier{members: []sdk.GroupMemberInfo{{UserID: 20, Card: "名片20"}}},
+			seed: func(h *deerHarness) {
+				h.seedMonth(10, "2026-11", `{"version":1,"month":"2026-11","users":{"20":{"days":{"16":2}}}}`)
+			},
+			event: deerGroupEvent(10, 100, 20, "鹿榜"),
+		},
+	}
+	for index, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var requests []deer.BackgroundImageRequest
+			harness := newDeerHarnessWithOptions(t, deer.Options{
+				BackgroundImageWithOrigin: func(_ context.Context, request deer.BackgroundImageRequest) deer.BackgroundImage {
+					requests = append(requests, request)
+					return deer.BackgroundImage{URI: deerTestBackgroundURI, Original: original, OriginalMIME: "image/png"}
+				},
+			}, nil, test.query)
+			test.seed(harness)
+			messageID := int64(-800 - index)
+			harness.sender.messageID = messageID
+			harness.send(test.event)
+
+			if len(requests) != 1 {
+				t.Fatalf("background requests = %d, want 1", len(requests))
+			}
+			request := requests[0]
+			if request.AccountID != 10 || request.GroupID != 100 || request.UserID != 20 || request.Store == nil {
+				t.Fatalf("background request = %+v", request)
+			}
+			renderRequest := harness.renderer.last()
+			for _, want := range []string{`url("` + deerTestBackgroundURI + `")`, "backdrop-filter:blur(2px) saturate(1.10)", "OTONASHI · 音无"} {
+				if !strings.Contains(renderRequest.HTML, want) {
+					t.Fatalf("card HTML misses %q", want)
+				}
+			}
+			if renderRequest.Options.Width != 700 || renderRequest.Options.DeviceScaleFactor != 2 ||
+				renderRequest.Options.WaitUntil != sdk.WaitDocumentStable || renderRequest.Options.WaitSelector != "#ready" ||
+				!renderRequest.Options.OmitBackground {
+				t.Fatalf("render options = %+v", renderRequest.Options)
+			}
+			encoded, err := harness.store.Scope(deer.PluginID).Get(context.Background(), pluginkit.OriginMessageKey(10, messageID))
+			if err != nil {
+				t.Fatalf("signed origin receipt missing: %v", err)
+			}
+			var receipt pluginkit.OriginMessageRecord
+			if err := json.Unmarshal(encoded, &receipt); err != nil || receipt.Kind != deer.PluginID || receipt.Empty {
+				t.Fatalf("origin receipt = %+v, err=%v", receipt, err)
+			}
+
+			if index == 0 {
+				originEvent := deerGroupEvent(10, 100, 20, " #查看原图")
+				originEvent.MessageID = 90001
+				originEvent.Message = append([]message.Segment{message.Reply(messageID)}, originEvent.Message...)
+				harness.send(originEvent)
+				outgoing := mustLast(t, harness)
+				if len(outgoing.Message) != 2 || outgoing.Message[1].Type != "image" {
+					t.Fatalf("origin reply = %+v", outgoing)
+				}
+				wantFile := "base64://" + base64.StdEncoding.EncodeToString(original)
+				if got := outgoing.Message[1].Data["file"]; got != wantFile {
+					t.Fatalf("origin image = %v, want %q", got, wantFile)
+				}
+			}
+		})
+	}
+}
+
+func TestDeerGradientFallbackStillRepliesAndStoresEmptyOrigin(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		background func(context.Context, deer.BackgroundImageRequest) deer.BackgroundImage
+	}{
+		{name: "no_callback"},
+		{name: "empty_image", background: func(context.Context, deer.BackgroundImageRequest) deer.BackgroundImage {
+			return deer.BackgroundImage{}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newDeerHarnessWithOptions(t, deer.Options{BackgroundImageWithOrigin: test.background}, nil, nil)
+			harness.sender.messageID = -777
+			harness.send(deerGroupEvent(10, 100, 20, "鹿"))
+			request := harness.renderer.last()
+			for _, want := range []string{`class="backdrop fallback"`, "#1B1F3B", "#2F3464", "OTONASHI · 音无"} {
+				if !strings.Contains(request.HTML, want) {
+					t.Fatalf("gradient card misses %q", want)
+				}
+			}
+			if strings.Contains(request.HTML, `url("data:image/`) {
+				t.Fatal("empty provider produced an illustration URL")
+			}
+			outgoing := mustLast(t, harness)
+			if len(outgoing.Message) != 2 || outgoing.Message[1].Type != "image" {
+				t.Fatalf("gradient fallback did not send the rendered card: %+v", outgoing)
+			}
+			encoded, err := harness.store.Scope(deer.PluginID).Get(context.Background(), pluginkit.OriginMessageKey(10, -777))
+			if err != nil {
+				t.Fatalf("empty origin receipt missing: %v", err)
+			}
+			var receipt pluginkit.OriginMessageRecord
+			if err := json.Unmarshal(encoded, &receipt); err != nil || !receipt.Empty {
+				t.Fatalf("empty origin receipt = %+v, err=%v", receipt, err)
+			}
+		})
+	}
 }
 
 func TestDeerTodayAccumulatesAndRendersCalendar(t *testing.T) {

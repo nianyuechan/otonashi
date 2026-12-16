@@ -206,11 +206,11 @@ func readOriginRecord(t *testing.T, store *originTestStore, key string) originMe
 	return record
 }
 
-func TestOriginFortuneRoundTripReturnsOriginal(t *testing.T) {
+func TestOriginFortuneRoundTripReturnsOriginalForNegativeMessageID(t *testing.T) {
 	raw := illustrationPNG(t, 240, 120, color.RGBA{R: 30, G: 110, B: 180, A: 255})
 	cardImage := illustrationPNG(t, 20, 30, color.RGBA{R: 240, G: 210, B: 120, A: 255})
 	store := newOriginTestStore()
-	sender := &originTestSender{}
+	sender := &originTestSender{nextID: -2}
 	renderer := originTestRenderer{data: cardImage}
 	plugin := NewFortune(FortuneOptions{}).(*fortunePlugin)
 
@@ -227,7 +227,7 @@ func TestOriginFortuneRoundTripReturnsOriginal(t *testing.T) {
 		t.Fatalf("card replies = %d, want 1", sender.count())
 	}
 
-	messageKey := originMessageKey(42, 1)
+	messageKey := originMessageKey(42, -1)
 	record := readOriginRecord(t, store, messageKey)
 	if record.Kind != "fortune" || record.GroupID != 100 || record.UserID != 20 {
 		t.Fatalf("record scope = %+v", record)
@@ -249,7 +249,7 @@ func TestOriginFortuneRoundTripReturnsOriginal(t *testing.T) {
 		t.Fatalf("image TTL = %v, want %v", ttl, originImageTTL)
 	}
 
-	replyContext := originReplyContext(42, 100, 20, 1, store, sender, renderer)
+	replyContext := originReplyContext(42, 100, 20, -1, store, sender, renderer)
 	result, err := plugin.handleOrigin(context.Background(), replyContext)
 	if err != nil {
 		t.Fatal(err)
@@ -269,11 +269,11 @@ func TestOriginFortuneRoundTripReturnsOriginal(t *testing.T) {
 	}
 }
 
-func TestOriginSignRoundTripReturnsOriginal(t *testing.T) {
+func TestOriginSignRoundTripReturnsOriginalForNegativeMessageID(t *testing.T) {
 	raw := illustrationPNG(t, 360, 180, color.RGBA{R: 190, G: 90, B: 130, A: 255})
 	cardImage := illustrationPNG(t, 20, 30, color.RGBA{R: 200, G: 230, B: 190, A: 255})
 	store := newOriginTestStore()
-	sender := &originTestSender{}
+	sender := &originTestSender{nextID: -2}
 	renderer := originTestRenderer{data: cardImage}
 	plugin := NewSign(SignOptions{}).(*signPlugin)
 
@@ -287,12 +287,12 @@ func TestOriginSignRoundTripReturnsOriginal(t *testing.T) {
 	if _, err := plugin.replyCard(context.Background(), cardContext, data); err != nil {
 		t.Fatal(err)
 	}
-	record := readOriginRecord(t, store, originMessageKey(43, 1))
+	record := readOriginRecord(t, store, originMessageKey(43, -1))
 	if record.Kind != "sign" || record.GroupID != 101 || record.UserID != 21 || record.SHA256 != illustrationKey(raw) {
 		t.Fatalf("sign record = %+v", record)
 	}
 
-	replyContext := originReplyContext(43, 101, 21, 1, store, sender, renderer)
+	replyContext := originReplyContext(43, 101, 21, -1, store, sender, renderer)
 	result, err := plugin.handleOrigin(context.Background(), replyContext)
 	if err != nil {
 		t.Fatal(err)
@@ -437,6 +437,16 @@ func TestOriginCommandYieldsOnlyToLaterOwner(t *testing.T) {
 	}
 	if got := originReplyText(t, sender.last()); got != originMissingText {
 		t.Fatalf("sign tail text = %q, want missing", got)
+	}
+}
+
+func TestOriginDoesNotStoreZeroMessageID(t *testing.T) {
+	store := newOriginTestStore()
+	raw := illustrationPNG(t, 80, 40, color.RGBA{R: 120, G: 60, B: 30, A: 255})
+	c := originTestContext(42, 100, 20, 0, store, nil, nil)
+	storeCardOrigin(context.Background(), c, "fortune", 0, CardPoster{Original: raw, OriginalMIME: "image/png"})
+	if keys := store.keys(); len(keys) != 0 {
+		t.Fatalf("zero message id stored %d origin keys, want none", len(keys))
 	}
 }
 

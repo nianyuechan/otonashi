@@ -24,6 +24,9 @@ const (
 	// right choice for self-contained cards whose assets are inline data URIs;
 	// network_idle remains the default for pages that fetch over the network.
 	WaitDocumentStable   = "document_stable"
+	ImageFormatPNG       = "png"
+	ImageFormatJPEG      = "jpeg"
+	DefaultJPEGQuality   = 90
 	defaultTimeoutMS     = 10000
 	defaultWidth         = 800
 	defaultHeight        = 600
@@ -32,8 +35,16 @@ const (
 )
 
 type Request struct {
-	HTML    string  `json:"html"`
-	Options Options `json:"options"`
+	HTML string `json:"html"`
+	// FilePath optionally renders a local HTML file through file:// instead of
+	// inlining HTML. It is honoured only when the service was started with an
+	// explicit -render-file-root allowlist directory; the handler rejects every
+	// other path, so this never becomes arbitrary local-file read access.
+	FilePath string `json:"file_path,omitempty"`
+	// FileRoot is the handler-populated allowlist root used to validate file://
+	// subresources. It is never accepted from the wire.
+	FileRoot string  `json:"-"`
+	Options  Options `json:"options"`
 }
 
 type Options struct {
@@ -44,6 +55,9 @@ type Options struct {
 	WaitUntil         string  `json:"wait_until,omitempty"`
 	WaitSelector      string  `json:"wait_selector,omitempty"`
 	OmitBackground    bool    `json:"omit_background,omitempty"`
+	CaptureSelector   string  `json:"capture_selector,omitempty"`
+	ImageFormat       string  `json:"image_format,omitempty"`
+	ImageQuality      int     `json:"image_quality,omitempty"`
 }
 
 type Error struct {
@@ -76,7 +90,7 @@ type Readiness struct {
 }
 
 func (r *Request) Validate(maxTimeout time.Duration) *Error {
-	if strings.TrimSpace(r.HTML) == "" {
+	if r.FilePath == "" && strings.TrimSpace(r.HTML) == "" {
 		return invalid("html must not be empty")
 	}
 	if r.Options.Width < 0 || r.Options.Width > maxViewportSide {
@@ -118,6 +132,23 @@ func (r *Request) Validate(maxTimeout time.Duration) *Error {
 	}
 	if len(r.Options.WaitSelector) > 2048 {
 		return invalid("wait_selector must not exceed 2048 bytes")
+	}
+	if len(r.Options.CaptureSelector) > 2048 {
+		return invalid("capture_selector must not exceed 2048 bytes")
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Options.ImageFormat)) {
+	case "":
+		r.Options.ImageFormat = ImageFormatPNG
+	case ImageFormatPNG, ImageFormatJPEG:
+		r.Options.ImageFormat = strings.ToLower(strings.TrimSpace(r.Options.ImageFormat))
+	default:
+		return invalid("image_format must be png or jpeg")
+	}
+	if r.Options.ImageQuality < 0 || r.Options.ImageQuality > 100 {
+		return invalid("image_quality must be between 0 and 100")
+	}
+	if r.Options.ImageFormat == ImageFormatJPEG && r.Options.ImageQuality == 0 {
+		r.Options.ImageQuality = DefaultJPEGQuality
 	}
 	return nil
 }

@@ -3,11 +3,20 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
+	"time"
 
 	"github.com/nianyuechan/otonashi/Otonashi/internal/event"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
+
+// slowStageThreshold is the per-stage elapsed time that earns a warning. A
+// timed-out event otherwise reports only its total cost, never the stage that
+// spent it, so attribution requires per-stage timing.
+const slowStageThreshold = 2 * time.Second
+
+var eventDispatchSequence atomic.Uint64
 
 type eventPlugin struct {
 	plugin *registeredPlugin
@@ -21,6 +30,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 	if evt == nil {
 		return nil
 	}
+	dispatchID := eventDispatchSequence.Add(1)
 	m.mu.RLock()
 	run := m.run
 	if run == nil || !run.ready || run.stopping || run.ctx.Err() != nil {
@@ -61,10 +71,12 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			m.withPlugin(ctx, run, p, evt, permissions, settings, func(ctx context.Context, c *sdk.Context) {
+			m.withPlugin(ctx, run, p, evt, permissions, settings, dispatchID, func(ctx context.Context, c *sdk.Context) {
 				session := c.Session.(scopedSession)
 				if continuation := p.run.sessions.take(session.key); continuation != nil {
+					started := time.Now()
 					result, err := callHandler(continuation, ctx, c)
+					m.observeStage(evt, p.plugin.descriptor.ID, "session", started)
 					record(p, "session", err)
 					m.recordTrigger(evt, p.plugin.descriptor.ID, p.plugin.descriptor.ID+".session", err, result == sdk.Stop)
 					skipped[p.run] = err == nil && result == sdk.Stop
@@ -80,8 +92,10 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 			continue
 		}
 		decision := sdk.AcceptNextPlugin
-		m.withPlugin(ctx, run, p, evt, permissions, settings, func(ctx context.Context, c *sdk.Context) {
+		m.withPlugin(ctx, run, p, evt, permissions, settings, dispatchID, func(ctx context.Context, c *sdk.Context) {
+			started := time.Now()
 			result, err := callAccept(p.plugin.accept, ctx, c)
+			m.observeStage(evt, p.plugin.descriptor.ID, "accept", started)
 			record(p, "accept", err)
 			if err == nil && ctx.Err() == nil {
 				decision = result
@@ -106,7 +120,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 			continue
 		}
 		denied := false
-		m.withPlugin(ctx, run, p, evt, permissions, settings, func(ctx context.Context, c *sdk.Context) {
+		m.withPlugin(ctx, run, p, evt, permissions, settings, dispatchID, func(ctx context.Context, c *sdk.Context) {
 			for _, rule := range p.plugin.rules {
 				if ctx.Err() != nil {
 					return
@@ -129,7 +143,9 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 					m.recordOutcome(evt, p.plugin.descriptor.ID, rule.rule.ID, TriggerOutcomeCooldown)
 					continue
 				}
+				started := time.Now()
 				result, err := callHandler(rule.handle, ctx, c)
+				m.observeStage(evt, p.plugin.descriptor.ID, "rule "+rule.rule.ID, started)
 				record(p, "rule "+rule.rule.ID, err)
 				m.recordTrigger(evt, p.plugin.descriptor.ID, rule.rule.ID, err, result == sdk.Stop)
 				if result == sdk.Stop {
@@ -145,7 +161,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 	return firstErr
 }
 
-func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin, evt *event.Event, permissions sdk.Permissions, settings *pluginconfig.Snapshot, fn func(context.Context, *sdk.Context)) {
+func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin, evt *event.Event, permissions sdk.Permissions, settings *pluginconfig.Snapshot, dispatchID uint64, fn func(context.Context, *sdk.Context)) {
 	m.mu.RLock()
 	pr := p.run
 	if m.run != run || run.stopping || p.plugin.run != pr || !pr.ready || pr.stopping || pr.ctx.Err() != nil {
@@ -166,8 +182,16 @@ func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin
 		return
 	}
 	publicEvent := toSDKEvent(evt)
+	runtime := runtimeContext(evt)
+	runtime.DispatchID = dispatchID
+	// The event computes permissions once and every plugin shares them. The
+	// master slice inside is not shareable: clone it per plugin so an in-place
+	// edit cannot leak into other plugins or later rules (ADR 0029).
+	pluginPermissions := permissions
+	pluginPermissions.Masters = make([]int64, len(permissions.Masters))
+	copy(pluginPermissions.Masters, permissions.Masters)
 	pluginCtx := &sdk.Context{
-		Event: publicEvent, Runtime: runtimeContext(evt), Permissions: permissions,
+		Event: publicEvent, Runtime: runtime, Permissions: pluginPermissions,
 		Sender: m.senderFor(pr, p.plugin, evt.SelfID), Commands: m.commandArbiterFor(p.plugin),
 		Query:   m.querierFor(pr, p.plugin, evt.SelfID),
 		Render:  m.rendererFor(pr, p.plugin),
@@ -179,6 +203,25 @@ func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin
 		pluginCtx.Store = m.storeFor(p.plugin.descriptor.ID, pr)
 	}
 	fn(ctx, pluginCtx)
+}
+
+// observeStage logs one handler stage that ran unusually long. Only ids and
+// timings are recorded: message bodies, tokens and peer addresses stay out.
+func (m *Manager) observeStage(evt *event.Event, pluginID, stage string, started time.Time) {
+	elapsed := time.Since(started)
+	if elapsed < slowStageThreshold {
+		return
+	}
+	postType := ""
+	if evt != nil {
+		postType = evt.PostType
+	}
+	m.logger.Warn("slow plugin stage",
+		"plugin", pluginID,
+		"stage", stage,
+		"elapsed_ms", elapsed.Milliseconds(),
+		"post_type", postType,
+	)
 }
 
 // recordTrigger classifies one handler outcome: an error is a failure, and only

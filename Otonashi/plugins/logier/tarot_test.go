@@ -84,7 +84,10 @@ func TestTarotSingleOnlyMatchesTheLegacyCommand(t *testing.T) {
 	renderer := &fakePluginRenderer{image: tarotFakePNG}
 	manager, _ := newTarotManager(t, sender, nil, renderer, logier.TarotOptions{Rand: tarotSequenceRand(0)})
 
-	valid := []string{"塔罗", "#塔罗", "塔罗牌", "#塔罗牌", "塔罗牌 今天运势", "#塔罗工作", "#塔罗 工作", "塔罗牌 "}
+	// Leading/trailing whitespace is normalized by the dispatcher, which is what
+	// makes "@某人 塔罗" work in a real group; the raw regex still needs the
+	// exact form, so the helpful cases below are event-level only (2026-12-14).
+	valid := []string{"塔罗", "#塔罗", "塔罗牌", "#塔罗牌", "塔罗牌 今天运势", "#塔罗工作", "#塔罗 工作", "塔罗牌 ", " 塔罗", "塔罗\n", "塔罗牌\n"}
 	for _, text := range valid {
 		before := len(sender.snapshot())
 		if err := manager.HandleEvent(context.Background(), cpGroupEvent(10, 100, 20, text)); err != nil {
@@ -95,7 +98,7 @@ func TestTarotSingleOnlyMatchesTheLegacyCommand(t *testing.T) {
 		}
 	}
 
-	invalid := []string{"我塔罗", "Tarot", "##塔罗", " 塔罗", "塔罗\n", "塔罗牌\n", "算卦"}
+	invalid := []string{"我塔罗", "Tarot", "##塔罗", "算卦"}
 	for _, text := range invalid {
 		before := len(sender.snapshot())
 		if err := manager.HandleEvent(context.Background(), cpGroupEvent(10, 100, 20, text)); err != nil {
@@ -122,6 +125,9 @@ func TestTarotThreeAndRainbowCommandsMatchTheLegacyRules(t *testing.T) {
 	}{
 		{"占卜", 3}, {"#占卜", 3}, {"占卜 工作", 3},
 		{"彩虹塔罗牌", 1}, {"#彩虹塔罗牌", 1}, {"彩虹塔罗牌 工作", 1},
+		{" 占卜", 3}, {" 彩虹塔罗牌", 1},
+		// Trailing whitespace is normalised with the same trim.
+		{"占卜\n", 3}, {"彩虹塔罗牌\n", 1},
 	}
 	for _, test := range valid {
 		before := len(sender.snapshot())
@@ -133,7 +139,7 @@ func TestTarotThreeAndRainbowCommandsMatchTheLegacyRules(t *testing.T) {
 		}
 	}
 
-	invalid := []string{"我占卜", "##占卜", " 占卜", "占卜\n", "彩虹塔罗", "##彩虹塔罗牌", " 彩虹塔罗牌", "彩虹塔罗牌\n"}
+	invalid := []string{"我占卜", "##占卜", "彩虹塔罗", "##彩虹塔罗牌"}
 	for _, text := range invalid {
 		before := len(sender.snapshot())
 		if err := manager.HandleEvent(context.Background(), cpGroupEvent(10, 100, 20, text)); err != nil {

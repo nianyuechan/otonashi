@@ -1,10 +1,10 @@
 package renderer
 
-// This test measures the real DOM geometry of every captured help card in a
-// real Edge window. PNG dimensions prove the screenshot was taken at the right
-// size; they say nothing about whether the groups, notice and footer overlap.
-// The assertions here fail on a layout regression instead of relying on a
-// visual review alone.
+// This test measures the real DOM geometry of every captured help/menu card in
+// a real Edge window. PNG dimensions prove the screenshot was taken at the right
+// size; they say nothing about whether the glass layers, rows and footer line up
+// or whether the height model under-reserved space. The assertions here fail on
+// a layout regression instead of relying on a visual review alone.
 
 import (
 	"context"
@@ -33,26 +33,23 @@ type helpPageGeometry struct {
 	Name                 string     `json:"name"`
 	ViewportWidth        float64    `json:"viewportWidth"`
 	ViewportHeight       float64    `json:"viewportHeight"`
-	Card                 helpRect   `json:"card"`
-	Content              helpRect   `json:"content"`
-	Hero                 helpRect   `json:"hero"`
-	Panel                helpRect   `json:"panel"`
+	Backdrop             helpRect   `json:"backdrop"`
+	Container            helpRect   `json:"container"`
+	Header               helpRect   `json:"header"`
+	Stats                []helpRect `json:"stats"`
 	Groups               []helpRect `json:"groups"`
 	Rows                 []helpRect `json:"rows"`
 	MainRows             []helpRect `json:"mainRows"`
-	MainTitleGap         float64    `json:"mainTitleGap"`
 	Icons                []helpRect `json:"icons"`
 	TitleGaps            []float64  `json:"titleGaps"`
-	Notice               helpRect   `json:"notice"`
+	Usage                helpRect   `json:"usage"`
 	Footer               helpRect   `json:"footer"`
-	CardScrollHeight     float64    `json:"cardScrollHeight"`
-	CardClientHeight     float64    `json:"cardClientHeight"`
-	ContentScrollHeight  float64    `json:"contentScrollHeight"`
-	ContentClientHeight  float64    `json:"contentClientHeight"`
+	ContainerScrollH     float64    `json:"containerScrollHeight"`
+	ContainerClientH     float64    `json:"containerClientHeight"`
+	DocumentScrollHeight float64    `json:"documentScrollHeight"`
 	DocumentScrollWidth  float64    `json:"documentScrollWidth"`
 	HorizontalOverflow   bool       `json:"horizontalOverflow"`
 	ClippedTextElements  []string   `json:"clippedTextElements"`
-	UnclampedTextOverrun []string   `json:"unclampedTextOverrun"`
 }
 
 func TestHelpCardGeometry(t *testing.T) {
@@ -95,7 +92,7 @@ func TestHelpCardGeometry(t *testing.T) {
 		if width <= 0 || height <= 0 {
 			t.Fatalf("%s viewport = %dx%d", testCase.Name, width, height)
 		}
-		// The 700 px A2 help card embeds several data-URI images and is larger than
+		// The 700 px poster embeds several data-URI images and is larger than
 		// Chromium's data: URL limit, so navigate a local file instead. All assets
 		// remain embedded in the HTML; the page needs no network access.
 		casePath := filepath.Join(tempDir, fmt.Sprintf("help-%02d.html", index))
@@ -134,46 +131,69 @@ func TestHelpCardGeometry(t *testing.T) {
 
 func assertHelpGeometry(t *testing.T, geometry helpPageGeometry) {
 	t.Helper()
-	if geometry.Card.Top < -0.5 || geometry.Card.Bottom > geometry.ViewportHeight+0.5 {
-		t.Errorf("%s: card spans %.2f..%.2f outside the %.2f px screenshot",
-			geometry.Name, geometry.Card.Top, geometry.Card.Bottom, geometry.ViewportHeight)
+	// The rounded picture layer is the 700x(viewport-48) poster canvas at 24,24.
+	if dimensionDiff(geometry.Backdrop.Left, 24) > 0.5 || dimensionDiff(geometry.Backdrop.Top, 24) > 0.5 {
+		t.Errorf("%s: backdrop offset = %.2f,%.2f, want 24,24",
+			geometry.Name, geometry.Backdrop.Left, geometry.Backdrop.Top)
 	}
-	if geometry.CardScrollHeight > geometry.CardClientHeight+1 {
-		t.Errorf("%s: card content overflows the card by %.2f px", geometry.Name,
-			geometry.CardScrollHeight-geometry.CardClientHeight)
+	if dimensionDiff(geometry.Backdrop.Width, geometry.ViewportWidth-48) > 1 {
+		t.Errorf("%s: backdrop width = %.2f, want %.2f", geometry.Name,
+			geometry.Backdrop.Width, geometry.ViewportWidth-48)
 	}
-	if geometry.ContentScrollHeight > geometry.ContentClientHeight+1 {
-		t.Errorf("%s: content overflows its box by %.2f px", geometry.Name,
-			geometry.ContentScrollHeight-geometry.ContentClientHeight)
+	if dimensionDiff(geometry.Backdrop.Bottom, geometry.ViewportHeight-24) > 0.5 {
+		t.Errorf("%s: backdrop bottom = %.2f, want %.2f", geometry.Name,
+			geometry.Backdrop.Bottom, geometry.ViewportHeight-24)
 	}
-	if geometry.Hero.Height != 0 {
-		t.Errorf("%s: retired illustration banner height = %.2f, want 0", geometry.Name, geometry.Hero.Height)
+	// The glass sheet must sit inside the screenshot: an underestimated height
+	// model would grow it past the viewport and clip the footer.
+	if geometry.Container.Top < 23.5 || geometry.Container.Top > 24.5 {
+		t.Errorf("%s: container top = %.2f, want 24", geometry.Name, geometry.Container.Top)
 	}
-	if geometry.Card.Top < 23.5 || geometry.Card.Top > 24.5 || geometry.Card.Left < 23.5 || geometry.Card.Left > 24.5 {
-		t.Errorf("%s: card outer offset = %.2f,%.2f, want 24,24", geometry.Name, geometry.Card.Left, geometry.Card.Top)
+	if geometry.Container.Height > geometry.ViewportHeight-48+0.5 {
+		t.Errorf("%s: container height = %.2f exceeds the %.2f px poster canvas",
+			geometry.Name, geometry.Container.Height, geometry.ViewportHeight-48)
 	}
-	if geometry.Panel.Top < geometry.Card.Top+24.5 || geometry.Panel.Top > geometry.Card.Top+25.5 {
-		t.Errorf("%s: panel top %.2f does not meet card content top %.2f", geometry.Name, geometry.Panel.Top, geometry.Card.Top+25)
+	if geometry.ContainerScrollH > geometry.ContainerClientH+1 {
+		t.Errorf("%s: container content overflows by %.2f px", geometry.Name,
+			geometry.ContainerScrollH-geometry.ContainerClientH)
+	}
+	if geometry.DocumentScrollHeight > geometry.ViewportHeight+1 {
+		t.Errorf("%s: document scrollHeight = %.2f exceeds viewport %.2f",
+			geometry.Name, geometry.DocumentScrollHeight, geometry.ViewportHeight)
+	}
+	if geometry.HorizontalOverflow || geometry.DocumentScrollWidth > geometry.ViewportWidth+0.5 {
+		t.Errorf("%s: horizontal overflow, document scrollWidth=%.2f viewport width=%.2f",
+			geometry.Name, geometry.DocumentScrollWidth, geometry.ViewportWidth)
+	}
+	// The header, stat strip, rows and footer share one 12 px content grid.
+	if geometry.Header.Left < geometry.Container.Left+23.5 || geometry.Header.Right > geometry.Container.Right-23.5 {
+		t.Errorf("%s: header spans %.2f..%.2f outside the container grid %.2f..%.2f", geometry.Name,
+			geometry.Header.Left, geometry.Header.Right, geometry.Container.Left+24, geometry.Container.Right-24)
+	}
+	if len(geometry.Stats) != 3 {
+		t.Errorf("%s: stat tiles = %d, want 3", geometry.Name, len(geometry.Stats))
+	}
+	for index, stat := range geometry.Stats {
+		if stat.Height < 68 || stat.Height > 70 {
+			t.Errorf("%s: stat %d height = %.2f, want 69", geometry.Name, index+1, stat.Height)
+		}
+		if dimensionDiff(stat.Left, geometry.Header.Left) > 0.5 && index == 0 {
+			t.Errorf("%s: first stat left %.2f does not align with header %.2f",
+				geometry.Name, stat.Left, geometry.Header.Left)
+		}
 	}
 	for index, row := range geometry.Rows {
 		if row.Height < 51.5 || row.Height > 52.5 {
 			t.Errorf("%s: command row %d height = %.2f, want 52", geometry.Name, index+1, row.Height)
 		}
+		if row.Left < geometry.Container.Left+23.5 || row.Right > geometry.Container.Right-23.5 {
+			t.Errorf("%s: command row %d spans %.2f..%.2f outside the content grid", geometry.Name,
+				index+1, row.Left, row.Right)
+		}
 	}
 	for index, row := range geometry.MainRows {
-		if row.Height < 49.5 || row.Height > 50.5 {
-			t.Errorf("%s: main plugin row %d height = %.2f, want 50", geometry.Name, index+1, row.Height)
-		}
-	}
-	if len(geometry.MainRows) > 0 {
-		if geometry.Card.Height < 326.5 || geometry.Card.Height > 327.5 {
-			t.Errorf("%s: main card height = %.2f, want 327", geometry.Name, geometry.Card.Height)
-		}
-		if geometry.Card.Width < 651.5 || geometry.Card.Width > 652.5 {
-			t.Errorf("%s: main card width = %.2f, want 652", geometry.Name, geometry.Card.Width)
-		}
-		if geometry.MainTitleGap < 9.5 || geometry.MainTitleGap > 10.5 {
-			t.Errorf("%s: main section title gap = %.2f, want 10", geometry.Name, geometry.MainTitleGap)
+		if row.Height < 51.5 || row.Height > 52.5 {
+			t.Errorf("%s: main entry %d height = %.2f, want 52", geometry.Name, index+1, row.Height)
 		}
 	}
 	for index, icon := range geometry.Icons {
@@ -183,110 +203,98 @@ func assertHelpGeometry(t *testing.T, geometry helpPageGeometry) {
 	}
 	for index, gap := range geometry.TitleGaps {
 		if gap < 9.5 || gap > 10.5 {
-			t.Errorf("%s: group %d title-to-row gap = %.2f, want 10", geometry.Name, index+1, gap)
+			t.Errorf("%s: section %d title-to-row gap = %.2f, want 10", geometry.Name, index+1, gap)
 		}
 	}
 	for index := 1; index < len(geometry.Groups); index++ {
 		if geometry.Groups[index-1].Bottom > geometry.Groups[index].Top+0.5 {
-			t.Errorf("%s: group %d overlaps group %d by %.2f px", geometry.Name, index,
+			t.Errorf("%s: section %d overlaps section %d by %.2f px", geometry.Name, index,
 				index+1, geometry.Groups[index-1].Bottom-geometry.Groups[index].Top)
 		}
 	}
-	if len(geometry.Groups) == 0 {
-		// The empty card has no groups; the notice must still precede the footer.
-	} else {
-		last := geometry.Groups[len(geometry.Groups)-1]
-		if last.Bottom > geometry.Notice.Top+0.5 {
-			t.Errorf("%s: last group overlaps the notice by %.2f px", geometry.Name, last.Bottom-geometry.Notice.Top)
-		}
-		if last.Bottom > geometry.Card.Bottom+0.5 {
-			t.Errorf("%s: last group exceeds the card by %.2f px", geometry.Name, last.Bottom-geometry.Card.Bottom)
-		}
+	// The usage strip owns the notice, the back hint and the empty state; it may
+	// never be pushed under the footer or outside the sheet.
+	if geometry.Usage.Bottom > geometry.Footer.Top+0.5 {
+		t.Errorf("%s: usage strip overlaps the footer by %.2f px", geometry.Name,
+			geometry.Usage.Bottom-geometry.Footer.Top)
 	}
-	// The notice may start above the footer and still overlap it with its
-	// lower lines; compare the bottom edge with the footer top (0.5 px for
-	// fractional layout rounding).
-	if geometry.Notice.Bottom > geometry.Footer.Top+0.5 {
-		t.Errorf("%s: notice overlaps the footer by %.2f px", geometry.Name, geometry.Notice.Bottom-geometry.Footer.Top)
+	if geometry.Usage.Top < geometry.Header.Bottom {
+		t.Errorf("%s: usage strip starts above the header bottom", geometry.Name)
 	}
-	if geometry.Footer.Bottom > geometry.Card.Bottom+0.5 {
-		t.Errorf("%s: footer exceeds the card by %.2f px", geometry.Name, geometry.Footer.Bottom-geometry.Card.Bottom)
+	if geometry.Footer.Bottom > geometry.ViewportHeight+0.5 {
+		t.Errorf("%s: footer bottom %.2f exceeds the viewport %.2f",
+			geometry.Name, geometry.Footer.Bottom, geometry.ViewportHeight)
 	}
-	if geometry.HorizontalOverflow || geometry.DocumentScrollWidth > geometry.ViewportWidth+0.5 {
-		t.Errorf("%s: horizontal overflow, document scrollWidth=%.2f viewport width=%.2f",
-			geometry.Name, geometry.DocumentScrollWidth, geometry.ViewportWidth)
+	if geometry.Footer.Bottom > geometry.Container.Bottom+0.5 {
+		t.Errorf("%s: footer exceeds the container by %.2f px", geometry.Name,
+			geometry.Footer.Bottom-geometry.Container.Bottom)
+	}
+	if geometry.Footer.Width < geometry.Container.Width-48.5 || geometry.Footer.Width > geometry.Container.Width-47.5 {
+		t.Errorf("%s: footer width = %.2f, want container-48 = %.2f", geometry.Name,
+			geometry.Footer.Width, geometry.Container.Width-48)
 	}
 	if len(geometry.ClippedTextElements) > 0 {
-		t.Errorf("%s: text is clipped inside the tile: %v", geometry.Name, geometry.ClippedTextElements)
-	}
-	if len(geometry.UnclampedTextOverrun) > 0 {
-		t.Errorf("%s: text exceeds its reserved lines without the clamp: %v", geometry.Name, geometry.UnclampedTextOverrun)
+		t.Errorf("%s: text is clipped: %v", geometry.Name, geometry.ClippedTextElements)
 	}
 }
 
-// helpGeometryExpression measures the A2 layout in CSS pixels. Titles and
-// descriptions intentionally use single-line ellipsis; the fixed 52 px row,
-// 32 px icon, 200 px hero and 10 px chapter gap are asserted independently.
-// The card keeps the #ready/.container/.cont-box selectors used by the existing
-// help fixtures instead of the unrelated .card/.group stress fixture.
+func dimensionDiff(left, right float64) float64 {
+	if left > right {
+		return left - right
+	}
+	return right - left
+}
+
+// helpGeometryExpression measures the glass-poster layout in CSS pixels. Rows are
+// a fixed 52 px, icons 32 px, section headings keep a 10 px gap and every block
+// shares the 12 px grid. Text ellipsis is horizontal by design, so only vertical
+// clipping counts as a defect.
 const helpGeometryExpression = `(() => {
   const rect = (element) => {
     if (!element) return {top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0};
     const box = element.getBoundingClientRect();
     return {top: box.top, bottom: box.bottom, left: box.left, right: box.right, width: box.width, height: box.height};
   };
-  const card = document.querySelector('#ready');
-  const content = document.querySelector('.container');
-  const hero = document.querySelector('.hero');
-  const panel = document.querySelector('.panel');
-  const groupNodes = Array.from(document.querySelectorAll('.cont-box'));
-  const rowNodes = Array.from(document.querySelectorAll('.help-table .td'));
-  const mainRowNodes = Array.from(document.querySelectorAll('.plugin-entry'));
-  const mainSectionTitle = document.querySelector('.main-section-title');
-  const iconNodes = Array.from(document.querySelectorAll('.help-icon'));
-  const notice = document.querySelector('.notice');
-  const footer = document.querySelector('.brand-footer');
+  const backdrop = document.querySelector('.backdrop');
+  const container = document.querySelector('.container');
+  const header = document.querySelector('.header');
+  const stats = Array.from(document.querySelectorAll('.stat'));
+  const groups = Array.from(document.querySelectorAll('.section-title'));
+  const rows = Array.from(document.querySelectorAll('.command-row'));
+  const mainRows = Array.from(document.querySelectorAll('.main-row'));
+  const icons = Array.from(document.querySelectorAll('.row .icon, .row .icon-img'));
+  const usage = document.querySelector('.usage');
+  const footer = document.querySelector('.footer');
+  const titleGaps = groups.map((group) => {
+    const rowsBox = group.nextElementSibling;
+    const firstRow = rowsBox ? rowsBox.querySelector('.row') : null;
+    return firstRow ? rect(firstRow).top - rect(group).bottom : 0;
+  });
   const clipped = [];
-  const overrun = [];
-  for (const [index, node] of Array.from(document.querySelectorAll('.help-title, .help-desc, .plugin-desc')).entries()) {
-    const lineClamp = getComputedStyle(node).webkitLineClamp;
-    if (lineClamp === 'none' || lineClamp === '') {
-      const saved = node.style.cssText;
-      const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
-      const boxHeight = node.getBoundingClientRect().height;
-      node.style.display = 'block';
-      node.style.webkitLineClamp = 'unset';
-      node.style.overflow = 'visible';
-      const natural = node.scrollHeight;
-      node.style.cssText = saved;
-      if (natural > boxHeight + 1) {
-        clipped.push(node.className + '#' + index);
-      }
-      if (natural > lineHeight * 2 + 1) {
-        overrun.push(node.className + '#' + index + ':' + natural + '/' + (lineHeight * 2));
-      }
+  for (const node of Array.from(document.querySelectorAll('.row .name, .row .desc, .row .meta, .stat b, .stat span, .footer span, .usage p'))) {
+    const box = rect(node);
+    if (box.height === 0) continue;
+    if (node.scrollHeight > box.height + 1 && node.scrollWidth <= node.clientWidth + 1) {
+      clipped.push((node.className || node.tagName) + ':' + node.scrollHeight + '/' + box.height);
     }
   }
   return {
-    card: rect(card),
-    content: rect(content),
-    hero: rect(hero),
-    panel: rect(panel),
-    groups: groupNodes.map(rect),
-    rows: rowNodes.map(rect),
-    mainRows: mainRowNodes.map(rect),
-    mainTitleGap: mainRowNodes.length ? rect(mainRowNodes[0]).top - rect(mainSectionTitle).bottom : 0,
-    icons: iconNodes.map(rect),
-    titleGaps: groupNodes.map((group) => rect(group.querySelector('.help-table .td')).top - rect(group.querySelector('.help-group')).bottom),
-    notice: rect(notice),
+    backdrop: rect(backdrop),
+    container: rect(container),
+    header: rect(header),
+    stats: stats.map(rect),
+    groups: groups.map(rect),
+    rows: rows.map(rect),
+    mainRows: mainRows.map(rect),
+    icons: icons.map(rect),
+    titleGaps: titleGaps,
+    usage: rect(usage),
     footer: rect(footer),
-    cardScrollHeight: card.scrollHeight,
-    cardClientHeight: card.clientHeight,
-    contentScrollHeight: content.scrollHeight,
-    contentClientHeight: content.clientHeight,
+    containerScrollHeight: container.scrollHeight,
+    containerClientHeight: container.clientHeight,
+    documentScrollHeight: document.documentElement.scrollHeight,
     documentScrollWidth: document.documentElement.scrollWidth,
     horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-    clippedTextElements: clipped,
-    unclampedTextOverrun: overrun
+    clippedTextElements: clipped
   };
 })()`

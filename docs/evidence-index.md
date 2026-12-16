@@ -1,5 +1,7 @@
 # 证据索引（2026-11-15）
 
+> **现行策略（2026-12-14）**：`docs/evidence/` 已被 `.gitignore` 整体忽略（`git ls-files docs/evidence/` 为空），**原始压测/运行证据一律不入公开仓库**。本文 §2 的 22 个归档快照是历史归档记录，只保留在本机；仍存在于历史提交中的旧证据可按 §4 用 `git show`/`cat-file` 取回，新证据改由本地 `verification-logs/<唯一目录>/` 留档。命名与进库口径以 `docs/evidence-conventions.md` §2 为准。
+
 本文件回答三件事：
 
 1. 哪些结果被长期归档在 `docs/evidence/`，各自支撑哪条文档结论；
@@ -12,9 +14,10 @@
 
 | 位置 | 是否进版本库 | 用途 | 生命周期 |
 |---|---|---|---|
-| `docs/evidence/` | **是** | 文档结论的**可复核快照**，内容与采集时逐字节一致 | 不可变；只新增，不覆盖、不改写 |
+| `docs/evidence/` | **否**（历史快照曾入库；2026-12-14 起整体被 `.gitignore` 忽略，`git ls-files` 为空） | 原始压测/运行证据的本地历史归档快照，内容与采集时逐字节一致 | 只留本机；不覆盖、不改写 |
 | `bench/env/`（results / profiles / verification / 原始日志） | **否**（`.gitignore` 已忽略整个目录） | 本机工作副本：逐事件结果、profile、验证记录、原始日志 | 可被新一轮运行覆盖或被清理 |
-| `git show <sha>:<path>` | 历史对象 | 取回已提交过、现已退出索引的结果 | 直到历史被重写为止 |
+| `verification-logs/` | **否** | 每轮本机验证日志与报告（唯一目录、不覆盖旧输出） | 只留本机 |
+| `git show <sha>:<path>` | 历史对象 | 取回仍存在于历史提交中的旧结果（仅历史证据有效） | 直到历史被重写为止 |
 
 `bench/env/` 整体退出索引后，磁盘文件**全部保留**；`.gitignore` 的 `bench/env/` 规则只影响此后新文件是否入库，不影响已有文件。
 
@@ -110,7 +113,7 @@
 ### 4.1 列出某提交时的结果清单
 
 ```powershell
-git -C "G:\ALL WORK\音无\音无" ls-tree --name-only d4daa47 bench/env/results
+git -C "[workspace]\音无\音无" ls-tree --name-only d4daa47 bench/env/results
 ```
 
 `d4daa47` 是"证据减负"前的最后一个提交（`docs: record phase one execution`），此时 89 个结果仍在索引内。
@@ -118,7 +121,7 @@ git -C "G:\ALL WORK\音无\音无" ls-tree --name-only d4daa47 bench/env/results
 ### 4.2 取回一个已退出索引的结果
 
 ```powershell
-git -C "G:\ALL WORK\音无\音无" cat-file -p "d4daa47:bench/env/results/go-reply-group-realwrite-200-wal-run2.json" |
+git -C "[workspace]\音无\音无" cat-file -p "d4daa47:bench/env/results/go-reply-group-realwrite-200-wal-run2.json" |
     Out-File -Encoding utf8 -LiteralPath "$env:TEMP\wal-run2.json"
 ```
 
@@ -127,7 +130,7 @@ git -C "G:\ALL WORK\音无\音无" cat-file -p "d4daa47:bench/env/results/go-rep
 ### 4.3 只读 summary，不落盘（67MB 文件也很快）
 
 ```powershell
-git -C "G:\ALL WORK\音无\音无" cat-file -p "d4daa47:bench/env/results/go-reply-group-realwrite-200-wal-run2.json" |
+git -C "[workspace]\音无\音无" cat-file -p "d4daa47:bench/env/results/go-reply-group-realwrite-200-wal-run2.json" |
     python -c "import sys,json; s=json.load(sys.stdin)['summary']; print({k:s[k] for k in ('sent','expected_replies','paired_replies','missing_replies','action_errors')})"
 ```
 
@@ -150,7 +153,7 @@ git -C "G:\ALL WORK\音无\音无" cat-file -p "d4daa47:bench/env/results/go-rep
 
 ## 6. 新增证据时怎么做
 
-1. 先按 `docs/evidence-conventions.md` 命名，结果落到 `bench/env/results/`（默认不入库）。
-2. 只有"文档正文直接引用、且体积 ≤ 50MB"的文件才考虑复制到 `docs/evidence/`；一次运行最多 1 个代表文件。
-3. 在本文件第 2 节追加一行（文件 + 结论 + 出处），再在引用它的文档里写 `docs/evidence/<文件名>`。
-4. 不为归档改写历史文件；需要更正结论时改文档并注明"依据为历史版本，见 commit"。
+1. 先按 `docs/evidence-conventions.md` 命名；结果与日志落到本地 `verification-logs/<唯一目录>/`（或 `bench/env/results/`），**原始压测/运行证据一律不入公开仓库**。
+2. 不复用旧文件名、不覆盖旧输出；文档引用时写明本地路径与对应 HEAD。
+3. 只有仍存在于历史提交中的旧证据才用 `git show`/`cat-file` 追溯；新快照不再复制到 `docs/evidence/`。
+4. 不为归档改写历史文件；需要更正结论时改文档并注明“依据为历史版本，见 commit”。

@@ -111,12 +111,13 @@ func TestCPMakerRoundTripThroughFakeOneBotAndRenderService(t *testing.T) {
 	defer onebot.Close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "cp.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "cp.sqlite")
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(onebot.URL, "http")
 	cfg.OneBot.AccessToken = "logier-cp-e2e"
 	cfg.Render.URL = renderServer.URL
 	cfg.Render.MaxRetries = 0
 	cfg.Render.Timeout = 5 * time.Second
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)

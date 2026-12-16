@@ -3,8 +3,10 @@ package system_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +16,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/app"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
 )
 
 type actionEnvelope struct {
@@ -42,6 +46,33 @@ func (a actionEnvelope) text() string {
 		}
 	}
 	return builder.String()
+}
+
+// withOfflineMemes keeps this assembly test off the public meme generator.
+// app.New always mounts memes.core, which falls back to
+// memes.DefaultMemeBaseURL when no plugin settings exist; its one-shot
+// memes.availability task would then spend a 3s budget on
+// GET https://h.winterqkl.cn/memes/keys. The loopback endpoint answers 503
+// immediately, and a failed lookup deliberately keeps the full bundled corpus
+// (an empty key list would filter the accept index to zero templates).
+// enabled=false stops the generator from claiming a bare keyword before the
+// system handler under test, while base_url still has to be overridden because
+// the availability probe runs regardless of enabled.
+func withOfflineMemes(t *testing.T, cfg *config.Config) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "offline", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	if cfg.Plugins.Settings == nil {
+		cfg.Plugins.Settings = make(map[string]pluginconfig.Layers, 1)
+	}
+	cfg.Plugins.Settings[memes.PluginID] = pluginconfig.Layers{
+		Defaults: map[string]any{
+			"enabled":  false,
+			"base_url": server.URL + "/memes/",
+		},
+	}
 }
 
 func TestSystemCommandsRoundTripThroughFakeOneBot(t *testing.T) {
@@ -107,6 +138,8 @@ func TestSystemCommandsRoundTripThroughFakeOneBot(t *testing.T) {
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(server.URL, "http")
 	cfg.OneBot.AccessToken = "system-e2e-token"
 	cfg.Plugins.Masters = map[int64][]int64{10: {20}}
+	cfg.Control = config.Control{Enabled: true, Listen: "127.0.0.1:0", Token: "system-e2e-control-token", SessionTTL: time.Minute}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -209,6 +242,37 @@ func TestSystemCommandsRoundTripThroughFakeOneBot(t *testing.T) {
 		if !strings.Contains(panel, want) {
 			t.Fatalf("master panel missing %q:\n%s", want, panel)
 		}
+	}
+
+	// The master can ask for a one-time control-plane URL in private chat. The
+	// real App.Run control server is already listening, so the callback must
+	// return the bound 127.0.0.1:0 port rather than a placeholder.
+	send(message("private", 20, 0, 71, "#音无登录", ""))
+	loginAction := expectAction("send_msg", 5*time.Second)
+	loginText := loginAction.text()
+	if loginAction.Params.MessageType != "private" || loginAction.Params.UserID != 20 {
+		t.Fatalf("control login target = %+v", loginAction.Params)
+	}
+	if !strings.Contains(loginText, "3 分钟内单次有效") || !strings.Contains(loginText, "仅限本机浏览器打开") {
+		t.Fatalf("control login note = %q", loginText)
+	}
+	firstLine := strings.TrimSpace(strings.SplitN(loginText, "\n", 2)[0])
+	link, err := url.Parse(firstLine)
+	if err != nil || link.Scheme != "http" || link.Hostname() != "127.0.0.1" || link.Path != "/" {
+		t.Fatalf("control login URL = %q err=%v", firstLine, err)
+	}
+	code := link.Query().Get("code")
+	if code == "" {
+		t.Fatalf("control login URL has no code: %q", firstLine)
+	}
+	response, err := http.Post(link.Scheme+"://"+link.Host+"/api/auth/login", "application/json",
+		strings.NewReader(fmt.Sprintf(`{"code":%q}`, code)))
+	if err != nil {
+		t.Fatalf("redeem control code: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("redeem control code status = %d", response.StatusCode)
 	}
 
 	cancel()

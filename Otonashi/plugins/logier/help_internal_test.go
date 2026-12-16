@@ -1,12 +1,15 @@
 package logier
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -99,51 +102,59 @@ func TestHelpTruncatesAndEscapes(t *testing.T) {
 	}
 }
 
-func TestHelpTemplateUsesA2SingleColumnLayout(t *testing.T) {
+func TestHelpTemplateUsesGlassPosterLayout(t *testing.T) {
+	// The poster sheet is injected as a trusted CSS value, so the template must
+	// wire it and the shared stylesheet must carry the layered glass stack.
+	for _, want := range []string{"{{.PosterCSS}}", ".backdrop{background-image:linear-gradient(160deg", ".usage{margin-top:14px}", `id="ready"`, `class="footer"`, `class="stats"`, `class="row command-row"`, `class="section-title"`, ".usage p{font-size:12px;line-height:22px"} {
+		if !strings.Contains(helpTemplate, want) {
+			t.Fatalf("glass poster help template misses %q", want)
+		}
+	}
 	for _, want := range []string{
 		"width:700px",
 		"min-height:calc(100vh - 48px)",
-		"color:#B9AFE0",
-		"margin-bottom:10px",
-		"grid-template-columns:2px minmax(0,1fr)",
-		"grid-template-columns:32px minmax(0,1fr)",
-		"height:52px",
-		"width:32px;height:32px",
-		"font-size:14px;line-height:18px;font-weight:700",
-		"font-size:12px;line-height:16px",
-		"white-space:nowrap;text-overflow:ellipsis",
+		"--grid-pad:12px",
+		"--glass-edge:rgba(184,179,251,.30)",
+		"text-shadow:0 1px 5px rgba(0,0,0,.32)",
+		"border-radius:22px",
+		"background:rgba(20,23,50,.07);backdrop-filter:blur(2px) saturate(1.10)",
+		"border-radius:16px",
+		"background:rgba(20,23,50,.10);backdrop-filter:blur(5px)",
+		"background:rgba(235,185,219,.10)",
+		"backdrop-filter:blur(7px) saturate(1.08)",
+		"background:rgba(18,22,46,.11);backdrop-filter:blur(3px)",
+		"background:rgba(235,185,219,.20)",
+		"backdrop-filter:blur(4px)",
+		"background:rgba(15,19,40,.15);backdrop-filter:blur(9px)",
+		"background:rgba(15,19,40,.10)",
+		"font-size:26px;line-height:32px;font-weight:750",
+		".stat b{display:block;font-size:24px;line-height:30px;color:#FFE3F3}",
+		".stat span{display:block;font-size:12px;line-height:17px;color:#DDE2F6}",
+		"letter-spacing:.16em",
+		"border-radius:999px",
 	} {
-		if !strings.Contains(helpTemplate, want) {
-			t.Fatalf("A2 help template misses %q", want)
-		}
-	}
-	for _, stale := range []string{"grid-template-columns:repeat(3", ".help-table .td:empty", "display:-webkit-box"} {
-		if strings.Contains(helpTemplate, stale) {
-			t.Fatalf("old grid or multi-line clamp remains in the A2 template: %q", stale)
+		if !strings.Contains(pluginkit.PosterGlassCSS, want) {
+			t.Fatalf("shared poster stylesheet misses %q", want)
 		}
 	}
 }
 
-func TestHelpTemplateUsesMysticPosterFrame(t *testing.T) {
-	for _, want := range []string{
-		"body{position:relative;width:700px;min-height:100vh;padding:24px",
-		"background-color:#1B1F3B;background-image:linear-gradient(160deg,rgba(27,31,59,.74) 0%,rgba(38,43,82,.70) 55%,rgba(47,52,100,.68) 100%),{{.BackgroundCSS}};background-size:auto,cover;background-position:center,center;background-repeat:no-repeat;color:#EEF1FF",
-		"body::after{content:\"\";position:absolute;inset:0;z-index:20;pointer-events:none;box-shadow:inset 0 0 0 8px #FFFFFF}",
-		".container{position:relative;width:100%;min-height:calc(100vh - 48px);display:flex;flex-direction:column;border:1px solid rgba(184,179,251,.42);border-radius:22px;padding:24px;background:radial-gradient(circle at 82% 8%,rgba(235,185,219,.16),transparent 55%);box-shadow:0 18px 40px rgba(0,0,0,.35);overflow:hidden",
-		"--brand-title:#E4E7FF;--brand-sub:rgba(228,231,255,.72);--brand-star-filter:brightness(1.12)",
-		".container::after{content:\"\";position:absolute;right:-42px;top:-42px;width:150px;height:150px;border-radius:50%;border:1px solid rgba(235,185,219,.22);pointer-events:none}",
-		".panel{position:relative;z-index:1;flex:1;display:flex;flex-direction:column}",
-		"color:#F3E9FF",
-		"color:#B3B8DC",
-		"background:rgba(235,185,219,.14);border:1px solid rgba(235,185,219,.32);color:#FFE3F3",
+func TestHelpTemplateDropsLegacyPosterFrame(t *testing.T) {
+	// The retired template painted an opaque navy page inside an 8px white frame
+	// with a corner ring and a 2px left rule. None of that may come back: the
+	// picture now has to shine through every layer.
+	for _, stale := range []string{
+		"box-shadow:inset 0 0 0 8px #FFFFFF",
+		"rgba(27,31,59,.74)",
+		".container::after",
+		"grid-template-columns:2px minmax(0,1fr)",
+		"grid-template-columns:repeat(3",
+		"display:-webkit-box",
+		".hero{",
+		"{{.IllustrationCSS}}",
 	} {
-		if !strings.Contains(helpTemplate, want) {
-			t.Fatalf("mystic poster help template misses %q", want)
-		}
-	}
-	for _, stale := range []string{".hero{", `<div class="hero"`, "{{.IllustrationCSS}}", "backdrop-filter"} {
-		if strings.Contains(helpTemplate, stale) {
-			t.Fatalf("old illustration or frosted-light layer remains: %q", stale)
+		if strings.Contains(helpTemplate, stale) || strings.Contains(pluginkit.PosterGlassCSS, stale) {
+			t.Fatalf("legacy poster frame remains: %q", stale)
 		}
 	}
 }
@@ -160,17 +171,27 @@ func TestHelpHeroCacheReusesValidatedCover(t *testing.T) {
 	cache := newHelpHeroCache(provider, func() time.Time { return time.Unix(1800, 0) }, nil)
 	first := cache.dataURI(context.Background(), 10, 100)
 	second := cache.dataURI(context.Background(), 10, 100)
-	if first == helpMainDataURI || first != second {
+	if !strings.HasPrefix(first, "data:image/png;base64,") {
+		t.Fatalf("hero cover = %q, want the validated source data URI", first)
+	}
+	if first != second {
 		t.Fatal("main and subordinate cards did not share the validated cover")
+	}
+	if original, mime := cache.original(first); !bytes.Equal(original, helpMainPNG) || mime != "image/png" {
+		t.Fatalf("cached original = %d bytes %q, want the unscaled source", len(original), mime)
 	}
 	if provider.calls != 1 {
 		t.Fatalf("illustration provider calls = %d, want 1", provider.calls)
 	}
 }
 
-func TestMainHelpTemplateUsesThreePluginEntries(t *testing.T) {
-	for _, want := range []string{".plugin-entry", "height:50px", ".main-section-title", ".plugin-name", ".plugin-command", ".plugin-desc", ".plugin-count", ".plugin-bottom", "border-radius:999px"} {
-		if !strings.Contains(helpTemplate, want) {
+func TestMainHelpTemplateUsesGlassEntryRows(t *testing.T) {
+	for _, want := range []string{`class="row main-row"`, `class="pill"`, `class="meta"`, `class="section-title"`, `class="icon-img"`, `class="icon"`, "border-radius:999px"} {
+		check := helpTemplate
+		if want == "border-radius:999px" {
+			check = pluginkit.PosterGlassCSS
+		}
+		if !strings.Contains(check, want) {
 			t.Fatalf("main help template misses %q", want)
 		}
 	}
@@ -236,12 +257,33 @@ func realDefaultPluginSet() helpActiveMap {
 	}
 }
 
+// realExtensionPluginSet names the ten extension plugins mounted by
+// cmd/Otonashi/main.go's extensionPlugins(). They are not part of the core
+// built-in set, so the core-only pagination tests keep using
+// realDefaultPluginSet while catalogue coverage uses the merged set.
+func realExtensionPluginSet() helpActiveMap {
+	return helpActiveMap{
+		"gomoku": true, "texttools": true, "reminder": true, "idiom": true,
+		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true,
+	}
+}
+
+// realMountedPluginSet is everything a default production launch registers:
+// the built-in business plugins plus the ten extension plugins.
+func realMountedPluginSet() helpActiveMap {
+	active := realDefaultPluginSet()
+	for id := range realExtensionPluginSet() {
+		active[id] = true
+	}
+	return active
+}
+
 // TestDefaultHelpCatalogSceneVisibilityMatchesHandlers keeps the catalogue and
 // the real handlers in agreement for every default entry: the group-only set is
 // named explicitly, the private menu is the exact complement, and every
 // advertised plugin id belongs to the real default set.
 func TestDefaultHelpCatalogSceneVisibilityMatchesHandlers(t *testing.T) {
-	active := realDefaultPluginSet()
+	active := realMountedPluginSet()
 	advertised := make(map[string]bool)
 	for _, group := range helpFeatures {
 		for _, item := range group.Items {
@@ -254,7 +296,9 @@ func TestDefaultHelpCatalogSceneVisibilityMatchesHandlers(t *testing.T) {
 		}
 	}
 
-	wantGroupOnly := []string{"marry / 今日老婆", "今日CP", "鹿榜 / 戒鹿榜", "新成员入群", "成员退群"}
+	wantGroupOnly := []string{"marry / 今日老婆", "今日CP", "鹿榜 / 戒鹿榜", "新成员入群", "成员退群",
+		"#五子棋 / #落子 H8 / #棋盘 / #弃子", "#猜成语 / #表情猜成语 / #成语答案", "#买面包 / #啃面包 / #面包记录 / #面包排行",
+		"#派对帮助 / #大话骰 / #你说我猜 / #一站到底 / #故事接龙"}
 	var gotGroupOnly []string
 	for _, group := range helpFeatures {
 		for _, item := range group.Items {
@@ -293,9 +337,11 @@ func TestDefaultHelpCatalogSceneVisibilityMatchesHandlers(t *testing.T) {
 		}
 	}
 	// The private menu must still carry every non-group-only default entry.
+	// Master-only entries are hidden without a master permission snapshot, so
+	// they are excluded here and covered by the master-scene filter test.
 	for _, group := range helpFeatures {
 		for _, item := range group.Items {
-			if item.GroupOnly {
+			if item.GroupOnly || item.MasterOnly {
 				continue
 			}
 			if !strings.Contains(privateTitles, item.Title) {
@@ -392,8 +438,8 @@ func TestHelpPaginationBoundsAndCoverage(t *testing.T) {
 
 // TestHelpDefaultCatalogStaysOneBoundedPage pins the shipped default menu: a
 // build with no operator library cannot serve a custom image command, so that
-// entry is hidden and the content-sized menu keeps its single 1356 px page:
-// 274 px chrome + 17*52 px rows + 5*30 px group headings + 4*12 px gaps.
+// entry is hidden and the content-sized menu keeps its single 1493 px page:
+// 389 px chrome+usage + 17*52 px rows + 5*44 px group headings.
 // The variant with a usable custom command is bounded separately below.
 func TestHelpDefaultCatalogStaysOneBoundedPage(t *testing.T) {
 	active := realDefaultPluginSet()
@@ -404,8 +450,8 @@ func TestHelpDefaultCatalogStaysOneBoundedPage(t *testing.T) {
 	if len(pages) != 1 {
 		t.Fatalf("default catalogue produced %d pages", len(pages))
 	}
-	if pages[0].Height != 1356 {
-		t.Fatalf("default card height = %d, want 1356", pages[0].Height)
+	if pages[0].Height != 1493 {
+		t.Fatalf("default card height = %d, want 1493", pages[0].Height)
 	}
 	if len(pages[0].Groups) != 5 {
 		t.Fatalf("default groups = %d, want 5", len(pages[0].Groups))
@@ -420,16 +466,16 @@ func TestHelpDefaultCatalogStaysOneBoundedPage(t *testing.T) {
 }
 
 // TestHelpCustomAPIEntryKeepsPagesBounded proves the extra entry cannot break
-// the page bounds: with a usable custom command the 18-row A2 menu splits before
-// the notice group, producing 1262 px and 408 px pages, and lists the entry once.
+// the page bounds: with a usable custom command the 18-row menu splits before
+// the notice group, producing 1397 px and 537 px pages, and lists the entry once.
 func TestHelpCustomAPIEntryKeepsPagesBounded(t *testing.T) {
 	active := realDefaultPluginSet()
 	pages := helpCardPages(&sdk.Context{Event: &sdk.Event{GroupID: 100, UserID: 20}}, helpFeatures, active)
 	if len(pages) != 2 {
 		t.Fatalf("menu with the custom entry produced %d pages, want two", len(pages))
 	}
-	if pages[0].Height != 1262 || pages[1].Height != 408 {
-		t.Fatalf("custom entry page heights = %d, %d; want 1262, 408", pages[0].Height, pages[1].Height)
+	if pages[0].Height != 1397 || pages[1].Height != 537 {
+		t.Fatalf("custom entry page heights = %d, %d; want 1397, 537", pages[0].Height, pages[1].Height)
 	}
 	items, seen := 0, 0
 	rows := 0
@@ -576,6 +622,72 @@ func TestHelpNoMaterialAccountCopyIsIsolatedAndBounded(t *testing.T) {
 	}
 	if len([]rune(helpNoticeAccountNoMaterialText)) > 90 {
 		t.Fatalf("account-no-material notice is unexpectedly long: %d runes", len([]rune(helpNoticeAccountNoMaterialText)))
+	}
+}
+
+// TestHelpExtensionScopesRespectMasterAndScene pins the two extension scopes:
+// they read only their own group from helpFeatures, #md is master-only and
+// every group-only entry disappears in private chat.
+func TestHelpExtensionScopesRespectMasterAndScene(t *testing.T) {
+	active := realMountedPluginSet()
+	plugin := &helpPlugin{catalog: helpFeatures, active: active}
+
+	master := &sdk.Context{Event: &sdk.Event{GroupID: 100, UserID: 20}, Permissions: sdk.Permissions{IsMaster: true}}
+	tools := filterHelpGroups(plugin.scopedCatalog(helpFeatures, helpScopeTools), master, active)
+	if len(tools) != 1 || tools[0].Name != "实用扩展" || len(tools[0].Items) != 4 {
+		t.Fatalf("master tools scope = %+v", tools)
+	}
+	foundNote := false
+	for _, item := range tools[0].Items {
+		if item.PluginID == "notecard" {
+			foundNote = item.MasterOnly
+		}
+	}
+	if !foundNote {
+		t.Fatal("master tools scope lost the master-only #md entry")
+	}
+
+	member := &sdk.Context{Event: &sdk.Event{GroupID: 100, UserID: 20}}
+	memberTools := filterHelpGroups(plugin.scopedCatalog(helpFeatures, helpScopeTools), member, active)
+	if len(memberTools) != 1 || len(memberTools[0].Items) != 3 {
+		t.Fatalf("member tools scope = %+v", memberTools)
+	}
+	for _, item := range memberTools[0].Items {
+		if item.MasterOnly || item.PluginID == "notecard" {
+			t.Fatalf("member tools scope leaked master-only entry %+v", item)
+		}
+	}
+
+	games := filterHelpGroups(plugin.scopedCatalog(helpFeatures, helpScopeGames), master, active)
+	if len(games) != 1 || games[0].Name != "群聊游艺" || len(games[0].Items) != 6 {
+		t.Fatalf("games scope = %+v", games)
+	}
+
+	private := &sdk.Context{Event: &sdk.Event{UserID: 20}, Permissions: sdk.Permissions{IsMaster: true}}
+	privateGames := filterHelpGroups(plugin.scopedCatalog(helpFeatures, helpScopeGames), private, active)
+	if len(privateGames) != 1 || len(privateGames[0].Items) != 2 {
+		t.Fatalf("private games scope = %+v", privateGames)
+	}
+	for _, item := range privateGames[0].Items {
+		if item.GroupOnly {
+			t.Fatalf("private games scope leaked group-only %+v", item)
+		}
+	}
+}
+
+// TestHelpExtensionTitlesFitCardLine keeps every extension command title
+// inside the single-line truncation budget so the rendered card never shows
+// an ellipsis in place of a required extension command.
+func TestHelpExtensionTitlesFitCardLine(t *testing.T) {
+	for _, group := range helpFeatures {
+		if group.Name != "群聊游艺" && group.Name != "实用扩展" {
+			continue
+		}
+		for _, item := range group.Items {
+			if got := utf8.RuneCountInString(item.Title); got > maxHelpTitleRunes {
+				t.Fatalf("%s title %q = %d runes, exceeds %d", item.PluginID, item.Title, got, maxHelpTitleRunes)
+			}
+		}
 	}
 }
 

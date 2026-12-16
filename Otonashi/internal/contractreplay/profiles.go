@@ -27,6 +27,7 @@ var closedProfiles = map[string]profileSpec{
 	ProfileSystem:     {Transports: []string{TransportMemory, TransportWire}, Traces: []string{TraceNotApplicable}},
 	ProfilePoke:       {Transports: []string{TransportMemory, TransportWire}, Traces: []string{TraceNotApplicable}},
 	ProfileProduct:    {Transports: []string{TransportMemory, TransportWire}, Traces: []string{TraceNotApplicable}},
+	ProfileYenai:      {Transports: []string{TransportMemory, TransportWire}, Traces: []string{TraceNotApplicable}},
 }
 
 // supportedProfileNames returns the closed registry in deterministic order for

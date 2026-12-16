@@ -125,6 +125,9 @@ func TestSuanGuaDrawCommandsMatchAndNearMissesDoNot(t *testing.T) {
 		"#算卦",
 		"算卦",
 		"算卦吗", // the legacy pattern accepts any suffix after the command
+		// A tapped @mention leaves a leading space; the dispatcher normalizes it
+		// before matching, so the command still fires (2026-12-14).
+		" 算卦",
 	}
 	for index, text := range positive {
 		if err := manager.HandleEvent(context.Background(), suanGuaGroupEvent(int64(200+index), text)); err != nil {
@@ -139,7 +142,6 @@ func TestSuanGuaDrawCommandsMatchAndNearMissesDoNot(t *testing.T) {
 		"帮我算卦", // not anchored at the start
 		"算", "卦", "算一",
 		"#算", "##算卦", // at most one leading #
-		" 算卦", // leading space does not match the anchored rule
 		"今日运势",
 	}
 	before := len(sender.snapshot())

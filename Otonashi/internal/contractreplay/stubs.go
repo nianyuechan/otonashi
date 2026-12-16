@@ -485,3 +485,45 @@ func wireErrorPlugin(trace *traceRecorder) []sdk.Plugin {
 		trace: trace,
 	}}
 }
+
+// contractQuerier is the deterministic read-only backend injected only when a
+// case declares setup.messages. GetMessage answers from the reviewed table;
+// every other query reports ErrQueryUnavailable, exactly like a deployment
+// without those backends. An unknown id is an explicit error so a plugin can
+// never mistake it for a real record.
+type contractQuerier struct {
+	messages map[int64]QueryMessageStub
+}
+
+func newContractQuerier(stubs map[string]QueryMessageStub) *contractQuerier {
+	messages := make(map[int64]QueryMessageStub, len(stubs))
+	for key, stub := range stubs {
+		id, ok := parsePositiveID(key)
+		if !ok {
+			continue
+		}
+		messages[id] = stub
+	}
+	return &contractQuerier{messages: messages}
+}
+
+func (q *contractQuerier) GetLoginInfo(context.Context) (sdk.LoginInfo, error) {
+	return sdk.LoginInfo{}, sdk.ErrQueryUnavailable
+}
+
+func (q *contractQuerier) GetMessage(_ context.Context, messageID int64) (sdk.MessageRecord, error) {
+	stub, ok := q.messages[messageID]
+	if !ok {
+		return sdk.MessageRecord{}, fmt.Errorf("contract query: message %d is not stubbed: %w", messageID, sdk.ErrQueryUnavailable)
+	}
+	return sdk.MessageRecord{
+		MessageID:   messageID,
+		MessageType: stub.MessageType,
+		UserID:      stub.UserID,
+		GroupID:     stub.GroupID,
+	}, nil
+}
+
+func (q *contractQuerier) GetGroupMemberInfo(context.Context, int64, int64) (sdk.GroupMemberInfo, error) {
+	return sdk.GroupMemberInfo{}, sdk.ErrQueryUnavailable
+}

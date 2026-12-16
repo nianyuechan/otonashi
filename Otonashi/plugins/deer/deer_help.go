@@ -49,7 +49,7 @@ func (p *deerPlugin) helpLocked(ctx context.Context, c *sdk.Context, targetID in
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, found, err := deerLoadFriends(ctx, c.Store, key, targetID)
+	record, _, found, err := deerLoadFriends(ctx, c.Store, key, targetID)
 	if err != nil {
 		return deerMutationResult{}, err
 	}

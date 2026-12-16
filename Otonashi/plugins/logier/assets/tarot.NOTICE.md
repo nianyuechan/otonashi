@@ -4,7 +4,7 @@
 
 - 上游仓库：`logier-plugin`（TRSS-Yunzai 插件，作者 logier）
 - 上游文件：`plugins/logier-plugin/data/tarot.json`
-- 本机静态源码位置：`mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/data/tarot.json`
+- 上游相对路径：`plugins/logier-plugin/data/tarot.json`（本机只读资源根下同路径）
 - SHA-256：`711167637582B280DEB40437F839ED734DA0D6A76544E7FB124D36B64B0320BD`（**本机 CRLF 工作副本**的哈希）
 - 文件大小：98,786 字节
 - 行尾：本机工作副本为 CRLF；`.gitattributes`/`core.autocrlf` 使 Git index 以 LF 保存（`git ls-files --eol` 预期 `i/lf w/crlf`，与 `suangua.json` 相同）。因此按 index/LF 检出的副本大小与 SHA-256 会不同，不能把上面的哈希当作跨平台内容哈希。

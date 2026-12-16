@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Exports real Otonashi card requests, renders all 48 cards with one explicit
+Exports real Otonashi card requests, renders all 54 cards with one explicit
 local Chromium, validates every PNG, and writes a portable evidence manifest.
 
 .DESCRIPTION
@@ -13,11 +13,11 @@ skipped tests, wrong export counts, missing output cards, invalid PNG data,
 wrong dimensions, PNGs over 8 MiB, or any child test/tool failure.
 
 .EXAMPLE
-pwsh -NoProfile -File F:\Work\音无\音无\scripts\Verify-CardRenders.ps1 `
-  -ChromiumPath 'D:\Program Files\Tabbit Browser\Application\Tabbit Browser.exe' `
-  -OutputDirectory F:\Work\音无\verification-logs\otonashi-card-render-acceptance-20261119 `
-  -GoExecutable F:\Work\音无\tools\go\bin\go.exe `
-  -CacheRoot F:\Work\音无
+pwsh -NoProfile -File <repo>\scripts\Verify-CardRenders.ps1 `
+  -ChromiumPath '<chromium-path>' `
+  -OutputDirectory <workspace>\verification-logs\otonashi-card-render-acceptance-20261119 `
+  -GoExecutable <go-root>\bin\go.exe `
+  -CacheRoot <workspace>
 #>
 [CmdletBinding()]
 param(
@@ -212,7 +212,7 @@ try {
     [Environment]::SetEnvironmentVariable('GOTOOLCHAIN', 'local', 'Process')
 
     $git = Get-Command git.exe -ErrorAction SilentlyContinue
-    $gitCommand = if ($git) { $git.Source } elseif (Test-Path -LiteralPath 'C:\Program Files\Git\cmd\git.exe') { 'C:\Program Files\Git\cmd\git.exe' } else { $null }
+    $gitCommand = if ($git) { $git.Source } else { $null }
     $head = 'unknown'
     $branch = 'unknown'
     $worktree = 'unknown'
@@ -233,29 +233,40 @@ try {
         deer = Join-Path $OutputDirectory 'requests\deer.json'
         help = Join-Path $OutputDirectory 'requests\help.json'
         'help-account' = Join-Path $OutputDirectory 'requests\help-account.json'
+        'plugin-help' = Join-Path $OutputDirectory 'requests\plugin-help.json'
+        'rconsole-help' = Join-Path $OutputDirectory 'requests\rconsole-help.json'
     }
     $pngDir = Join-Path $OutputDirectory 'png'
     foreach ($name in @('LOGIER_RENDER_SMOKE_REQUESTS', 'DEER_RENDER_SMOKE_REQUESTS', 'HELP_RENDER_SMOKE_REQUESTS',
-            'HELP_ACCOUNT_RENDER_SMOKE_REQUESTS', 'RENDER_SMOKE_CHROMIUM', 'RENDER_SMOKE_LOGIER_REQUESTS',
+            'HELP_ACCOUNT_RENDER_SMOKE_REQUESTS', 'PLUGIN_HELP_RENDER_SMOKE_REQUESTS', 'RCONSOLE_RENDER_SMOKE_REQUESTS', 'RENDER_SMOKE_CHROMIUM',
+            'RENDER_SMOKE_LOGIER_REQUESTS',
             'RENDER_SMOKE_DEER_REQUESTS', 'RENDER_SMOKE_HELP_REQUESTS', 'RENDER_SMOKE_HELP_ACCOUNT_REQUESTS',
-            'RENDER_SMOKE_OUTPUT')) {
+            'RENDER_SMOKE_PLUGIN_HELP_REQUESTS', 'RENDER_SMOKE_RCONSOLE_REQUESTS', 'RENDER_SMOKE_OUTPUT')) {
         $script:PreviousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
     }
     $env:LOGIER_RENDER_SMOKE_REQUESTS = $requests.logier
     $env:DEER_RENDER_SMOKE_REQUESTS = $requests.deer
     $env:HELP_RENDER_SMOKE_REQUESTS = $requests.help
     $env:HELP_ACCOUNT_RENDER_SMOKE_REQUESTS = $requests['help-account']
+    $env:PLUGIN_HELP_RENDER_SMOKE_REQUESTS = $requests['plugin-help']
+    $env:RCONSOLE_RENDER_SMOKE_REQUESTS = $requests['rconsole-help']
     $env:RENDER_SMOKE_CHROMIUM = $chromiumItem.FullName
     $env:RENDER_SMOKE_LOGIER_REQUESTS = $requests.logier
     $env:RENDER_SMOKE_DEER_REQUESTS = $requests.deer
     $env:RENDER_SMOKE_HELP_REQUESTS = $requests.help
     $env:RENDER_SMOKE_HELP_ACCOUNT_REQUESTS = $requests['help-account']
+    $env:RENDER_SMOKE_PLUGIN_HELP_REQUESTS = $requests['plugin-help']
+    $env:RENDER_SMOKE_RCONSOLE_REQUESTS = $requests['rconsole-help']
     $env:RENDER_SMOKE_OUTPUT = $pngDir
 
     Invoke-GoTest -Module 'Otonashi' -Label 'export-logier-help' -Arguments @(
         'test', '-p', '1', '-count=1', '-v', '-timeout=10m',
-        '-run', '^(TestCaptureLogierRenderRequests|TestCaptureHelpRenderRequests|TestCaptureAccountHelpRenderRequests)$',
+        '-run', '^(TestCaptureLogierRenderRequests|TestCaptureHelpRenderRequests|TestCaptureAccountHelpRenderRequests|TestCapturePluginHelpRenderRequests)$',
         './plugins/logier'
+    )
+    Invoke-GoTest -Module 'Otonashi' -Label 'export-rconsole-help' -Arguments @(
+        'test', '-p', '1', '-count=1', '-v', '-timeout=10m',
+        '-run', '^TestCaptureRConsoleHelpRenderRequests$', './plugins/rconsole'
     )
     Invoke-GoTest -Module 'Otonashi' -Label 'export-deer' -Arguments @(
         'test', '-p', '1', '-count=1', '-v', '-timeout=10m',
@@ -265,6 +276,8 @@ try {
     Assert-RequestSet -Path $requests.deer -Expected 12 -Label 'deer'
     Assert-RequestSet -Path $requests.help -Expected 7 -Label 'help'
     Assert-RequestSet -Path $requests['help-account'] -Expected 5 -Label 'help-account'
+    Assert-RequestSet -Path $requests['plugin-help'] -Expected 4 -Label 'plugin-help'
+    Assert-RequestSet -Path $requests['rconsole-help'] -Expected 2 -Label 'rconsole-help'
 
     Invoke-GoTest -Module 'go-render' -Label 'render-chromedp' -Arguments @(
         'test', '-p', '1', '-count=1', '-v', '-timeout=10m',
@@ -292,6 +305,8 @@ try {
         '-deer', $requests.deer,
         '-help', $requests.help,
         '-account-help', $requests['help-account'],
+        '-plugin-help', $requests['plugin-help'],
+        '-rconsole-help', $requests['rconsole-help'],
         '-head', $head,
         '-branch', $branch,
         '-worktree', $worktree,
@@ -303,13 +318,13 @@ try {
     $helperCode = Get-NativeExitCode
     Get-Content -LiteralPath $helperLog | ForEach-Object { Write-RunLog $_ }
     if ($helperCode -ne 0) {
-        throw "48 张 PNG 清单校验失败，退出码 $helperCode。日志：$helperLog"
+        throw "54 张 PNG 清单校验失败，退出码 $helperCode。日志：$helperLog"
     }
     if (-not (Test-Path -LiteralPath $script:ManifestPath)) {
         throw "验收清单未生成：$($script:ManifestPath)"
     }
     $manifest = Get-Content -LiteralPath $script:ManifestPath -Raw | ConvertFrom-Json
-    if ($manifest.cards -ne 48 -or -not $manifest.all_checks_pass) {
+    if ($manifest.cards -ne 54 -or -not $manifest.all_checks_pass) {
         throw "验收清单未通过：cards=$($manifest.cards) all_checks_pass=$($manifest.all_checks_pass)"
     }
     $script:ExitCode = 0
@@ -354,7 +369,7 @@ finally {
     }
 }
 if ($script:ExitCode -eq 0) {
-    Write-Host ("PASS cards=48 head={0} output={1} exit=0" -f $head, $OutputDirectory)
+    Write-Host ("PASS cards=54 head={0} output={1} exit=0" -f $head, $OutputDirectory)
 }
 else {
     Write-Host ("FAIL head={0} output={1} exit={2} reason={3}" -f $head, $OutputDirectory, $script:ExitCode, $script:Failure)

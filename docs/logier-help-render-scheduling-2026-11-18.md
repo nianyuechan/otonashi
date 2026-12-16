@@ -3,8 +3,8 @@
 本文件记录"两页帮助是否值得并行提交、以及能否用调度策略把并行带来的阻塞让给签到/运势"这一轮的候选测量。结论先行：**没有任何策略同时满足落地门槛，生产代码保持逐页准备（sequential），候选实现不进版本库**；本批只提交测量夹具与本文档。
 
 - 基线：`master` 的 `7237e83`（`test(perf): delay trailing commands in the mixed scenario`），工作区 clean。
-- 候选：独立 worktree `F:\Work\音无-sched\音无` 分支 `wt-help-sched`，基于同一提交、全部未提交；候选补丁另存在本机证据目录的 `candidate-sched.patch`（72,588 字节）。
-- 证据目录（本机，未归档）：`F:\Work\音无\verification-logs\otonashi-help-sched-20261118`。代表文件 `docs/evidence/go-help-sched-run1.json`（矩阵全量中位数汇总，709,538 字节）。
+- 候选：独立 worktree `[workspace]\音无-sched\音无` 分支 `wt-help-sched`，基于同一提交、全部未提交；候选补丁另存在本机证据目录的 `candidate-sched.patch`（72,588 字节）。
+- 证据目录（本机，未归档）：`[workspace]\音无\verification-logs\otonashi-help-sched-20261118`。代表文件 `docs/evidence/go-help-sched-run1.json`（矩阵全量中位数汇总，709,538 字节）。
 - 上一轮两页并行的结论（`verification-logs\otonashi-help-twopage-20261118`）：两页全冷首帧 1.84s → 1.31s，但 +300ms 场景签到回退约 878ms、运势约 438ms，当时决定"不合入"。本轮就是回答：**调度的公平性能不能把这条回退消掉。**
 
 ## 1. 结论
@@ -93,7 +93,7 @@
 | 项 | 值 |
 |---|---|
 | 渲染器 | `go build -tags renderstage`，证据目录 `tools\renderer-rs-7237e83.exe`（16,373,248 字节） |
-| 浏览器 | `F:\Program Files\Tabbit Browser\Application\Tabbit Browser.exe`（Tabbit 1.21.21.0），每 run 独立 `--user-data-dir` 临时 profile |
+| 浏览器 | `[program-files]\Tabbit Browser\Application\Tabbit Browser.exe`（Tabbit 1.21.21.0），每 run 独立 `--user-data-dir` 临时 profile |
 | 渲染池 | `-concurrency 2 -queue-size 64 -max-timeout 30s -body-limit 4194304`，端口 18440 |
 | 图片 | DPR 2、快速无损 PNG、8 MiB 补拍上限、`-StageTiming` 开 |
 | 计时 | 首帧 = 该请求首条发送调用返回；全部页面 = 该请求所有图片段发送返回；排队/执行取渲染器 `render job` 阶段行（按 PNG 字节签名归因）；排空 = dispatcher 排空时刻 − 批次开始 |
@@ -205,16 +205,16 @@
 
 ```powershell
 # 1) 构建带阶段计时的渲染器（证据目录里的二进制只作对照，不入库）
-$go = 'F:\Work\音无\tools\go\bin\go.exe'
-& $go -C 'F:\Work\音无\音无\go-render' build -tags renderstage -o 'F:\Work\音无\verification-logs\renderstage.exe' .
+$go = '[workspace]\音无\tools\go\bin\go.exe'
+& $go -C '[workspace]\音无\音无\go-render' build -tags renderstage -o '[workspace]\音无\verification-logs\renderstage.exe' .
 
 # 2) 一个混合 pair run（本批提交的夹具即可跑，不需要候选代码）
-& 'F:\Work\音无\音无\scripts\Measure-OtonashiE2E.ps1' `
-    -Renderer 'F:\Work\音无\verification-logs\renderstage.exe' `
-    -Chromium 'F:\Program Files\Tabbit Browser\Application\Tabbit Browser.exe' `
+& '[workspace]\音无\音无\scripts\Measure-OtonashiE2E.ps1' `
+    -Renderer '[workspace]\音无\verification-logs\renderstage.exe' `
+    -Chromium '[program-files]\Tabbit Browser\Application\Tabbit Browser.exe' `
     -Port 18440 -MenuMode mixed -MixedCommands 'help,sign' -Concurrency 2 `
     -Batches 8 -Samples 10 -SendSamples 10 -StageTiming `
-    -Out 'F:\Work\音无\verification-logs\mixed-help-sign.json' -Label 'mixed-help-sign'
+    -Out '[workspace]\音无\verification-logs\mixed-help-sign.json' -Label 'mixed-help-sign'
 ```
 
 策略臂（overlap/lowprio/reserve/pause）需要先应用本机证据目录的 `candidate-sched.patch`（`git apply` 到 clean 的 `7237e83` 上），再按 `-MenuMode mixed -Scenarios 'help,single,mixed'` 组合跑；`tools\run-sched-matrix.ps1` 是这一轮的驱动脚本，`tools\summarize-sched.ps1` 复算中位数，`tools\evaluate-gates.ps1` 复算门槛。

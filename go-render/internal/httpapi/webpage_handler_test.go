@@ -13,6 +13,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/nianyuechan/otonashi/go-render/internal/renderer"
 	"github.com/nianyuechan/otonashi/go-render/pkg/render/api"
 )
 
@@ -51,6 +52,29 @@ func TestWebpageDisabledIsExplicitAndAuthenticated(t *testing.T) {
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disabled status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	var response api.ErrorResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Error == nil || response.Error.Code != api.CodeWebpageDisabled {
+		t.Fatalf("error = %+v, want webpage_disabled", response.Error)
+	}
+}
+
+// TestWebpageTypedNilServiceIsDisabledNotPanic guards the production wiring: with
+// -allow-webpage off, main passes a typed-nil *renderer.WebpageService into
+// Config.Webpage, so the interface is non-nil while its receiver is nil. The
+// handler must report webpage_disabled (503) instead of panicking on s.limits.
+func TestWebpageTypedNilServiceIsDisabledNotPanic(t *testing.T) {
+	var service *renderer.WebpageService
+	handler := newWebpageHandler(t, service, "secret")
+	request := httptest.NewRequest(http.MethodPost, "/v1/webpage", bytes.NewBufferString(`{"url":"https://example.com/"}`))
+	request.Header.Set("Authorization", "Bearer secret")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("typed-nil service status = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
 	var response api.ErrorResponse
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {

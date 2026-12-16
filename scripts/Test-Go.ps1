@@ -141,9 +141,17 @@ try {
         Push-Location (Join-Path $projectRoot $module)
         try {
             $sourceFiles = @(Get-ChildItem -Recurse -File -Filter '*.go' | ForEach-Object { $_.FullName })
-            $unformatted = @(& $gofmt -l @sourceFiles)
-            if ($LASTEXITCODE -ne 0) {
-                throw '格式检查执行失败。'
+            $unformatted = @()
+            # A repository-wide gofmt call can exceed the Windows 32K command
+            # line once the module grows; keep each native invocation bounded.
+            for ($offset = 0; $offset -lt $sourceFiles.Count; $offset += 200) {
+                $end = [Math]::Min($offset + 199, $sourceFiles.Count - 1)
+                $batch = @($sourceFiles[$offset..$end])
+                $batchUnformatted = @(& $gofmt -l @batch)
+                if ($LASTEXITCODE -ne 0) {
+                    throw '格式检查执行失败。'
+                }
+                $unformatted += $batchUnformatted
             }
             if ($unformatted.Count -gt 0) {
                 throw "存在未格式化的 Go 文件：$($unformatted -join ', ')"

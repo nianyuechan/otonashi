@@ -3,7 +3,7 @@
 评估日期：2026-11-12  
 评估对象：Windows 工作副本中的 `TRSS-Yunzai` 主实例  
 本机对照环境：Windows x64、Bun 1.4.2、Node.js 24.10.0  
-项目根目录（下文记为 `<ROOT>`）：`d:\Toshikoshi_chan\Agent\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai`
+项目根目录（下文记为 `<ROOT>`）：`[workspace]\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai`
 
 ## 结论摘要
 
@@ -34,7 +34,7 @@
 
 执行过程中未修改、删除或重命名项目文件，未在项目目录安装依赖、构建、启动机器人或 `tsab`，未执行 Git 写操作。所有实验均位于：
 
-`d:\Toshikoshi_chan\Agent\音无\2026-11-12\bun-migration\work\`
+`[workspace]\2026-11-12\bun-migration\work\`
 
 总控 `Main.sh` 是带嵌入压缩 payload 的编译/自释放脚本，只能确认其释放并执行 `$FILE.x` 的外层行为，内部启动逻辑不在本次可审计源码范围内。因此，报告中的“直接 Bun 入口”针对 `TRSS-Yunzai` 实例，不代表已验证总控脚本。
 

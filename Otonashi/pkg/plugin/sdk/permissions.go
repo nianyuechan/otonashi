@@ -14,10 +14,20 @@ const (
 
 // Permissions describes trusted account ownership and group roles. A group
 // owner is also an admin. Message text is never a source of these flags.
+//
+// Masters is the current event account's core master list (ADR 0029): the
+// plugins.masters entries configured for Event.SelfID, sorted ascending, free of
+// duplicates and non-positive values. It is a non-nil empty slice when the
+// account has no master or SelfID <= 0.
+//
+// Treat it as read-only plugin input: use it only to resolve this plugin's own
+// recipients. Never log it, echo it into a reply, publish it through /status or
+// the control plane, or reuse one account's list for another account.
 type Permissions struct {
 	IsMaster bool
 	IsOwner  bool
 	IsAdmin  bool
+	Masters  []int64
 }
 
 // AcceptDecision controls the accept phase, before any ordinary rules run.

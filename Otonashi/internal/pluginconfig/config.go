@@ -29,6 +29,11 @@ type frozenLayers struct {
 type Snapshot struct {
 	revision uint64
 	plugins  map[string]frozenLayers
+	// layers keeps the original four layers per plugin. frozenLayers is the
+	// resolved base view used by ConfigView; the control plane needs the raw
+	// layers so it can round-trip an edited plugin without flattening user
+	// overrides into defaults.
+	layers map[string]Layers
 }
 
 type Registry struct {
@@ -47,7 +52,10 @@ func New(settings map[string]Layers) (*Registry, error) {
 // Replace validates and copies everything before publishing. Failure keeps the
 // previous revision; neither caller mutations nor returned values can alter it.
 func (r *Registry) Replace(settings map[string]Layers) error {
-	next := &Snapshot{plugins: make(map[string]frozenLayers, len(settings))}
+	next := &Snapshot{
+		plugins: make(map[string]frozenLayers, len(settings)),
+		layers:  make(map[string]Layers, len(settings)),
+	}
 	for id, layers := range settings {
 		if strings.TrimSpace(id) == "" {
 			return fmt.Errorf("plugin settings require a plugin id")
@@ -70,6 +78,7 @@ func (r *Registry) Replace(settings map[string]Layers) error {
 			}
 		}
 		next.plugins[id] = frozenLayers{base: base, groups: groups}
+		next.layers[id] = cloneLayers(layers)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -115,6 +124,94 @@ func (r *Registry) Snapshot() *Snapshot {
 		return current
 	}
 	return &Snapshot{}
+}
+
+// Revision returns the revision of the currently published settings snapshot.
+// Revisions start at 1 and increase by one per successful Replace.
+func (r *Registry) Revision() uint64 {
+	return r.Snapshot().revision
+}
+
+// Revision returns the revision of this immutable snapshot.
+func (s *Snapshot) Revision() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.revision
+}
+
+// Layers returns a deep copy of the original four layers stored for pluginID.
+// It is the source for the control plane's configuration view; a caller cannot
+// mutate the published snapshot through the returned maps.
+func (r *Registry) Layers(pluginID string) (Layers, bool) {
+	return r.Snapshot().Layers(pluginID)
+}
+
+// LayersWithRevision returns pluginID's layers and the revision from one and
+// the same immutable snapshot, so readers can never pair old layers with a
+// newer revision or vice versa.
+func (r *Registry) LayersWithRevision(pluginID string) (Layers, uint64, bool) {
+	snap := r.Snapshot()
+	layers, ok := snap.Layers(pluginID)
+	return layers, snap.Revision(), ok
+}
+
+// Layers returns a deep copy of the four layers for pluginID from this
+// snapshot. Missing plugins report false.
+func (s *Snapshot) Layers(pluginID string) (Layers, bool) {
+	layers, ok := s.layers[pluginID]
+	if !ok {
+		return Layers{}, false
+	}
+	return cloneLayers(layers), true
+}
+
+func cloneLayers(layers Layers) Layers {
+	clone := Layers{Defaults: cloneFields(layers.Defaults), User: cloneFields(layers.User)}
+	if layers.Groups != nil {
+		clone.Groups = make(map[string]map[string]any, len(layers.Groups))
+		for selector, fields := range layers.Groups {
+			clone.Groups[selector] = cloneFields(fields)
+		}
+	}
+	return clone
+}
+
+func cloneFields(fields map[string]any) map[string]any {
+	if fields == nil {
+		return nil
+	}
+	clone := make(map[string]any, len(fields))
+	for key, value := range fields {
+		clone[key] = cloneValue(value)
+	}
+	return clone
+}
+
+// cloneValue deep-copies the YAML-decoded containers so neither the stored
+// layers nor a caller's later mutation can affect the other side. Scalars are
+// immutable and are returned as-is.
+func cloneValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		return cloneFields(typed)
+	case map[any]any:
+		clone := make(map[any]any, len(typed))
+		for key, item := range typed {
+			clone[key] = cloneValue(item)
+		}
+		return clone
+	case []any:
+		clone := make([]any, len(typed))
+		for i, item := range typed {
+			clone[i] = cloneValue(item)
+		}
+		return clone
+	case []string:
+		return append([]string(nil), typed...)
+	default:
+		return value
+	}
 }
 
 func (s *Snapshot) View(pluginID string, accountID, groupID int64) sdk.ConfigView {

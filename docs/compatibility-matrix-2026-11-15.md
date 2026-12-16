@@ -364,7 +364,7 @@
 | 进退群开关与账号隔离 | 原版无 `enabled`；welcome 冷却键 `Yz:newcomers:<group>` 无账号维度；exit 无冷却 | `plugins.settings` 分层 enabled 默认 true；welcome 键 `welcome:<account>:<group>` TTL 30s，读写判加引用计数锁，发送在锁外；exit 无冷却 | Go 新增开关、账号隔离与单进程并发保护；不声称跨进程原子 |
 | 进退群失败与测试 | 原版 Redis get/set 异常直接抛出；无自动化 | 存储不可用/读/写失败不发送并返回可诊断错误；先写冷却再发送，发送失败仍消耗；fake WS 覆盖标准最小 notice、查询回退 ID、TTL 边界、并发、隔离、无图片、退群不查询 | Go 验证闭环；旧 Redis/真实 QQ 未验证 |
 
-| 真实业务卡片（2026-11-16） | 实际插件 HTML 经 `TestChromedpSmoke` + Edge 生成十张 PNG；收口输出 `F:\Work\音无\verification-logs\logier-cards-20261116-171218`；运势/签到/老婆 CSS 480×700/480×620/480×640，2x PNG 960×1400/960×1240/960×1280；算卦 560×900，2x PNG 1120×1800 | 已逐张目视检查中文、卦爻换行、重复提示、底部与溢出；长昵称/长问题与印章重叠已用 84px 右内边距修复，最长坤卦描述页脚完整。七张既有卡片与基线逐字节相同；三张算卦 885486/907954/991194 字节，均 < 8 MiB。属于真实浏览器证据，不是真实账号证据 |
+| 真实业务卡片（2026-11-16） | 实际插件 HTML 经 `TestChromedpSmoke` + Edge 生成十张 PNG；收口输出 `[workspace]\音无\verification-logs\logier-cards-20261116-171218`；运势/签到/老婆 CSS 480×700/480×620/480×640，2x PNG 960×1400/960×1240/960×1280；算卦 560×900，2x PNG 1120×1800 | 已逐张目视检查中文、卦爻换行、重复提示、底部与溢出；长昵称/长问题与印章重叠已用 84px 右内边距修复，最长坤卦描述页脚完整。七张既有卡片与基线逐字节相同；三张算卦 885486/907954/991194 字节，均 < 8 MiB。属于真实浏览器证据，不是真实账号证据 |
 | 有效超 8 MiB PNG | `jrys_e2e_test.go`/`sign_e2e_test.go`/`marry_e2e_test.go` 使用可解码 2048×2048 PNG，经真实 HTTP 客户端、应用桥接、SDK 门面与插件回复 | fake OneBot WS 收到完整文本和“渲染图片超过 8 MiB”提示；不能用 fake WS 代替真实 QQ |
 | 回复与失败处理 | 原版预备回复/撤回、远程资源及异常路径与 Go 单卡片/文本降级不同 | 文案与流程兼容是否继续收口未决；真实 QQ 不在该静态对照证据内 |
 
@@ -393,7 +393,7 @@
 | 帮鹿 | 原版 `helpLu` 授权后直接 `sign(target, day)`，无群成员校验、无每日额度；Go 精确授权，群聊校验目标成员，私聊不查成员；每条有效命令 +1，未授权不建月记录/不渲染 | 主路径迁移；**修复子串授权**；无额度是源码事实 |
 | 帮鹿并发 | 原版无锁；Go 唯一双锁顺序“好友键锁 → 月份键锁”，授权读取到月份保存期间持好友锁；绝交只持好友锁，无反向路径 | 单进程顺序；撤销等待/撤销后拒绝/撤销前已保存成功的语义已测 |
 | 渲染与素材 | 原版 Puppeteer + `check@96x100.png`（3,175 B）+ `deerpipe@100x82.png`（13,987 B）+ MiSans（8,073,152 B）；Go 纯内联 CSS/SVG、系统字体、700 CSS 宽、`#ready` | 未复制任何原版素材；字体 8,073,152 B **小于 8 MiB**，但体积仍大，继续不引入；离线无公网 |
-| 真实业务卡片 | 12 例真实处理器 HTML 经真实 `go-render` + Edge `157.0.4341.46` 生成 PNG，输出 `F:\Work\音无\verification-logs\deer-cards-20261116-batch3`；deer 12/12 + logier 10/10，22/22 子测试 PASS，无 skipped；纯 deer 18.68s、整体 18.793s | 真实浏览器证据，不是真实账号证据 |
+| 真实业务卡片 | 12 例真实处理器 HTML 经真实 `go-render` + Edge `157.0.4341.46` 生成 PNG，输出 `[workspace]\音无\verification-logs\deer-cards-20261116-batch3`；deer 12/12 + logier 10/10，22/22 子测试 PASS，无 skipped；纯 deer 18.68s、整体 18.793s | 真实浏览器证据，不是真实账号证据 |
 | 好友与帮鹿迁移 | 原版 `apps/friends.js`（物理 189 行）提供添加/绝交/我的鹿友，`core.js:209-251` 提供 `帮鹿`；Go 已实现并测试 | **已迁移**；旧 Redis 迁移仍是待办 |
 | 旧 Redis | 原版 `Yz:deer_pipe:core:sign`、`Yz:deer_pipe:core:friends`；Go 键与 JSON 不同且无迁移 | 本轮未读取或迁移真实旧数据 |
 | 能力与装配 | `deer.core` 声明 `messages`/`storage`/`render`，普通 app 默认装配；`DisableBuiltinPlugins` 继续隔离全部业务插件 | 缺能力仍注册失败并报插件 ID |

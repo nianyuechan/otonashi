@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>节奏练习签</title>
+<style>
+{{.Style}}
+{{.HeroCSS}}
+</style>
+</head>
+<body>
+<div class="card{{if .HasHero}} has-hero{{end}}" id="card">
+  <div class="hero-bg"></div>
+  <div class="hero-veil"></div>
+  <div class="glass">
+    <div class="head">
+      <div class="head-main">
+        <div class="kicker">{{.Kicker}}</div>
+        <div class="title">{{.Title}}</div>
+      </div>
+      <div class="badge">{{.Date}}</div>
+    </div>
+    <div class="score-panel">
+      <div class="score-main">
+        <span class="score-num">{{.Score}}</span><span class="score-den">/ 100</span>
+      </div>
+      <div class="score-side">
+        <div class="grade-row">
+          <span class="grade">{{.Grade}}</span>
+          <span class="grade-hint">今日节奏人品</span>
+        </div>
+        <div class="meter lv{{.Level}}"><div class="fill"></div></div>
+        <div class="scale"><span>0</span><span>50</span><span>100</span></div>
+      </div>
+    </div>
+    <div class="fates">
+      <div class="fate good">
+        <div class="fate-label">宜 · DO</div>
+        <div class="fate-text">{{.Good}}</div>
+      </div>
+      <div class="fate avoid">
+        <div class="fate-label">忌 · AVOID</div>
+        <div class="fate-text">{{.Avoid}}</div>
+      </div>
+    </div>
+    <div class="note">
+      <span class="note-label">尾注</span>
+      <span class="note-text">{{.Note}}</span>
+    </div>
+    <div class="footer"><span class="brand">{{.FooterLeft}}</span><span>{{.FooterRight}}</span></div>
+  </div>
+  <div id="ready"></div>
+</div>
+</body>
+</html>

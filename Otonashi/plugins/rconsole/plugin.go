@@ -53,8 +53,8 @@ const (
 	biliCardCacheTTL = 120 * time.Second
 
 	neteaseSelectionTTL  = 5 * time.Minute
-	neteaseCardBase      = 308
-	neteaseTrackHeight   = 60
+	neteaseCardBase      = 288
+	neteaseTrackHeight   = 66
 	neteaseMaxCardHeight = neteaseCardBase + neteaseMaxCandidates*neteaseTrackHeight
 
 	xhhCardBase            = 298
@@ -63,40 +63,9 @@ const (
 	xhhSummaryLineHeight   = 23
 	xhhSummaryUnitsPerLine = 42
 
-	// Bilibili cover-scrim geometry. The card is a full-bleed cover sheet:
-	// 700 px outer, 11 px air, 678 px content frame, then a 34 px text gutter.
-	// Heights are measured per card because title/meta/desc rows vary.
-	biliCardWidth          = pluginkit.DefaultCardWidth
-	biliCardInset          = 11.0
-	biliContentPaddingX    = 34.0
-	biliContentWidth       = float64(biliCardWidth) - 2*biliCardInset - 2*biliContentPaddingX
-	biliCoverWidth         = 678.0
-	biliCoverDefaultHeight = 381
-	biliCoverMinHeight     = 240
-	biliCoverMaxHeight     = 420
-	biliCoverPortrait      = 440
-	biliCoverTextGap       = -12.0
-	biliPlainContentTop    = 44.0
-	biliTitleFontSize      = 22.5
-	// Chromium rounds the 1.32 line box of the 22.5 px title to 30 device px.
-	biliTitleLineHeight = 30.0
-	biliTitleMaxLines   = 2
-	biliPlainTitleLines = 3
-	biliMetaMarginTop   = 9.0
-	biliMetaFontSize    = 12.0
-	biliMetaLineHeight  = 19.0
-	biliMetaRowGap      = 3.0
-	biliMetaColumnGap   = 8.0
-	biliMetaDotWidth    = 6.0
-	biliDescMarginTop   = 9.0
-	biliDescFontSize    = 12.5
-	biliDescLineHeight  = 19.0
-	biliDescMaxLines    = 2
-	biliStatsMarginTop  = 22.0
-	biliStatsHeight     = 117.0
-	biliFooterMarginTop = 30.0
-	biliFooterHeight    = 34.0
-	biliBottomPadding   = 24.0
+	// Bilibili glass poster geometry lives in glass_card.go next to the shared
+	// PosterGlassCSS constants; only the cover fetch width stays here.
+	biliCardWidth = pluginkit.DefaultCardWidth
 
 	mediaCardCoverWidth          = 652
 	mediaCardCoverDefault        = 366
@@ -159,37 +128,16 @@ func mediaMetaRowCount(widths []float64, contentWidth, gap float64) int {
 	return rows
 }
 
-// biliCoverLayout maps a real cover to the scrim hero. Landscape covers keep
-// their full 16:9 or 4:3 framing across the 678 px frame (clamped to 240..420),
-// while portrait covers use the tall contain band so heads and cover text are
-// never cropped.
-func biliCoverLayout(imgW, imgH int) (height int, portrait bool) {
-	if imgW <= 0 || imgH <= 0 {
-		return biliCoverDefaultHeight, false
+func biliPublishedLabel(published string) string {
+	if published == "日期未公开" {
+		return published
 	}
-	if imgH > imgW {
-		return biliCoverPortrait, true
-	}
-	height = int(math.Round(biliCoverWidth * float64(imgH) / float64(imgW)))
-	if height < biliCoverMinHeight {
-		return biliCoverMinHeight, false
-	}
-	if height > biliCoverMaxHeight {
-		return biliCoverMaxHeight, false
-	}
-	return height, false
+	return published + " 发布"
 }
 
-func biliContentTop(data cardData) int {
-	if !data.HasCover {
-		return int(biliPlainContentTop)
-	}
-	return data.CoverHeight + int(biliCoverTextGap)
-}
-
-// dataURICoverSize decodes only the image header of an inline base64 cover,
-// so the real aspect ratio reaches the scrim hero without a second download or
-// a pixel decode.
+// dataURICoverSize decodes only the image header of an inline base64 cover, so
+// the real aspect ratio reaches the cover band without a second download or a
+// pixel decode.
 func dataURICoverSize(uri string) (int, int, bool) {
 	if !strings.HasPrefix(uri, "data:image/") {
 		return 0, 0, false
@@ -207,67 +155,6 @@ func dataURICoverSize(uri string) (int, int, bool) {
 		return 0, 0, false
 	}
 	return config.Width, config.Height, true
-}
-
-// biliCardHeight measures the exact viewport for the cover-scrim layout: air,
-// hero, text gutter, title lines, borderless meta rows, optional real desc,
-// 3x2 light stats and the left-aligned brand footer. No right-side badge is
-// reserved, so a one-line title leaves no arbitrary empty slot.
-func biliCardHeight(data cardData) int {
-	maxTitleLines := biliTitleMaxLines
-	contentTop := biliPlainContentTop
-	if data.HasCover {
-		contentTop = float64(data.CoverHeight) + biliCoverTextGap
-	} else {
-		maxTitleLines = biliPlainTitleLines
-	}
-	titleLines := biliWrappedLines(data.Title, biliTitleFontSize, biliContentWidth, maxTitleLines)
-	metaRows := biliMetaRowCount(data)
-	descHeight := 0.0
-	if data.HasDesc {
-		descLines := biliWrappedLines(data.Desc, biliDescFontSize, biliContentWidth, biliDescMaxLines)
-		descHeight = biliDescMarginTop + float64(descLines)*biliDescLineHeight
-	}
-	height := 2*biliCardInset + contentTop +
-		float64(titleLines)*biliTitleLineHeight +
-		biliMetaMarginTop + float64(metaRows)*biliMetaLineHeight + float64(metaRows-1)*biliMetaRowGap +
-		descHeight +
-		biliStatsMarginTop + biliStatsHeight +
-		biliFooterMarginTop + biliFooterHeight + biliBottomPadding
-	return int(math.Ceil(height))
-}
-
-// biliMetaRowCount models the borderless inline meta flow. Each text item and
-// its following dot are separate flex children, so wrapping happens between
-// any pair and the height estimate follows Chromium.
-func biliMetaRowCount(data cardData) int {
-	widths := []float64{
-		biliTextWidth("UP 主 "+data.Owner, biliMetaFontSize),
-		biliMetaDotWidth,
-		biliTextWidth(data.BVID, biliMetaFontSize),
-		biliMetaDotWidth,
-		biliTextWidth(data.PageLabel, biliMetaFontSize),
-		biliMetaDotWidth,
-		biliTextWidth(data.Duration, biliMetaFontSize),
-		biliMetaDotWidth,
-		biliTextWidth(biliPublishedLabel(data.Published), biliMetaFontSize),
-	}
-	if data.Online {
-		widths = append(widths, biliMetaDotWidth,
-			biliTextWidth("当前 "+data.OnlineTotal+" 人在看", biliMetaFontSize))
-		if data.OnlineCount != "" {
-			widths = append(widths, biliMetaDotWidth,
-				biliTextWidth("（网页端 "+data.OnlineCount+" 人）", biliMetaFontSize))
-		}
-	}
-	return mediaMetaRowCount(widths, biliContentWidth, biliMetaColumnGap)
-}
-
-func biliPublishedLabel(published string) string {
-	if published == "日期未公开" {
-		return published
-	}
-	return published + " 发布"
 }
 
 // biliTextWidth approximates the rendered advance width of one text run. CJK
@@ -400,6 +287,10 @@ type Options struct {
 	Now                func() time.Time
 	QueueSize          int
 	Workers            int
+	// BackgroundImageWithOrigin supplies the optional #R帮助 backdrop and the
+	// unscaled bytes kept for #查看原图. Nil keeps the gradient-only card; the
+	// browser never fetches the picture itself.
+	BackgroundImageWithOrigin func(context.Context, BackgroundImageRequest) BackgroundImage
 }
 
 type plugin struct {
@@ -417,6 +308,11 @@ type plugin struct {
 	tempDir  string
 
 	template *sdk.HTMLTemplate
+	// helpTemplate parses the #R帮助 glass poster once per instance.
+	helpTemplate      *sdk.HTMLTemplate
+	helpBackgroundFor func(context.Context, BackgroundImageRequest) BackgroundImage
+	helpHeroes        *rconsoleHelpHeroCache
+	helpPNG           *pluginkit.CardPNGCache
 
 	xhhTemplate      *sdk.HTMLTemplate
 	neteaseTemplate  *sdk.HTMLTemplate
@@ -430,16 +326,8 @@ type plugin struct {
 	biliCacheOnce sync.Once
 	biliCardCache *pluginkit.Loader
 
-	startMu      sync.Mutex
-	ctx          context.Context
-	cancel       context.CancelFunc
-	started      bool
-	workers      sync.WaitGroup
-	jobs         chan videoJob
-	galleryJobs  chan galleryJob
-	douyinJobs   chan douyinJob
-	xhsJobs      chan xhsJob
-	miyousheJobs chan miyousheJob
+	startMu sync.Mutex
+	gen     *rconsoleGeneration
 
 	cooldownMu sync.Mutex
 	cooldowns  map[string]time.Time
@@ -447,38 +335,43 @@ type plugin struct {
 	setupErr error
 }
 
+// rconsoleGeneration owns everything that belongs to one Start/Stop lifetime.
+// A timed-out Stop leaves its old generation isolated: a later Start creates a
+// fresh context, queues and WaitGroup, so old workers or prefetches can never
+// consume new jobs or pollute the next Stop.
+type rconsoleGeneration struct {
+	ctx          context.Context
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
+	jobs         chan videoJob
+	galleryJobs  chan galleryJob
+	douyinJobs   chan douyinJob
+	xhsJobs      chan xhsJob
+	miyousheJobs chan miyousheJob
+}
+
+type biliCardStat struct {
+	Value string
+	Label string
+}
+
+// cardData feeds the Bilibili glass poster template: the cover becomes a
+// bounded band above the header, the meta line becomes the header subtitle,
+// the six counters become a 3x2 stat grid and the description becomes the
+// usage block.
 type cardData struct {
 	Title       string
-	Owner       string
+	Subtitle    string
 	Desc        string
-	BVID        string
-	PageLabel   string
-	URL         string
-	Published   string
+	HasDesc     bool
+	Stats       []biliCardStat
 	Cover       template.URL
 	CoverHeight int
-	IsPortrait  bool
 	HasCover    bool
-	HasDesc     bool
-	ContentTop  int
-	Views       string
-	Likes       string
-	Coins       string
-	Favorites   string
-	Shares      string
-	Replies     string
-	Duration    string
+}
 
-	Online      bool
-	OnlineTotal string
-	OnlineCount string
-
-	ThemeClass  string
-	DesignCSS   template.CSS
-	ScrimCSS    template.CSS
-	BrandCSS    template.CSS
-	Corners     template.HTML
-	BrandFooter template.HTML
+func (cardData) PosterCSS() template.CSS {
+	return template.CSS(pluginkit.PosterGlassCSS)
 }
 
 type xhhCardData struct {
@@ -630,18 +523,22 @@ func New(options Options) sdk.Plugin {
 	instance := &plugin{
 		options: options, logger: options.Logger, http: options.HTTPClient,
 		now: options.Now, tempDir: tempDir,
-		jobs:         make(chan videoJob, options.QueueSize),
-		galleryJobs:  make(chan galleryJob, options.QueueSize),
-		douyinJobs:   make(chan douyinJob, options.QueueSize),
-		xhsJobs:      make(chan xhsJob, options.QueueSize),
-		miyousheJobs: make(chan miyousheJob, options.QueueSize),
-		cooldowns:    make(map[string]time.Time),
+		helpBackgroundFor: options.BackgroundImageWithOrigin,
+		helpHeroes:        newRConsoleHelpHeroCache(options.Now),
+		helpPNG:           pluginkit.NewCardPNGCache(rconsoleHelpPNGEntries, rconsoleHelpPNGBytes, rconsoleHelpPNGTTL),
+		cooldowns:         make(map[string]time.Time),
 	}
 	parsed, err := sdk.ParseHTMLTemplate("rconsole.card", string(cardHTML))
 	if err != nil {
 		instance.setupErr = err
 	} else {
 		instance.template = parsed
+	}
+	parsedHelp, err := sdk.ParseHTMLTemplate("rconsole.help", helpTemplateText)
+	if err != nil && instance.setupErr == nil {
+		instance.setupErr = err
+	} else {
+		instance.helpTemplate = parsedHelp
 	}
 	parsedXhh, err := sdk.ParseHTMLTemplate("rconsole.xiaoheihe", string(xhhCardHTML))
 	if err != nil && instance.setupErr == nil {
@@ -733,7 +630,7 @@ func (p *plugin) Register(router sdk.Router) error {
 	if p.setupErr != nil {
 		return p.setupErr
 	}
-	if p.template == nil || p.bili == nil || p.xhh == nil || p.xhhTemplate == nil ||
+	if p.template == nil || p.helpTemplate == nil || p.bili == nil || p.xhh == nil || p.xhhTemplate == nil ||
 		p.netease == nil || p.neteaseTemplate == nil || p.resolver == nil ||
 		p.douyin == nil || p.douyinTemplate == nil ||
 		p.xhs == nil || p.xhsTemplate == nil ||
@@ -745,6 +642,13 @@ func (p *plugin) Register(router sdk.Router) error {
 		Description: "查看 R 插件功能说明",
 		Pattern:     `^#?(R帮助|r帮助|R菜单|r菜单)$`,
 	}, p.handleHelp); err != nil {
+		return err
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: rconsoleOriginRuleID, Event: "message",
+		Description: "查看引用 R 插件帮助卡片使用的背景原图",
+		Pattern:     pluginkit.OriginPattern,
+	}, p.handleOrigin); err != nil {
 		return err
 	}
 	if err := router.Rule(sdk.Rule{
@@ -810,70 +714,121 @@ func (p *plugin) Register(router sdk.Router) error {
 	return router.Accept(p.acceptJSONCard)
 }
 
+func (p *plugin) activeGeneration() *rconsoleGeneration {
+	p.startMu.Lock()
+	defer p.startMu.Unlock()
+	if p.gen == nil || p.gen.ctx.Err() != nil {
+		return nil
+	}
+	return p.gen
+}
+
+// prefetchGeneration reserves one WaitGroup slot under startMu. Doing the
+// check and Add(1) with the same lock Stop uses to detach the generation
+// guarantees Stop cannot call Wait between the two, which would be a Go
+// WaitGroup reuse panic.
+func (p *plugin) prefetchGeneration(parent context.Context) (context.Context, *rconsoleGeneration) {
+	p.startMu.Lock()
+	defer p.startMu.Unlock()
+	if p.gen != nil && p.gen.ctx.Err() == nil {
+		p.gen.wg.Add(1)
+		return p.gen.ctx, p.gen
+	}
+	if parent != nil {
+		return context.WithoutCancel(parent), nil
+	}
+	return context.Background(), nil
+}
+
 func (p *plugin) Start(ctx context.Context) error {
 	p.startMu.Lock()
 	defer p.startMu.Unlock()
-	if p.started {
+	if p.gen != nil {
 		return nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	p.ctx, p.cancel = context.WithCancel(ctx)
-	p.started = true
-	for index := 0; index < p.options.Workers; index++ {
-		p.workers.Add(1)
-		go p.worker()
+	queueSize := p.options.QueueSize
+	if queueSize <= 0 {
+		queueSize = defaultQueueSize
+	}
+	workers := p.options.Workers
+	if workers <= 0 {
+		workers = defaultWorkers
+	}
+	genCtx, cancel := context.WithCancel(ctx)
+	gen := &rconsoleGeneration{
+		ctx:          genCtx,
+		cancel:       cancel,
+		jobs:         make(chan videoJob, queueSize),
+		galleryJobs:  make(chan galleryJob, queueSize),
+		douyinJobs:   make(chan douyinJob, queueSize),
+		xhsJobs:      make(chan xhsJob, queueSize),
+		miyousheJobs: make(chan miyousheJob, queueSize),
+	}
+	p.gen = gen
+	gen.wg.Add(workers)
+	for index := 0; index < workers; index++ {
+		go p.worker(gen)
 	}
 	return nil
 }
 
 func (p *plugin) Stop(ctx context.Context) error {
 	p.startMu.Lock()
-	if !p.started {
-		p.startMu.Unlock()
+	gen := p.gen
+	p.gen = nil
+	p.startMu.Unlock()
+	if p.helpHeroes != nil {
+		p.helpHeroes.clear()
+	}
+	if p.helpPNG != nil {
+		p.helpPNG.Clear()
+	}
+	if gen == nil {
 		return nil
 	}
-	p.started = false
-	cancel := p.cancel
-	p.cancel = nil
-	p.startMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
+	gen.cancel()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	done := make(chan struct{})
 	go func() {
-		p.workers.Wait()
+		gen.wg.Wait()
 		close(done)
 	}()
 	select {
 	case <-done:
-		p.drainJobs()
+		gen.drainJobs()
 		return nil
 	case <-ctx.Done():
+		// The detached generation is isolated from any future Start: finish
+		// draining its queues only after its own workers have exited.
+		go func() {
+			<-done
+			gen.drainJobs()
+		}()
 		return ctx.Err()
 	}
 }
 
 // drainJobs discards work that was queued but not started before shutdown. A
 // plugin generation must not replay stale senders into a later Start.
-func (p *plugin) drainJobs() {
+func (g *rconsoleGeneration) drainJobs() {
 	for {
 		select {
-		case <-p.jobs:
-		case <-p.galleryJobs:
-		case job := <-p.douyinJobs:
+		case <-g.jobs:
+		case <-g.galleryJobs:
+		case job := <-g.douyinJobs:
 			if job.prefetch != nil {
 				job.prefetch.abort()
 			}
-		case job := <-p.xhsJobs:
+		case job := <-g.xhsJobs:
 			if job.prefetch != nil {
 				job.prefetch.abort()
 			}
-		case job := <-p.miyousheJobs:
+		case job := <-g.miyousheJobs:
 			if job.prefetch != nil {
 				job.prefetch.abort()
 			}
@@ -883,28 +838,30 @@ func (p *plugin) drainJobs() {
 	}
 }
 
-func (p *plugin) worker() {
-	defer p.workers.Done()
+func (p *plugin) worker(gen *rconsoleGeneration) {
+	defer gen.wg.Done()
 	for {
-		p.startMu.Lock()
-		ctx := p.ctx
-		p.startMu.Unlock()
-		if ctx == nil {
+		// Prefer cancellation over buffered work so a stopped generation never
+		// starts a new job after its context was cancelled; drainJobs owns the
+		// remaining queue entries (including prefetch cleanup).
+		select {
+		case <-gen.ctx.Done():
 			return
+		default:
 		}
 		select {
-		case <-ctx.Done():
+		case <-gen.ctx.Done():
 			return
-		case job := <-p.jobs:
-			p.deliverVideo(ctx, job)
-		case job := <-p.galleryJobs:
-			p.deliverGallery(ctx, job)
-		case job := <-p.douyinJobs:
-			p.deliverDouyin(ctx, job)
-		case job := <-p.xhsJobs:
-			p.deliverXhs(ctx, job)
-		case job := <-p.miyousheJobs:
-			p.deliverMiyoushe(ctx, job)
+		case job := <-gen.jobs:
+			p.deliverVideo(gen.ctx, job)
+		case job := <-gen.galleryJobs:
+			p.deliverGallery(gen.ctx, job)
+		case job := <-gen.douyinJobs:
+			p.deliverDouyin(gen.ctx, job)
+		case job := <-gen.xhsJobs:
+			p.deliverXhs(gen.ctx, job)
+		case job := <-gen.miyousheJobs:
+			p.deliverMiyoushe(gen.ctx, job)
 		}
 	}
 }
@@ -917,8 +874,65 @@ func (p *plugin) handleHelp(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	if !config.Enabled {
 		return sdk.Next, nil
 	}
+	if c.Render == nil || p.helpTemplate == nil {
+		return p.replyHelpText(ctx, c)
+	}
+	background := p.helpHero(ctx, c)
+	cacheKey := pluginkit.CardPNGKey("rconsole.help", rconsoleHelpCardVersion, background.URI)
+	if cached, ok := p.helpPNG.Get(cacheKey); ok {
+		return p.replyHelpImage(ctx, c, cached, background)
+	}
+	html, err := p.helpTemplate.Render(helpCard(background.URI))
+	if err != nil {
+		return p.replyHelpText(ctx, c)
+	}
+	outcome := c.Render.RenderWithFallback(ctx, sdk.RenderRequest{
+		HTML: html,
+		Options: sdk.RenderOptions{
+			Width:             rconsoleHelpWidth,
+			Height:            rconsoleHelpHeight,
+			DeviceScaleFactor: 2,
+			WaitUntil:         sdk.WaitDocumentStable,
+			WaitSelector:      "#ready",
+			OmitBackground:    true,
+		},
+	})
+	if outcome.Image == nil {
+		p.logger.Warn("rconsole help card render fallback", "reason", outcome.Err)
+		return p.replyHelpText(ctx, c)
+	}
+	p.helpPNG.Put(cacheKey, outcome.Image.Data)
+	return p.replyHelpImage(ctx, c, outcome.Image.Data, background)
+}
+
+// replyHelpImage sends one finished menu PNG and records the pinned hero for
+// #查看原图. A PNG-cache hit still goes through this path, so skipping Chromium
+// never drops the origin receipt.
+func (p *plugin) replyHelpImage(ctx context.Context, c *sdk.Context, image []byte, background BackgroundImage) (sdk.Result, error) {
+	segments := []sdk.Segment{sdk.ImagePNG(image)}
+	if c.Event.GroupID > 0 && c.Event.UserID > 0 {
+		segments = []sdk.Segment{sdk.At(c.Event.UserID), segments[0]}
+	}
+	result, err := c.Reply(ctx, segments...)
+	if err != nil {
+		return sdk.Stop, err
+	}
+	if result.MessageID != 0 && (len(background.Original) > 0 || background.URI != "") {
+		pluginkit.StoreCardOrigin(ctx, c, PluginID, result.MessageID,
+			background.Original, background.OriginalMIME, background.URI != "")
+	}
+	return sdk.Stop, nil
+}
+
+// replyHelpText keeps the complete plain menu as the fallback contract; it
+// answers exactly like the previous text-only handler, without an At segment.
+func (p *plugin) replyHelpText(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
 	_, err := c.Reply(ctx, sdk.Text(helpText))
 	return sdk.Stop, err
+}
+
+func (p *plugin) handleOrigin(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return pluginkit.HandleCardOriginCommand(ctx, c, c != nil && readSettings(c.Config).Enabled)
 }
 
 // biliTiming records one Bilibili parse breakdown. It deliberately carries no
@@ -1058,7 +1072,9 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		bvid, cid := meta.BVID, meta.CID
 		go func() {
 			onlineStarted := time.Now()
-			onlineCtx, onlineCancel := context.WithTimeout(ctx, onlineTimeout)
+			// Derive the soft budget deadline from the injected clock (production
+			// time.Now) so tests can assert the exact 800ms budget deterministically.
+			onlineCtx, onlineCancel := context.WithDeadline(ctx, p.now().Add(onlineTimeout))
 			viewers, onlineErr := p.bili.onlineTotal(onlineCtx, bvid, cid)
 			onlineCancel()
 			results <- biliOnlineResult{
@@ -1085,7 +1101,12 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		}()
 	}
 	if onlineCh != nil {
-		res := <-onlineCh
+		var res biliOnlineResult
+		select {
+		case res = <-onlineCh:
+		case <-ctx.Done():
+			return sdk.Stop, ctx.Err()
+		}
 		timing.onlineMS = res.elapsedMS
 		if res.err == nil {
 			viewers := res.viewers
@@ -1093,7 +1114,12 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 		}
 	}
 	if coverCh != nil {
-		res := <-coverCh
+		var res biliCoverResult
+		select {
+		case res = <-coverCh:
+		case <-ctx.Done():
+			return sdk.Stop, ctx.Err()
+		}
 		timing.coverMS = res.elapsedMS
 		if res.err != nil {
 			p.logger.Warn("rconsole cover failed", "account", account, "video", videoKey, "error", res.err)
@@ -1344,16 +1370,14 @@ func (p *plugin) handleXiaoheiheMessage(ctx context.Context, c *sdk.Context) (sd
 }
 
 func (p *plugin) enqueueGallery(job galleryJob) bool {
-	p.startMu.Lock()
-	ctx := p.ctx
-	p.startMu.Unlock()
-	if ctx == nil || ctx.Err() != nil {
+	gen := p.activeGeneration()
+	if gen == nil {
 		return false
 	}
 	select {
-	case p.galleryJobs <- job:
+	case gen.galleryJobs <- job:
 		return true
-	case <-ctx.Done():
+	case <-gen.ctx.Done():
 		return false
 	default:
 		return false
@@ -1361,16 +1385,14 @@ func (p *plugin) enqueueGallery(job galleryJob) bool {
 }
 
 func (p *plugin) enqueueDouyin(job douyinJob) bool {
-	p.startMu.Lock()
-	ctx := p.ctx
-	p.startMu.Unlock()
-	if ctx == nil || ctx.Err() != nil {
+	gen := p.activeGeneration()
+	if gen == nil {
 		return false
 	}
 	select {
-	case p.douyinJobs <- job:
+	case gen.douyinJobs <- job:
 		return true
-	case <-ctx.Done():
+	case <-gen.ctx.Done():
 		return false
 	default:
 		return false
@@ -1378,16 +1400,14 @@ func (p *plugin) enqueueDouyin(job douyinJob) bool {
 }
 
 func (p *plugin) enqueue(job videoJob) bool {
-	p.startMu.Lock()
-	ctx := p.ctx
-	p.startMu.Unlock()
-	if ctx == nil || ctx.Err() != nil {
+	gen := p.activeGeneration()
+	if gen == nil {
 		return false
 	}
 	select {
-	case p.jobs <- job:
+	case gen.jobs <- job:
 		return true
-	case <-ctx.Done():
+	case <-gen.ctx.Done():
 		return false
 	default:
 		return false
@@ -1395,10 +1415,8 @@ func (p *plugin) enqueue(job videoJob) bool {
 }
 
 // biliCardRenderer builds one card renderer for the exact content height of
-// the current video. The template itself carries no fixed outer height, so a
-// wrapped meta row grows the viewport instead of pushing the footer outside the
-// screenshot. The cover is an inline data URI, so DOMContentLoaded is enough:
-// the image is decoded from memory and no network asset remains.
+// the current video. The cover is an inline data URI, so document_stable is
+// enough: the image is decoded from memory and no network asset remains.
 func (p *plugin) biliCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
 	if renderer == nil {
 		return nil, sdk.ErrRenderUnavailable
@@ -1407,8 +1425,8 @@ func (p *plugin) biliCardRenderer(renderer sdk.Renderer, height int) (*pluginkit
 		height = biliCardHeight(cardData{})
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.template, pluginkit.CardOptions{
-		Width: biliCardWidth, Height: height,
-		Timeout: 12 * time.Second, WaitUntil: "dom_content_loaded",
+		Width: biliCardWidth, Height: height, DeviceScaleFactor: 2,
+		Timeout: 12 * time.Second, WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready",
 	})
 }
 
@@ -1495,11 +1513,12 @@ func (p *plugin) renderCardWithMeta(ctx context.Context, store sdk.KVStore, rend
 				}
 			}
 			if data.HasCover {
-				if width, height, ok := dataURICoverSize(string(data.Cover)); ok {
-					data.CoverHeight, data.IsPortrait = biliCoverLayout(width, height)
+				width, height, ok := dataURICoverSize(string(data.Cover))
+				if !ok {
+					width, height = 0, 0
 				}
+				data.CoverHeight = glassCoverBandHeight(width, height)
 			}
-			data.ContentTop = biliContentTop(data)
 		}
 		card, cardErr := p.biliCardRenderer(renderer, biliCardHeight(data))
 		if cardErr != nil {
@@ -1526,7 +1545,7 @@ func biliCardCacheKey(account int64, meta videoMeta) string {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
 	titleHash := sha256.Sum256([]byte(meta.Title))
-	return fmt.Sprintf("rconsole:card:v15:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
+	return fmt.Sprintf("rconsole:card:v19:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
 }
 
 func (p *plugin) bindBiliCardCache(store sdk.KVStore) {
@@ -1560,7 +1579,7 @@ func (p *plugin) renderXhhCard(ctx context.Context, store sdk.KVStore, renderer 
 	}
 	data := buildXhhCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhh:card:v5:%d:%s", account, meta.LinkID)
+	cacheKey := fmt.Sprintf("rconsole:xhh:card:v6:%d:%s", account, meta.LinkID)
 	coverFailed := false
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		hasCover := data.Cover != ""
@@ -1806,32 +1825,51 @@ func buildCardData(meta videoMeta) cardData {
 	if meta.PubDate > 0 {
 		published = time.Unix(meta.PubDate, 0).Format("2006.01.02")
 	}
-	onlineTotal, onlineCount := "", ""
+	parts := []string{"UP 主 " + strings.TrimSpace(meta.Owner), meta.BVID, pageLabel, formatDuration(meta.Duration), biliPublishedLabel(published)}
 	if meta.Online != nil {
-		onlineTotal = formatCount(meta.Online.Total)
-		onlineCount = formatCount(meta.Online.Count)
+		online := "当前 " + formatCount(meta.Online.Total) + " 人在看"
+		if count := formatCount(meta.Online.Count); count != "" && meta.Online.Count > 0 {
+			online += "（网页端 " + count + " 人）"
+		}
+		parts = append(parts, online)
 	}
-	hasCover := strings.TrimSpace(meta.Cover) != ""
-	data := cardData{
-		Title: meta.Title, Owner: meta.Owner, Desc: desc,
-		BVID: meta.BVID, PageLabel: pageLabel, URL: meta.URL, Published: published,
-		Cover: template.URL(meta.Cover), CoverHeight: biliCoverDefaultHeight,
-		HasCover: hasCover, HasDesc: hasDesc,
-		Views: formatCount(meta.Stats.View), Likes: formatCount(meta.Stats.Like),
-		Coins: formatCount(meta.Stats.Coin), Favorites: formatCount(meta.Stats.Favorite),
-		Shares:   formatCount(meta.Stats.Share),
-		Replies:  formatCount(meta.Stats.Reply),
-		Duration: formatDuration(meta.Duration),
-		Online:   meta.Online != nil, OnlineTotal: onlineTotal, OnlineCount: onlineCount,
-		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
-		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
-		ScrimCSS:    template.CSS(pluginkit.CoverScrimCSS()),
-		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
-		Corners:     template.HTML(pluginkit.JournalCornersHTML()),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+	return cardData{
+		Title:    meta.Title,
+		Subtitle: strings.Join(parts, " · "),
+		Desc:     desc,
+		HasDesc:  hasDesc,
+		Stats: []biliCardStat{
+			{Value: formatCount(meta.Stats.View), Label: "播放"},
+			{Value: formatCount(meta.Stats.Like), Label: "点赞"},
+			{Value: formatCount(meta.Stats.Coin), Label: "投币"},
+			{Value: formatCount(meta.Stats.Favorite), Label: "收藏"},
+			{Value: formatCount(meta.Stats.Share), Label: "分享"},
+			{Value: formatCount(meta.Stats.Reply), Label: "评论"},
+		},
+		Cover:    template.URL(meta.Cover),
+		HasCover: strings.TrimSpace(meta.Cover) != "",
 	}
-	data.ContentTop = biliContentTop(data)
-	return data
+}
+
+// biliCardHeight measures the glass poster viewport: body and container
+// padding, the cover band, the header block, the 3x2 stat grid, the optional
+// description block and the footer.
+func biliCardHeight(data cardData) int {
+	layout := glassLayout{
+		TitleLines:  glassTitleLines(data.Title),
+		HasSubtitle: data.Subtitle != "",
+		StatRows:    2,
+	}
+	if data.HasCover {
+		layout.CoverBand = data.CoverHeight
+		if layout.CoverBand <= 0 {
+			layout.CoverBand = int(glassCoverBandDefault)
+		}
+	}
+	if data.HasDesc {
+		layout.DescLines = glassDescLines(data.Desc)
+	}
+	return layout.Height()
 }
 
 func buildXhhCardData(meta xhhMeta) xhhCardData {

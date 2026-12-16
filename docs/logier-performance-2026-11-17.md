@@ -13,27 +13,27 @@
 
 ## 2. 测量方法与环境
 
-- 仓库：`F:\Work\音无\音无`，master。
+- 仓库：`[workspace]\音无\音无`，master。
 - 基线 HEAD `a01b65e`；第 1 轮 `43b91ff`；第 2 轮 `5685ad8`。
-- Go `1.27.4`（`F:\Work\音无\tools\go\bin\go.exe`），`GOTOOLCHAIN=local`；`GOPATH`/`GOCACHE`/`GOTMPDIR` 均在 F 盘。
-- 渲染器：`go-render` 的 `cmd/renderer`，真实 Chromium 系浏览器 `D:\Program Files\Tabbit Browser\Application\Tabbit Browser.exe`（1.21.21.0），`-allow-network=false`、`-concurrency 1`、`-queue-size 8`、`-browser-start-timeout 30s`。
+- Go `1.27.4`（`[workspace]\音无\tools\go\bin\go.exe`），`GOTOOLCHAIN=local`；`GOPATH`/`GOCACHE`/`GOTMPDIR` 均在 F 盘。
+- 渲染器：`go-render` 的 `cmd/renderer`，真实 Chromium 系浏览器 `[program-files]\Tabbit Browser\Application\Tabbit Browser.exe`（1.21.21.0），`-allow-network=false`、`-concurrency 1`、`-queue-size 8`、`-browser-start-timeout 30s`。
 - 测量入口：`Otonashi/plugins/logier/perf_baseline_test.go` 的 `TestLogierPerfBaseline`；使用真实 HTTP `renderclient`、真实插件处理器、固定时钟/昵称/菜单/素材 fixture、每次运行在临时目录新建的 SQLite 库（2026-11-18 更正：旧文本写的“内存 KVStore”不成立，harness 从未使用内存存储；改存储口径必须另立场景名，不能与这些行比较）。每个场景 n=10、并发 1，渲染器在测量前已暖机，`browser_starts_total=1`。每个样本只计一个处理器（`timed_handlers=1`），场景所需的前置状态在计时前准备。
 - 渲染器命令：
 
 ```powershell
-Set-Location 'F:\Work\音无\音无\go-render'
-go build -o 'F:\Work\音无\verification-logs\logier-perf-20261117\tools\renderer.exe' ./cmd/renderer
-& 'F:\Work\音无\verification-logs\logier-perf-20261117\tools\renderer.exe' `
+Set-Location '[workspace]\音无\音无\go-render'
+go build -o '[workspace]\音无\verification-logs\logier-perf-20261117\tools\renderer.exe' ./cmd/renderer
+& '[workspace]\音无\verification-logs\logier-perf-20261117\tools\renderer.exe' `
   -addr 127.0.0.1:18081 `
-  -chromium 'D:\Program Files\Tabbit Browser\Application\Tabbit Browser.exe' `
+  -chromium '[program-files]\Tabbit Browser\Application\Tabbit Browser.exe' `
   -allow-network=false -concurrency 1 -queue-size 8 -browser-start-timeout 30s
 ```
 
 - 测量命令：
 
 ```powershell
-Set-Location 'F:\Work\音无\音无\Otonashi'
-$env:LOGIER_PERF_OUT = 'F:\Work\音无\verification-logs\logier-perf-20261117\baseline\perf-a01b65e-n10-c1.json'
+Set-Location '[workspace]\音无\音无\Otonashi'
+$env:LOGIER_PERF_OUT = '[workspace]\音无\verification-logs\logier-perf-20261117\baseline\perf-a01b65e-n10-c1.json'
 $env:LOGIER_PERF_RENDER_URL = 'http://127.0.0.1:18081'
 $env:LOGIER_PERF_METRICS_URL = 'http://127.0.0.1:18081/metrics'
 $env:LOGIER_PERF_SAMPLES = '10'
@@ -144,7 +144,7 @@ before = detached `43b91ff` worktree，after = `5685ad8` 工作区；两轮均�
 
 ## 6. 证据路径
 
-目录：`F:\Work\音无\verification-logs\logier-perf-20261117`
+目录：`[workspace]\音无\verification-logs\logier-perf-20261117`
 
 | 文件 | 内容 |
 |---|---|
@@ -217,7 +217,7 @@ before = detached `43b91ff` worktree，after = `5685ad8` 工作区；两轮均�
 
 ### 9.4 证据
 
-目录：`F:\Work\音无\verification-logs\fix-perf-20261118`
+目录：`[workspace]\音无\verification-logs\fix-perf-20261118`
 
 | 文件 | 内容 |
 |---|---|
@@ -275,7 +275,7 @@ before = detached `43b91ff` worktree，after = `5685ad8` 工作区；两轮均�
 
 ### 10.4 证据
 
-目录：`F:\Work\音无\verification-logs\batch3-20261118`
+目录：`[workspace]\音无\verification-logs\batch3-20261118`
 
 | 文件 | 内容 |
 |---|---|
@@ -377,7 +377,7 @@ before 为 `6c21203` 的干净渲染器，after 为最终代码；同机、同�
 
 ### 11.5 证据、代价与未测边界
 
-目录：`F:\Work\音无\verification-logs\help-first-20261118`
+目录：`[workspace]\音无\verification-logs\help-first-20261118`
 
 | 文件 | 内容 |
 |---|---|

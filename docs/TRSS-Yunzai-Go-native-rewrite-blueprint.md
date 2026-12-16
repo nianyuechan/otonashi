@@ -1,9 +1,9 @@
 # TRSS-Yunzai Go 原生重写可执行蓝图
 
 - 日期：2026-11-13
-- 范围：[app.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js)、[lib/](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib)、OneBot 适配器，以及 [plugins/](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins) 下 38 个一级目录；协议端固定为 SnowLuma v1.14.17（win-x64）。插件允许原生化重构，不设置长期 JS 兼容宿主。
+- 范围：[app.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js)、[lib/](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib)、OneBot 适配器，以及 [plugins/](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins) 下 38 个一级目录；协议端固定为 SnowLuma v1.14.17（win-x64）。插件允许原生化重构，不设置长期 JS 兼容宿主。
 - 目标：形成可以按批次实施、离线验证、灰度切换和随时回滚的 Go 架构，而不是做一次机械语法翻译。
-- 本次执行边界：只读源码、配置、既有报告与日志；未修改 `mysy2` 或 `D:\Toshikoshi_chan\Agent\SnowLuma` 下任何文件，未安装依赖、构建、启动任何服务，未执行 Git 写操作或访问插件上游网络。
+- 本次执行边界：只读源码、配置、既有报告与日志；未修改 `mysy2` 或 `[workspace-parent]\SnowLuma` 下任何文件，未安装依赖、构建、启动任何服务，未执行 Git 写操作或访问插件上游网络。
 
 ## 0. 决策摘要
 
@@ -34,55 +34,55 @@
 
 本次没有重做既有报告中的规模、性能和兼容面分析，主要复用：
 
-- [核心重构评估](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/outputs/trss-yunzai-refactor-assessment.md)：`lib/` 仅 3,268 物理行，框架与内置范围约 11,421 行；36 个目录有可加载入口；35 个插件目录直接导入核心内部路径；`miao/genshin` 与跨插件导入是主要兼容面。
-- [性能与稳定性基线](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/perf-baseline/outputs/TRSS-Yunzai-perf-stability-baseline.md)：OneBot 历史初始化异常/重连、Chromium 生命周期、Redis 计数放大和任务重叠风险。
+- [核心重构评估](file:///[workspace]/2026-11-12/trss-refactor-assessment/outputs/trss-yunzai-refactor-assessment.md)：`lib/` 仅 3,268 物理行，框架与内置范围约 11,421 行；36 个目录有可加载入口；35 个插件目录直接导入核心内部路径；`miao/genshin` 与跨插件导入是主要兼容面。
+- [性能与稳定性基线](file:///[workspace]/2026-11-12/perf-baseline/outputs/TRSS-Yunzai-perf-stability-baseline.md)：OneBot 历史初始化异常/重连、Chromium 生命周期、Redis 计数放大和任务重叠风险。
 
 必须保留的核心行为证据：
 
 | 契约 | 当前事实 | 目标处理 |
 |---|---|---|
-| 启动 | `Bot.run()` 依次初始化、监听 HTTP(S)、加载插件、加载事件与适配器，见 [bot.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L256-L273) | 显式 `App` 生命周期；适配器只有在插件注册完成后才接流量 |
-| 进程守护 | `app.js` 有 stop/daemon/pm2/start；PM2 为单应用、512M 阈值，见 [app.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js#L1-L31) 和 [pm2.yaml](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/pm2.yaml#L1-L7) | 过渡期可保留外部 PM2；目标由部署环境的 supervisor 管理 Go 与服务进程 |
-| 外层脚本 | `TRSS-Yunzai.sh` 启动 Dragonfly/Redis、设置 Chromium 路径并循环启动，见 [TRSS-Yunzai.sh](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/TRSS-Yunzai.sh#L1-L11) | Redis/Chromium 改独立服务；Go 启动器只做预检，不隐式修改系统状态 |
-| [Main.sh](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/Main.sh#L2-L2) | 可见层会释放并执行 `Main.sh.x`；未执行或解包，不能评价内部逻辑 | 不将其内部行为写成既定事实；切换脚本需单独人工确认 |
-| 分发 | 黑白名单/冷却 → 事件规范化 → Runtime → context → accept → 按优先级和规则顺序匹配，见 [loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L188-L290) | 单事件内保持顺序；规则返回 `false` 才继续；权限拒绝也有明确回复和停止语义 |
-| 跨事件并发 | 消息监听器没有等待 `plugins.deal(e)`，见 [message.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/events/message.js#L6-L13) | 默认允许不同事件并发；不擅自增加全局或每会话串行队列 |
-| 层级事件 | `Bot.em()` 逐级发射完整事件及父事件，见 [bot.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L367-L375) | 用显式事件展开器保持 `a.b.c → a.b → a` 顺序 |
-| 配置 | 默认/用户配置浅合并；群配置按 default、Bot 默认、群、Bot+群覆盖；变化防抖 5 秒，见 [config.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/config.js#L107-L179) | `atomic.Value` 配置快照；严格保留覆盖顺序和浅合并，不改成隐式深合并 |
-| 上下文 | 进程内 `stateArr`，支持超时、等待和 finish，见 [plugin.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/plugin.js#L72-L117) | 新会话使用 Redis；旧内存会话无法从 RDB 恢复，切换前排空或明确过期 |
-| Redis 计数 | 典型群消息每方向 16 个串行 `INCR`，见 [loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L467-L488) | pipeline 降低往返，但不擅自变成事务；逐键对账 |
-| OneBot | echo 超时 60 秒并终止 WS；初始化多处错误后仍读字段，见 [OneBotv11.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L17-L43) 和 [OneBotv11.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L1012-L1057) | typed API 结果、显式错误检查、echo 清理、有限重连退避；Cookie 请求按依赖拆分 |
-| 渲染 | 每次写 HTML、新建 page、导航和截图；无页面并发上限，见 [Renderer.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/Renderer.js#L38-L81) 和 [puppeteer.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L159-L189) | 唯一请求目录或内存 HTML、有界队列、每请求超时、`finally` 关页、致命故障才重启浏览器 |
+| 启动 | `Bot.run()` 依次初始化、监听 HTTP(S)、加载插件、加载事件与适配器，见 [bot.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L256-L273) | 显式 `App` 生命周期；适配器只有在插件注册完成后才接流量 |
+| 进程守护 | `app.js` 有 stop/daemon/pm2/start；PM2 为单应用、512M 阈值，见 [app.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js#L1-L31) 和 [pm2.yaml](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/pm2.yaml#L1-L7) | 过渡期可保留外部 PM2；目标由部署环境的 supervisor 管理 Go 与服务进程 |
+| 外层脚本 | `TRSS-Yunzai.sh` 启动 Dragonfly/Redis、设置 Chromium 路径并循环启动，见 [TRSS-Yunzai.sh](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/TRSS-Yunzai.sh#L1-L11) | Redis/Chromium 改独立服务；Go 启动器只做预检，不隐式修改系统状态 |
+| [Main.sh](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/Main.sh#L2-L2) | 可见层会释放并执行 `Main.sh.x`；未执行或解包，不能评价内部逻辑 | 不将其内部行为写成既定事实；切换脚本需单独人工确认 |
+| 分发 | 黑白名单/冷却 → 事件规范化 → Runtime → context → accept → 按优先级和规则顺序匹配，见 [loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L188-L290) | 单事件内保持顺序；规则返回 `false` 才继续；权限拒绝也有明确回复和停止语义 |
+| 跨事件并发 | 消息监听器没有等待 `plugins.deal(e)`，见 [message.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/events/message.js#L6-L13) | 默认允许不同事件并发；不擅自增加全局或每会话串行队列 |
+| 层级事件 | `Bot.em()` 逐级发射完整事件及父事件，见 [bot.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L367-L375) | 用显式事件展开器保持 `a.b.c → a.b → a` 顺序 |
+| 配置 | 默认/用户配置浅合并；群配置按 default、Bot 默认、群、Bot+群覆盖；变化防抖 5 秒，见 [config.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/config.js#L107-L179) | `atomic.Value` 配置快照；严格保留覆盖顺序和浅合并，不改成隐式深合并 |
+| 上下文 | 进程内 `stateArr`，支持超时、等待和 finish，见 [plugin.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/plugin.js#L72-L117) | 新会话使用 Redis；旧内存会话无法从 RDB 恢复，切换前排空或明确过期 |
+| Redis 计数 | 典型群消息每方向 16 个串行 `INCR`，见 [loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L467-L488) | pipeline 降低往返，但不擅自变成事务；逐键对账 |
+| OneBot | echo 超时 60 秒并终止 WS；初始化多处错误后仍读字段，见 [OneBotv11.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L17-L43) 和 [OneBotv11.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L1012-L1057) | typed API 结果、显式错误检查、echo 清理、有限重连退避；Cookie 请求按依赖拆分 |
+| 渲染 | 每次写 HTML、新建 page、导航和截图；无页面并发上限，见 [Renderer.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/Renderer.js#L38-L81) 和 [puppeteer.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L159-L189) | 唯一请求目录或内存 HTML、有界队列、每请求超时、`finally` 关页、致命故障才重启浏览器 |
 | 数据 | Redis 之外还有 LevelDB 和 Sequelize/SQLite；SQLite 模型含 JSON 字符串与自定义 getter/setter | 先副本读取和格式验证，再迁移；禁止直接改写唯一数据副本 |
 
 ### 1.2.1 SnowLuma 部署与 OneBot 连接事实
 
-**部署事实：**实际协议端是 [SnowLuma](file:///D:/Toshikoshi_chan/Agent/SnowLuma) v1.14.17（win-x64 打包版），OneBot 配置为 [onebot_2406354517.json](file:///D:/Toshikoshi_chan/Agent/SnowLuma/config/onebot_2406354517.json)，WebUI 配置为 [webui.json](file:///D:/Toshikoshi_chan/Agent/SnowLuma/config/webui.json)。SnowLuma 日志最后写入 2026-09-24 12:48，Yunzai 日志最后写入 2026-08-21；**两者当前都未运行**。WSL 中其他机器人和容器与本项目无关，不纳入架构、回放或切换范围。
+**部署事实：**实际协议端是 [SnowLuma](file:///[snowluma-root]) v1.14.17（win-x64 打包版），OneBot 配置为 [onebot_<bot-account>.json](file:///[snowluma-root]/config/onebot_<bot-account>.json)，WebUI 配置为 [webui.json](file:///[snowluma-root]/config/webui.json)。SnowLuma 日志最后写入 2026-09-24 12:48，Yunzai 日志最后写入 2026-08-21；**两者当前都未运行**。WSL 中其他机器人和容器与本项目无关，不纳入架构、回放或切换范围。
 
 **配置事实（所有凭据均打码）：**
 
 | 项目 | 当前配置与日志证据 | 对 Go 的约束 |
 |---|---|---|
-| 连接方式 | `networks.wsServers` 的 `ws-default` 监听 `127.0.0.1:3001/`，SnowLuma 日志也有 `listening 127.0.0.1:3001/`，见 [脱敏配置](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/snowluma-config-redacted.json) 和 [原始日志](file:///D:/Toshikoshi_chan/Agent/SnowLuma/logs/snowluma-2026-09-23.log#L42-L43) | 本蓝图把“框架主动连接协议端 WS Server”称为**正向 WS**：Go → SnowLuma `ws://127.0.0.1:3001/`。不增加其他协议或 HTTP 上报分支 |
-| 鉴权 | `ws-default.accessToken` 非空，值为 `***`；日志出现 `rejected unauthorized WebSocket upgrade`，见 [脱敏连接证据](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/snowluma-connection-evidence-redacted.json) | 只实现 OneBot 标准 `Authorization: Bearer ***`；凭据从环境变量或受限 secret 注入。鉴权拒绝可离线 mock，真实成功握手必须待实例启动验证 |
+| 连接方式 | `networks.wsServers` 的 `ws-default` 监听 `127.0.0.1:3001/`，SnowLuma 日志也有 `listening 127.0.0.1:3001/`，见 [脱敏配置](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/snowluma-config-redacted.json) 和 [原始日志](file:///[snowluma-root]/logs/snowluma-2026-09-23.log#L42-L43) | 本蓝图把“框架主动连接协议端 WS Server”称为**正向 WS**：Go → SnowLuma `ws://127.0.0.1:3001/`。不增加其他协议或 HTTP 上报分支 |
+| 鉴权 | `ws-default.accessToken` 非空，值为 `***`；日志出现 `rejected unauthorized WebSocket upgrade`，见 [脱敏连接证据](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/snowluma-connection-evidence-redacted.json) | 只实现 OneBot 标准 `Authorization: Bearer ***`；凭据从环境变量或受限 secret 注入。鉴权拒绝可离线 mock，真实成功握手必须待实例启动验证 |
 | 消息与角色 | `messageFormat=array`、`role=Universal`、`reportSelfMessage=false` | canonical event 以 array 消息段为输入；事件与 API 共用 Universal WS；自消息不上报是默认行为，需专门回归 |
 | HTTP | `http-default` 为 `127.0.0.1:3000/`，`enableWebSocket=false`；`httpClients=[]` | 没有 HTTP 上报客户端配置；3000 的 HTTP 服务不是本方案新增的 HTTP 上报链路，首期事件与动作只走上述 WS |
 | 其他 WS 外连 | `wsClients` 中名为 Maimai 的项目连接其他本地端口，日志为其独立重连错误 | 不属于 Yunzai ↔ SnowLuma 链路，不纳入迁移或回放 |
 | WebUI | 配置含密码哈希和盐，均记为 `***`；stdout 还证明历史日志可能含初始凭据 | WebUI 不是机器人数据面；其凭据和日志凭据行不得进入测试夹具或报告 |
 
-**拓扑差异与未决验证：**旧 Yunzai 源码是在 `2536` 提供 `/OneBotv11` 的 WS Server，见 [bot.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L147-L186) 和 [server.yaml](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/default_config/server.yaml#L1-L14)，即旧协议端主动连接框架的反向 WS；当前 SnowLuma 配置则提供 3001 的 WS Server，且没有指向 2536 的 `wsClients` 项。因此，**Go 目标按最新 SnowLuma 配置采用正向 WS，2536 仅作旧行为对照，不保留为第二条长期协议分支。** 两天 SnowLuma 样本没有可用于证明 Yunzai 与 `ws-default` 成功握手的记录，不能把“配置存在”写成“联合链路已验证”。
+**拓扑差异与未决验证：**旧 Yunzai 源码是在 `2536` 提供 `/OneBotv11` 的 WS Server，见 [bot.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L147-L186) 和 [server.yaml](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/default_config/server.yaml#L1-L14)，即旧协议端主动连接框架的反向 WS；当前 SnowLuma 配置则提供 3001 的 WS Server，且没有指向 2536 的 `wsClients` 项。因此，**Go 目标按最新 SnowLuma 配置采用正向 WS，2536 仅作旧行为对照，不保留为第二条长期协议分支。** 两天 SnowLuma 样本没有可用于证明 Yunzai 与 `ws-default` 成功握手的记录，不能把“配置存在”写成“联合链路已验证”。
 
 ### 1.3 本次新增日志用量证据
 
-**历史日志事实：**目录中共有 16 个未压缩 `.log`，其中 15 个 `command.YYYY-MM-DD.log`，另一个是 [error.log](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/logs/error.log)。本次命令统计只读取这 15 个 command 文件，日期为 2025-11-05 至 2026-08-21，日期不连续；未展开 `.gz/.zst` 补足样本。
+**历史日志事实：**目录中共有 16 个未压缩 `.log`，其中 15 个 `command.YYYY-MM-DD.log`，另一个是 [error.log](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/logs/error.log)。本次命令统计只读取这 15 个 command 文件，日期为 2025-11-05 至 2026-08-21，日期不连续；未展开 `.gz/.zst` 补足样本。
 
-普通规则的“开始处理”是 `info`，“完成”是 `mark`，而 command appender 阈值为 `warn`，见 [log.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/log.js#L51-L55) 和 [loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L266-L280)。因此：
+普通规则的“开始处理”是 `info`，“完成”是 `mark`，而 command appender 阈值为 `warn`，见 [log.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/log.js#L51-L55) 和 [loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L266-L280)。因此：
 
 - 普通规则开始数为 0，**不能解释为零用量**。
 - 有效用量代理是 **2,051 条普通规则完成日志**。
 - 定时任务有 **5,845 条开始和 5,845 条完成日志**，与用户命令严格分开。
 - “完成”表示规则返回非 `false` 且未抛错，不保证签到、更新、下载等外部业务实际成功。
-- 原始聚合见 [log-command-summary.json](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/log-command-summary.json)，可复算脚本为 [aggregate_command_logs.py](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/aggregate_command_logs.py)。
+- 原始聚合见 [log-command-summary.json](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/log-command-summary.json)，可复算脚本为 [aggregate_command_logs.py](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/aggregate_command_logs.py)。
 
 目录级结果：
 
@@ -105,7 +105,7 @@
 | `ZZZ-Plugin` | 1 | handleRule 1 | 唯一映射 |
 | 未映射显示名 | 56 | “喵喵”候选 55、“小飞插件_代发言”1 | **不归入任何目录的确证用量**；先确认历史/动态名称 |
 
-完整目录聚合见 [usage-by-directory.json](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/usage-by-directory.json)。**样本未命中不等于无人使用。** 全量切换前仍需用实际启用清单和未来授权的只读运行指标复核。
+完整目录聚合见 [usage-by-directory.json](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/usage-by-directory.json)。**样本未命中不等于无人使用。** 全量切换前仍需用实际启用清单和未来授权的只读运行指标复核。
 
 定时任务证据只用于隔离和资源规划：
 
@@ -115,17 +115,17 @@
 
 ### 1.4 本次新增依赖证据
 
-[plugin-imports.csv](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/plugin-imports.csv) 和 [plugin-dependency-summary.json](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/plugin-dependency-summary.json) 是只读词法扫描，不是 AST 或运行时加载图。
+[plugin-imports.csv](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/plugin-imports.csv) 和 [plugin-dependency-summary.json](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/plugin-dependency-summary.json) 是只读词法扫描，不是 AST 或运行时加载图。
 
 关键事实：
 
-- `genshin` 对 `miao-plugin` 有 15 个静态跨插件导入命中，例如 [user.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/genshin/model/user.js#L11-L12)。
-- StarRail 对 genshin/miao 有多处直接导入，例如 [challenge.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/StarRail-plugin/apps/challenge.js#L4-L9)；ZZZ 也直接导入 genshin 的 User/MysApi/NoteUser，例如 [plugin.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/ZZZ-Plugin/lib/plugin.js#L1-L8)。
+- `genshin` 对 `miao-plugin` 有 15 个静态跨插件导入命中，例如 [user.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/genshin/model/user.js#L11-L12)。
+- StarRail 对 genshin/miao 有多处直接导入，例如 [challenge.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/StarRail-plugin/apps/challenge.js#L4-L9)；ZZZ 也直接导入 genshin 的 User/MysApi/NoteUser，例如 [plugin.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/ZZZ-Plugin/lib/plugin.js#L1-L8)。
 - ark 对 miao/genshin 有较高静态扇出，但命中含 `backup/` 路径；不能把 45 次命中当成生产模块数，实施时必须判活。
-- liangshi 直接使用 miao 的 ProfileDmg、CharCfg、Common 与数据别名，证据见 [plugin-imports.csv](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/plugin-imports.csv#L2686-L2722)。
-- `rconsole-plugin` 未命中跨插件 import，但自身媒体/进程依赖很重：[tools.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/rconsole-plugin/apps/tools.js#L1-L12) 同时引入网络、子进程和核心 Puppeteer，多个工具封装 FFmpeg、BBDown、yt-dlp。
-- `logier-plugin` 的高频戳一戳只依赖自身配置/工具、消息段和可选 GPT，见 [Poke.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/apps/Poke.js#L4-L50)；但今日运势和签到直接启动 Puppeteer，见 [Jrys.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/apps/Jrys.js#L206-L221) 和 [Sign.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/apps/Sign.js#L171-L188)。
-- `logier` 对 `other` 的唯一静态跨插件边来自自身更新文件，不是高频功能的业务依赖，见 [plugin-imports.csv](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/plugin-imports.csv#L3839-L3839)。
+- liangshi 直接使用 miao 的 ProfileDmg、CharCfg、Common 与数据别名，证据见 [plugin-imports.csv](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/plugin-imports.csv#L2686-L2722)。
+- `rconsole-plugin` 未命中跨插件 import，但自身媒体/进程依赖很重：[tools.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/rconsole-plugin/apps/tools.js#L1-L12) 同时引入网络、子进程和核心 Puppeteer，多个工具封装 FFmpeg、BBDown、yt-dlp。
+- `logier-plugin` 的高频戳一戳只依赖自身配置/工具、消息段和可选 GPT，见 [Poke.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/apps/Poke.js#L4-L50)；但今日运势和签到直接启动 Puppeteer，见 [Jrys.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/apps/Jrys.js#L206-L221) 和 [Sign.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/apps/Sign.js#L171-L188)。
+- `logier` 对 `other` 的唯一静态跨插件边来自自身更新文件，不是高频功能的业务依赖，见 [plugin-imports.csv](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/plugin-imports.csv#L3839-L3839)。
 
 **推断：**“高用量 + 浅依赖”适合先做垂直切片；“高用量 + 重外部工具”适合先做独立服务再迁移。以下批次因此不是单纯按次数降序，也不以代码行数代替依赖深度。
 
@@ -416,10 +416,10 @@ type Image struct {
 | 批次 | 名单与顺序 | 用量/依赖证据 | 前置依赖与原生形态 |
 |---|---|---|---|
 | **B0 核心** | adapter（仅 OneBot/SnowLuma 正向 WS）→ system 注册骨架 → other 核心生命周期；example 仅测试 | OneBot 历史故障和核心路径；更新机制是框架能力 | canonical event、账号、配置、权限、Redis/会话、调度、渲染/媒体客户端。system 业务规则归 B1；other 的 miao 版本展示后置 B5 |
-| **B1 首批浅切片** | **logier 戳一戳** → system recall/status | 戳一戳 600，为单一最高规则；system 完成 7；[Poke.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/apps/Poke.js#L27-L50) 无 Redis/Chromium | B0；固定 RNG、配置、图片下载与 GPT fake；进程内 |
-| **B2 高频状态/图像切片** | logier 今日运势 → 签到 → 今日老婆 → 其余已观测 → deer | logier 其余已映射 190；deer 29。logier 直接 Puppeteer；deer 用 Redis 与 sharp 合成，见 [core.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/yunzai-plugin-deer-pipe/utils/core.js#L50-L149) | B1 + Redis 旧键 + 固定时钟 + 独立 renderer/图像对等；进程内业务 |
-| **B3 高频媒体** | rconsole **bili → douyin → general → 其他已观测 → 其余启用功能** | 总计 786；bili 565、douyin 169。无跨插件 import 命中，但 [tools.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/rconsole-plugin/apps/tools.js#L1-L12) 有子进程/渲染/网络 | 独立 media-worker、工具版本清单、下载/转码配额、临时文件回收；核心薄插件 |
-| **B4 中量浅领域切片** | yenai thumbUp 等 → xianxin mys 等 → memz whoAtme 等 | 47、34、4；yenai 有点赞规则与额外事件入口，[thumbUp.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/yenai-plugin/apps/thumbUp.js#L5-L18)；xianxin 有群转发/私聊差异 | B0/B2；账号好友、转发、HTTP fake。memz 的仓库轮询先由统一发布检查替代 |
+| **B1 首批浅切片** | **logier 戳一戳** → system recall/status | 戳一戳 600，为单一最高规则；system 完成 7；[Poke.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/logier-plugin/apps/Poke.js#L27-L50) 无 Redis/Chromium | B0；固定 RNG、配置、图片下载与 GPT fake；进程内 |
+| **B2 高频状态/图像切片** | logier 今日运势 → 签到 → 今日老婆 → 其余已观测 → deer | logier 其余已映射 190；deer 29。logier 直接 Puppeteer；deer 用 Redis 与 sharp 合成，见 [core.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/yunzai-plugin-deer-pipe/utils/core.js#L50-L149) | B1 + Redis 旧键 + 固定时钟 + 独立 renderer/图像对等；进程内业务 |
+| **B3 高频媒体** | rconsole **bili → douyin → general → 其他已观测 → 其余启用功能** | 总计 786；bili 565、douyin 169。无跨插件 import 命中，但 [tools.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/rconsole-plugin/apps/tools.js#L1-L12) 有子进程/渲染/网络 | 独立 media-worker、工具版本清单、下载/转码配额、临时文件回收；核心薄插件 |
+| **B4 中量浅领域切片** | yenai thumbUp 等 → xianxin mys 等 → memz whoAtme 等 | 47、34、4；yenai 有点赞规则与额外事件入口，[thumbUp.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/yenai-plugin/apps/thumbUp.js#L5-L18)；xianxin 有群转发/私聊差异 | B0/B2；账号好友、转发、HTTP fake。memz 的仓库轮询先由统一发布检查替代 |
 | **B5 共享领域底座** | miao 共享库 → genshin Mys/User/DB → liangshi 计算 → 三者已观测命令 | miao 的 55 条仅为未确认候选；genshin 10、liangshi 6。真实 import 扇出见第 1.4 节 | B0；冻结中性 domain API、SQLite 副本、游戏数据版本、渲染；不得让各插件重复实现 Mys/Profile |
 | **B6 高量歧义与 FanSky 非 Teyvat** | earth-k 已观测功能 → FanSky 打卡等非 Teyvat 功能 → earth 其余启用功能 | earth 两目录歧义合计 247；FanSky 20 + 仓库轮询 2,783 | **先由操作员选定 earth 唯一来源**；完整 earth 业务需要 B5；FanSky Teyvat 明确归 B7；发布检查与业务任务分离 |
 | **B7 游戏/资源套件** | FanSky Teyvat → StarRail/ZZZ → ark/liangshi 使用方 → flower/mora → phi | StarRail 4、ZZZ 1、flower/mora/phi 各 2；ark 样本未命中但共享扇出高。ZZZ 高频任务、mora 长任务单列证据 | B5/B6；游戏数据、共享 Profile、独立提醒/资源 worker；ark 的 backup 和缺失可选依赖先判活 |
@@ -427,7 +427,7 @@ type Image struct {
 | **B9 长尾与高风险能力** | agent、mc、nai、pixiv、San、TRSS/Yunzai.TRSS.me、xitian、y-tian | 样本无普通命令命中；子进程、动态脚本、AI、Web/代理等词法依赖较重 | 只迁实际启用功能；独立沙箱/AI 网关；TRSS 两目录先选唯一来源；高危远程命令逐项白名单 |
 | **不迁移** | `bin`、`plugins` 两个空目录；未被选定的重复目录 | 入口与源码统计为 0；重复目录统计相同或近乎相同 | 不擅自删除；在迁移清单中标记 retired/frozen |
 
-逐目录执行表见 [migration-batches.csv](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/migration-batches.csv)。
+逐目录执行表见 [migration-batches.csv](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/migration-batches.csv)。
 
 ## 6. 行为对等：历史日志回放 + 离线重放
 
@@ -439,8 +439,8 @@ type Image struct {
 
 | 来源 | 可提取内容 | 不能据此声称 |
 |---|---|---|
-| SnowLuma `snowluma-2026-09-23.log`、`snowluma-2026-09-24.log` | 共 149,437 行；人类可读事件包括群消息 12,012、群撤回 107、入群 12、群戳 165、表情回应 18、精华 3、退群 6、群邀请 1、login 1；图片标记 3,328、表情 206、视频 31、语音 37；`send_msg` 31 次提及；未提取到可解析的完整 OneBot JSON 对象；WS 监听、鉴权拒绝、socket reset 和会话关闭，见 [日志结构聚合](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/snowluma-log-summary.json) | 不能把人类可读摘要当作完整 OneBot JSON；不能把 Maimai 外连错误当作 Yunzai 链路；不能证明当前实例仍在运行 |
-| SnowLuma `Bridge.Action` | 可提取 action 名、`message_type`、群目标及 message 摘要；31 个 `send_msg` 动作摘要行均未记录 echo、响应 message_id 或 retcode（仅指日志未提供，不推断协议实际无响应），见 [动作结构](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/snowluma-action-structures.json) | 不能可靠还原完整回复内容、API 响应或请求—响应因果关系 |
+| SnowLuma `snowluma-2026-09-23.log`、`snowluma-2026-09-24.log` | 共 149,437 行；人类可读事件包括群消息 12,012、群撤回 107、入群 12、群戳 165、表情回应 18、精华 3、退群 6、群邀请 1、login 1；图片标记 3,328、表情 206、视频 31、语音 37；`send_msg` 31 次提及；未提取到可解析的完整 OneBot JSON 对象；WS 监听、鉴权拒绝、socket reset 和会话关闭，见 [日志结构聚合](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/snowluma-log-summary.json) | 不能把人类可读摘要当作完整 OneBot JSON；不能把 Maimai 外连错误当作 Yunzai 链路；不能证明当前实例仍在运行 |
+| SnowLuma `Bridge.Action` | 可提取 action 名、`message_type`、群目标及 message 摘要；31 个 `send_msg` 动作摘要行均未记录 echo、响应 message_id 或 retcode（仅指日志未提供，不推断协议实际无响应），见 [动作结构](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/snowluma-action-structures.json) | 不能可靠还原完整回复内容、API 响应或请求—响应因果关系 |
 | Yunzai 15 个 command 日志与 error.log | 插件显示名/方法、完成与耗时、定时任务/cron、部分渲染模板和错误栈；普通规则完成 2,051、任务开始/完成各 5,845 | command appender 为 warn，普通消息与规则开始的 info 不完整；不能把完成日志当作原始输入或外部业务成功 |
 | 两侧联合 | 可提供协议事件形态、插件规则名称、动作类型和故障类别 | **日期不重叠**：SnowLuma 为 2026-09-23/24，Yunzai 最新为 2026-08-21；又没有共同 echo/message_id，不能按“时间接近”拼成同一次消息往返 |
 
@@ -654,19 +654,19 @@ M6 的“全量”指**经清单确认需要保留的功能**，不是把空目�
 
 ## 附录 B：可复核产物
 
-- [历史命令/任务明细 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/log-command-usage.csv)
-- [历史日志聚合 JSON](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/log-command-summary.json)
-- [目录用量聚合](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/usage-by-directory.json)
-- [日志聚合脚本](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/aggregate_command_logs.py)
-- [目录用量聚合脚本](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/aggregate_usage_by_directory.py)
-- [静态导入明细](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/plugin-imports.csv)
-- [插件依赖汇总 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/plugin-dependencies.csv)
-- [插件依赖汇总 JSON](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/plugin-dependency-summary.json)
-- [依赖扫描脚本](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/scan_plugin_dependencies.py)
-- [逐目录迁移批次表](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/migration-batches.csv)
-- [SnowLuma 脱敏配置与 token 存在性](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/snowluma-config-redacted.json)
-- [SnowLuma 日志结构聚合](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/snowluma-log-summary.json)
-- [SnowLuma 脱敏连接证据](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/snowluma-connection-evidence-redacted.json)
-- [SnowLuma 动作字段结构](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/snowluma-action-structures.json)
-- [SnowLuma 配置/日志脱敏脚本](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/inspect_snowluma.py)
-- [SnowLuma 日志聚合脚本](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-13/go-rewrite-blueprint/work/analyze_snowluma_logs.py)
+- [历史命令/任务明细 CSV](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/log-command-usage.csv)
+- [历史日志聚合 JSON](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/log-command-summary.json)
+- [目录用量聚合](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/usage-by-directory.json)
+- [日志聚合脚本](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/aggregate_command_logs.py)
+- [目录用量聚合脚本](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/aggregate_usage_by_directory.py)
+- [静态导入明细](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/plugin-imports.csv)
+- [插件依赖汇总 CSV](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/plugin-dependencies.csv)
+- [插件依赖汇总 JSON](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/plugin-dependency-summary.json)
+- [依赖扫描脚本](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/scan_plugin_dependencies.py)
+- [逐目录迁移批次表](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/migration-batches.csv)
+- [SnowLuma 脱敏配置与 token 存在性](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/snowluma-config-redacted.json)
+- [SnowLuma 日志结构聚合](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/snowluma-log-summary.json)
+- [SnowLuma 脱敏连接证据](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/snowluma-connection-evidence-redacted.json)
+- [SnowLuma 动作字段结构](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/snowluma-action-structures.json)
+- [SnowLuma 配置/日志脱敏脚本](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/inspect_snowluma.py)
+- [SnowLuma 日志聚合脚本](file:///[workspace]/2026-11-13/go-rewrite-blueprint/work/analyze_snowluma_logs.py)

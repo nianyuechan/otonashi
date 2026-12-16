@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -69,6 +70,9 @@ type noticeStore struct {
 	getErr   error
 	setErr   error
 	setCalls int
+	// nxWins counts the SetNX calls that actually claimed the key; attempts are
+	// counted by setCalls, so a concurrent burst can show 8 attempts and 1 win.
+	nxWins int
 }
 
 func newNoticeStore() *noticeStore {
@@ -128,6 +132,7 @@ func (s *noticeStore) SetNX(_ context.Context, key string, data []byte, ttl time
 	if value, ok := s.values[key]; ok && (value.expires.IsZero() || s.now().Before(value.expires)) {
 		return false, nil
 	}
+	s.nxWins++
 	value := noticeValue{data: append([]byte(nil), data...)}
 	if ttl > 0 {
 		value.expires = s.now().Add(ttl)
@@ -170,6 +175,13 @@ func (s *noticeStore) advance(delta time.Duration) {
 
 func newWelcomeManager(t *testing.T, sender *captureSender, store pluginmanager.StoreProvider, querier sdk.Querier, layers map[string]pluginconfig.Layers, opts logier.WelcomeOptions) (*pluginmanager.Manager, *pluginconfig.Registry) {
 	t.Helper()
+	if opts.Avatar == nil {
+		// Keep the pre-existing cases offline: the production default downloads
+		// the real qlogo avatar, while these tests pin the text-only fallback.
+		opts.Avatar = func(context.Context, int64) ([]byte, error) {
+			return nil, errors.New("welcome avatar disabled in test")
+		}
+	}
 	if layers == nil {
 		layers = map[string]pluginconfig.Layers{logier.WelcomePluginID: {}}
 	}
@@ -430,24 +442,27 @@ func TestWelcomeConcurrentSameGroupOnlyOneSend(t *testing.T) {
 	if got := querier.count(); got != 1 {
 		t.Fatalf("concurrent member queries = %d", got)
 	}
-	if store.setCalls != 1 {
-		t.Fatalf("concurrent cooldown writes = %d", store.setCalls)
+	if store.nxWins != 1 {
+		t.Fatalf("concurrent cooldown claims = %d, want exactly one winner", store.nxWins)
 	}
 }
 
 func TestWelcomeStorageAndSendFailures(t *testing.T) {
-	t.Run("read_failure", func(t *testing.T) {
+	t.Run("unavailable", func(t *testing.T) {
+		// The cooldown is one conditional write now, so an unavailable store
+		// surfaces on that write; the classification must stay distinct from an
+		// ordinary write error.
 		sender := &captureSender{}
 		store := newNoticeStore()
-		store.getErr = errors.New("kv read refused")
+		store.setErr = fmt.Errorf("kv unavailable: %w", sdk.ErrStoreUnavailable)
 		querier := &noticeQuerier{info: sdk.GroupMemberInfo{GroupID: 100, UserID: 20, Nickname: "群成员"}}
 		manager, _ := newWelcomeManager(t, sender, store, querier, nil, logier.WelcomeOptions{Random: func(int) int { return 0 }})
 		err := manager.HandleEvent(context.Background(), noticeEvent(10, 100, 20, "group_increase", "approve"))
-		if err == nil || !strings.Contains(err.Error(), "read cooldown") {
-			t.Fatalf("read failure error = %v", err)
+		if err == nil || !strings.Contains(err.Error(), "cooldown unavailable") {
+			t.Fatalf("unavailable store error = %v", err)
 		}
 		if len(sender.snapshot()) != 0 || querier.count() != 0 {
-			t.Fatalf("read failure sent or queried")
+			t.Fatalf("unavailable store sent or queried")
 		}
 	})
 

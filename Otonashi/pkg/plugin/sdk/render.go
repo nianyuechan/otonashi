@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// MaxRenderImageBytes is the largest PNG a plugin should send in one message.
+// MaxRenderImageBytes is the largest rendered image a plugin should send in one message.
 // 8 MiB becomes roughly 11 MiB after the base64 encoding the OneBot array
 // format uses, so the limit keeps one card from dominating a send budget.
 const MaxRenderImageBytes = 8 << 20
@@ -25,18 +25,23 @@ var (
 	// render" from "my plugin generation has stopped" and "I never declared
 	// the capability".
 	ErrRenderUnavailable = errors.New("plugin render backend is unavailable")
-	// ErrRenderImageTooLarge reports a successful render whose PNG exceeds
+	// ErrRenderImageTooLarge reports a successful render whose image exceeds
 	// MaxRenderImageBytes. A plugin should answer with text instead of sending
 	// that image.
 	ErrRenderImageTooLarge = errors.New("render image exceeds the send limit")
 )
 
-// RenderRequest describes one HTML to PNG render. Only HTML and the options
+// RenderRequest describes one HTML to image render. Only HTML and the options
 // below cross the contract: plugins never see the HTTP request, retry policy,
 // auth token, or response classification.
 type RenderRequest struct {
-	HTML    string
-	Options RenderOptions
+	HTML string
+	// FilePath optionally renders a local HTML file through the render
+	// service's file:// path instead of inline HTML. It is only honoured when
+	// the service is started with an allowlisted file root; the inline-HTML
+	// contract remains the default and the fallback for other cards.
+	FilePath string
+	Options  RenderOptions
 }
 
 // RenderOptions mirrors the viewport and wait settings understood by the
@@ -59,14 +64,21 @@ type RenderOptions struct {
 	// The HTML must keep the desired transparent regions unpainted; false keeps
 	// the existing default-background behavior for every other card.
 	OmitBackground bool
+	// CaptureSelector captures the first matching element instead of the viewport.
+	CaptureSelector string
+	// ImageFormat is "", "png", or "jpeg". Empty keeps the PNG default.
+	ImageFormat string
+	// ImageQuality is the JPEG quality. Zero uses the service default.
+	ImageQuality int
 }
 
-// RenderImage is one decoded PNG produced by the render service. Width and
-// Height describe the captured viewport in pixels.
+// RenderImage is one image produced by the render service. Format is "png" or
+// "jpeg"; Width and Height describe the captured pixels.
 type RenderImage struct {
 	Data   []byte
 	Width  int
 	Height int
+	Format string
 }
 
 // RenderOutcome is the result of RenderWithFallback. Exactly one of Image and
@@ -79,7 +91,7 @@ type RenderOutcome struct {
 	Err   error
 }
 
-// Renderer renders HTML card templates into PNG images.
+// Renderer renders HTML card templates into images.
 //
 // Context.Render and TaskContext.Render are always non-nil facades over this
 // interface, and they gate every call in three layers before the backend is
@@ -91,7 +103,7 @@ type RenderOutcome struct {
 //  3. the core injected a render backend, otherwise ErrRenderUnavailable.
 //
 // Render reports a successful capture or the classified backend error, and
-// rejects a PNG larger than MaxRenderImageBytes with ErrRenderImageTooLarge.
+// rejects an image larger than MaxRenderImageBytes with ErrRenderImageTooLarge.
 // RenderWithFallback never fails silently: it returns either an image or a
 // readable Chinese text fallback, so a plugin can reply with text instead of
 // dropping the interaction. Data returned by either method is a copy, so a

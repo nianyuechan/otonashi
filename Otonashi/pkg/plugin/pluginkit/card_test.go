@@ -17,6 +17,7 @@ type cardRendererStub struct {
 	image   sdk.RenderImage
 	outcome sdk.RenderOutcome
 	err     error
+	request sdk.RenderRequest
 }
 
 func (s *cardRendererStub) Render(context.Context, sdk.RenderRequest) (sdk.RenderImage, error) {
@@ -26,7 +27,8 @@ func (s *cardRendererStub) Render(context.Context, sdk.RenderRequest) (sdk.Rende
 	return s.image, nil
 }
 
-func (s *cardRendererStub) RenderWithFallback(context.Context, sdk.RenderRequest) sdk.RenderOutcome {
+func (s *cardRendererStub) RenderWithFallback(_ context.Context, request sdk.RenderRequest) sdk.RenderOutcome {
+	s.request = request
 	if s.err != nil {
 		return sdk.RenderOutcome{Text: "core fallback", Err: s.err}
 	}
@@ -122,6 +124,22 @@ func TestCardRendererCompressesRenderedPNG(t *testing.T) {
 	}
 	if _, format, err := DecodeCardBytes(result.Segment); err != nil || format != "png" {
 		t.Fatalf("card segment format=%s err=%v", format, err)
+	}
+}
+
+func TestCardRendererForwardsTransparentBackgroundOption(t *testing.T) {
+	renderer := &cardRendererStub{outcome: sdk.RenderOutcome{
+		Image: &sdk.RenderImage{Data: cardPNG(t, 2, 2, false), Width: 2, Height: 2},
+	}}
+	card, err := NewCardRenderer(renderer, "test", `<html><body><div id="ready">{{.Title}}</div></body></html>`, CardOptions{OmitBackground: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := card.Render(context.Background(), map[string]string{"Title": "标题"}, "兜底"); !result.Image {
+		t.Fatalf("render result = %+v", result)
+	}
+	if !renderer.request.Options.OmitBackground {
+		t.Fatal("transparent background option was dropped")
 	}
 }
 

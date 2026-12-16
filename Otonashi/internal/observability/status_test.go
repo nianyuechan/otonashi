@@ -16,7 +16,7 @@ func testSnapshot() StatusSnapshot {
 		OneBot: OneBotStatus{
 			Connected: true, ConnectTotal: 3, DisconnectTotal: 2, MalformedEventsTotal: 4,
 		},
-		Dispatcher: DispatcherStatus{DeliveredTotal: 10, DroppedTotal: 1, QueueDepth: 2},
+		Dispatcher: DispatcherStatus{DeliveredTotal: 10, DroppedTotal: 1, QueueDepth: 2, MessagesTotal: 6},
 		Render:     RenderStatus{RequestsTotal: 7, FailuresTotal: 1, FallbacksTotal: 1},
 		Plugins:    PluginStatus{Running: 2, IDs: []string{"builtin.debug", "bench.workload"}},
 		TriggerStats: TriggerStatsStatus{
@@ -154,6 +154,9 @@ func TestStatusResponseCarriesNoFreeText(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(body)
+	if !strings.Contains(text, `"messages_total":6`) {
+		t.Fatalf("status body must expose the sanitized messages_total counter: %s", text)
+	}
 	for _, forbidden := range []string{"access_token", "auth_token", "password", "secret", "ws://", "http://", ".sqlite"} {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("status body contains %q: %s", forbidden, text)
@@ -197,9 +200,24 @@ func TestStatusTriggerStatsIsGlobalAndCountOnly(t *testing.T) {
 		t.Fatalf("trigger_stats plugins = %+v", stats.Plugins)
 	}
 	text := string(body)
+	// trigger_stats 只能有全局计数与插件 ID。按该对象自身的 JSON 检查，避免把
+	// dispatcher.messages_total 这类脱敏计数器误判成消息正文泄漏。
+	var scoped struct {
+		TriggerStats json.RawMessage `json:"trigger_stats"`
+	}
+	if err := json.Unmarshal(body, &scoped); err != nil {
+		t.Fatalf("decode trigger_stats scope: %v", err)
+	}
+	statsText := string(scoped.TriggerStats)
 	for _, forbidden := range []string{"group_id", "account_id", "user_id", "message", "command"} {
+		if strings.Contains(statsText, forbidden) {
+			t.Fatalf("trigger_stats leaked %q: %s", forbidden, statsText)
+		}
+	}
+	// 整包仍不得出现真实身份字段。
+	for _, forbidden := range []string{"group_id", "account_id", "user_id"} {
 		if strings.Contains(text, forbidden) {
-			t.Fatalf("trigger_stats leaked %q: %s", forbidden, text)
+			t.Fatalf("status body leaked %q: %s", forbidden, text)
 		}
 	}
 }

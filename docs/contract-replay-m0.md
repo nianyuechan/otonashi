@@ -16,7 +16,7 @@
 | `Otonashi/internal/contractreplay/wire.go` | 本地 `httptest` + `coder/websocket` 的假 OneBot v11 服务端 |
 | `Otonashi/cmd/contract-replay/` | 只调用上述执行器的薄 CLI |
 
-`SchemaVersion = 1`，`SuiteName = "otonashi-m0-contract-replay"`。上限：manifest 4 MiB、64 case、单事件 256 KiB、64 action、32 error、128 store op、32 rule、64 字段名、16 依据、32 差异、16 设置层、32 组、64 策略 ID、32 随机值、16 账号图库项、16 种子项、16 消息段。
+`SchemaVersion = 1`，`SuiteName = "otonashi-m0-contract-replay"`。上限：manifest 4 MiB、64 case、单事件 256 KiB、64 action、32 error、128 store op、32 rule、64 字段名、16 依据、32 差异、16 设置层、32 组、64 策略 ID、32 随机值、16 账号图库项、16 种子项、16 消息段、16 条 `setup.messages` 只读 `get_msg` 桩。
 
 ## 2. 三份清单
 
@@ -24,14 +24,14 @@
 |---|---:|---|---|
 | `internal/contractreplay/testdata/decoder-manifest.json` | 6 | `decoder.static` | 真实 `onebotv11.DecodeEvent` + 规范事件：2^53+1 ID、私聊 mixed/未知 mface 段、空数组/非数组/缺 message、群成员 notice 身份回填 |
 | `internal/contractreplay/testdata/b1-core-manifest.json` | 16 | `core.order`/`core.accept`/`core.permission`/`core.config`/`core.store`/`core.error`/`core.wireerror` | 规则顺序与 `sdk.Next`/`Stop`、accept next/break/return、主人/群主/管理员与私聊绕过、分层配置、存储 6 类 op 与 seed、handler 错误、wire API 非零 retcode |
-| `internal/contractreplay/testdata/b1-plugin-manifest.json` | 15 | `b1.system`/`b1.poke`/`b1.product` | `#撤回` 双重删除、普通用户/无引用/畸形引用静默、精确 int64 reply；poke 自戳/他人/阈值两侧/文本失败回落/非法图片/账号素材/禁用；system 与 poke 共存 |
+| `internal/contractreplay/testdata/b1-plugin-manifest.json` | 30 | `b1.system`/`b1.poke`/`b1.product`/`b1.yenai` | `#撤回` 双重删除、普通用户/无引用/畸形引用静默、精确 int64 reply；poke 自戳/他人/阈值两侧/文本失败回落/非法图片/账号素材/禁用；system 与 poke 共存；`b1.yenai` 的引用撤回主人/普通成员、跨群拒绝、群管撤他人、撤回通知（核心主人回落/显式覆写/好友直发/特殊段降级/负数 `message_id` 命中暂存、管理撤回标题、暂存发信人快照）与 UTC 固定时间行 |
 
-合计 37 例。所有例子的 `source.kind` 为 `synthetic`、`source.reference` 为 `static-spec`、`coverage` 为 `synthetic-complete`；`differences.status` 只使用 `reserved`/`intentional-change`/`unresolved` 三种登记值，未把未解决差异计为 PASS。
+合计 52 例。所有例子的 `source.kind` 为 `synthetic`、`source.reference` 为 `static-spec`、`coverage` 为 `synthetic-complete`；`differences.status` 只使用 `reserved`/`intentional-change`/`unresolved` 三种登记值，未把未解决差异计为 PASS。
 
 ## 3. 执行语义
 
 - `transport`：`decoder` 只解码；`memory` 用记录式 sender；`wire` 走本地假 OneBot Universal WebSocket，记录每个请求帧并按 echo 回包。
-- `profile`：`closedProfiles` 是唯一注册表（`decoder.static`；`core.order/accept/permission/config/store/error`；`core.wireerror`；`b1.system/poke/product`），每项固定 transport/trace 组合。未知 profile、transport/trace 不匹配在加载期报 `schema.profile_unknown`/`schema.profile_transport`/`schema.profile_trace`；解析与执行共用 `validateProfile`，构造 `Case` 或调用 `RunCase` 也绕不过。
+- `profile`：`closedProfiles` 是唯一注册表（`decoder.static`；`core.order/accept/permission/config/store/error`；`core.wireerror`；`b1.system/poke/product/yenai`），每项固定 transport/trace 组合。未知 profile、transport/trace 不匹配在加载期报 `schema.profile_unknown`/`schema.profile_transport`/`schema.profile_trace`；解析与执行共用 `validateProfile`，构造 `Case` 或调用 `RunCase` 也绕不过。`b1.yenai` 以 `Now` + `Location: UTC` 装配 yenai，撤回通知的时间行因此与时区无关。
 - 断言语义：decoder 例必须写 `event` 或 `event_error` 之一，禁止 `silent`、actions、errors、store；非 decoder 的非 silent 例必须有可观测断言，否则 `schema.required`。`synthetic-complete` 携带非空 `missing_fields` 一律 `schema.conflict`，不允许“完整覆盖”与缺字段并存。
 - 未解决差异：`differences.status=unresolved` 使 `Runnable=false`，`RunManifest` 返回 `NOT_RUN` 并带 `unresolved differences: <ids>`；CLI 进程非零，不会自动降级为 `reserved` 或计 PASS。
 - `trace`：`sdk` 必须带 `matched_rules`；`n/a` 的实际规则序列必须为空。未执行 trace 断言不会被当作通过。
@@ -47,7 +47,7 @@
 从 `Otonashi` 目录：
 
 ```powershell
-& 'F:\Work\音无\tools\go\bin\go.exe' run ./cmd/contract-replay `
+& '[workspace]\音无\tools\go\bin\go.exe' run ./cmd/contract-replay `
   -manifest internal/contractreplay/testdata/decoder-manifest.json `
   -manifest internal/contractreplay/testdata/b1-core-manifest.json `
   -manifest internal/contractreplay/testdata/b1-plugin-manifest.json
@@ -63,7 +63,7 @@
 
 `Otonashi/cmd/contract-replay/main_test.go` 把入口语义纳入标准 `go test`，在系统临时目录构建一次真实可执行文件（目录名为 `contract-replay-cli-*`），每个断言都读取子进程实际退出码与分离的 stdout/stderr，不在进程内调用 `run()` 冒充退出码：
 
-- 原三份清单连续两次运行：exit 0、37 PASS、stdout 可完整解析且两次逐字节一致、stderr 只承载摘要与失败诊断。
+- 原三份清单连续两次运行：exit 0、52 PASS、stdout 可完整解析且两次逐字节一致、stderr 只承载摘要与失败诊断。
 - 改错一项 `expected.event.self_id`：exit 1，FAIL 差异路径为 `event.self_id`，stderr 同时给出 `case_id` 与路径。
 - 缺失 manifest、截断 JSON、无 `-manifest`：exit 2。
 - 四类 Batch 1 变异：unresolved → `NOT_RUN`（exit 1，理由含 `unresolved differences`）；`synthetic-complete`+缺字段、未知 profile、decoder 静默 → 加载期 `schema.conflict`/`schema.profile_unknown`（exit 2）。
@@ -74,7 +74,7 @@
 
 包测试还在独占 TEMP/TMP 父目录下执行，`go test` 进程退出后由外部枚举该父目录，确认没有 `contract-replay-cli-*` 目录或 `contract-replay.exe` 残留；该进程外检查在修复前同样执行，曾稳定复现每次成功运行遗留一个 18,830,848 B 程序。
 
-同一组清单连续运行两次，stdout 应逐字节相同；更名后复核仍为 37 PASS，SHA-256 `4CC78E68690DA0F01DB58EA147133F6876AF008613FC20CAF2B951B6EDEA6A26`（28,394 B）。
+同一组清单连续运行两次，stdout 应逐字节相同（2026-11-17 更名时复核为 37 PASS、SHA-256 `4CC78E68690DA0F01DB58EA147133F6876AF008613FC20CAF2B951B6EDEA6A26`（28,394 B）；2026-12-15 增补 `b1.yenai` 两例后以 `cmd/contract-replay/main_test.go` 的 52 PASS 稳测为准）。
 
 ## 5. 产品装配薄测试
 

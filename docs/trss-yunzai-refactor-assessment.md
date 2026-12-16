@@ -1,7 +1,7 @@
 # TRSS-Yunzai 核心重构技术可行性评估
 
 - 评估日期：2026-11-12
-- 主实例：`d:\Toshikoshi_chan\Agent\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai`
+- 主实例：`[workspace]\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai`
 - 目标：判断用另一种语言重构能否提升性能、稳定性与可维护性，并比较完整重写、新语言核心兼容 JS 插件、保留 Node 核心加侧车三条路线。
 - 执行边界：全程只读；未修改项目文件，未安装依赖，未构建或启动机器人，未运行 `tsab`，未执行 Git 写操作，未访问插件上游网络。
 - 时间预算口径：不以工作量或工期否决任何路线；结论依据是行为一致性风险、生态维护成本、性能与稳定性收益。
@@ -75,7 +75,7 @@
 | `plugins/example/` | 5 | 675 | 示例插件 |
 | **框架与内置范围合计** | **56** | **11,421** | 比单独看 `lib/` 更能代表核心重写范围 |
 
-核心入口可见 [app.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js#L1-L31)，插件与适配器运行关系见 [bot.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L256-L273)。
+核心入口可见 [app.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js#L1-L31)，插件与适配器运行关系见 [bot.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L256-L273)。
 
 ### 3.2 插件总量
 
@@ -110,16 +110,16 @@
 
 **事实：**
 
-- `app.js` 支持 `stop/daemon/pm2/start` 等模式；`daemon` 用同步子进程循环守护，最终创建 `global.Bot` 并调用 `Bot.run()`，见 [app.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js#L1-L31)。
-- `Bot.run()` 依次执行初始化、HTTP/HTTPS 监听、插件加载、事件与适配器加载，然后发出 `online`，见 [bot.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L256-L273)。
-- PM2 配置为单应用 `TRSS-Yunzai`，`max_memory_restart: 512M`，指数退避重启延迟 1000ms，见 [pm2.yaml](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/pm2.yaml#L1-L7)。
-- 初始化会设置上海时区、捕获 `uncaughtException/unhandledRejection`，并初始化 Redis，见 [init.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/init.js#L17-L63)。
+- `app.js` 支持 `stop/daemon/pm2/start` 等模式；`daemon` 用同步子进程循环守护，最终创建 `global.Bot` 并调用 `Bot.run()`，见 [app.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js#L1-L31)。
+- `Bot.run()` 依次执行初始化、HTTP/HTTPS 监听、插件加载、事件与适配器加载，然后发出 `online`，见 [bot.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L256-L273)。
+- PM2 配置为单应用 `TRSS-Yunzai`，`max_memory_restart: 512M`，指数退避重启延迟 1000ms，见 [pm2.yaml](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/pm2.yaml#L1-L7)。
+- 初始化会设置上海时区、捕获 `uncaughtException/unhandledRejection`，并初始化 Redis，见 [init.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/init.js#L17-L63)。
 
 **技术判断：** 当前是所有 JS 插件共享一个主进程和全局状态的结构。新语言可以改善核心故障隔离，但如果继续把所有插件放进同一个 JS 宿主，插件间的故障域仍然共享。
 
 ### 4.2 插件发现、加载、生命周期和热更新
 
-[loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L45-L168) 显示：
+[loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L45-L168) 显示：
 
 1. 扫描 `plugins/` 一级目录；有 `index.js` 就加载入口，否则加载目录顶层每个 `.js` 文件。
 2. 通过 ESM 动态 `import()` 加载，支持导出单个类或 `apps` 集合。
@@ -127,7 +127,7 @@
 4. 每个插件类先实例化一次执行 `init()`、收集 `task`，再实例化一次处理规则与 `handler`。
 5. `priority` 升序排列；`rule.reg` 统一转成 JS `RegExp`。
 6. 全局注入 `plugin` 基类和 `segment`。
-7. 顶层松散 JS 插件通过 `chokidar` 监听；变更时使用带时间戳查询参数的 `import()` 绕过入口模块缓存，见 [loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L639-L718)。
+7. 顶层松散 JS 插件通过 `chokidar` 监听；变更时使用带时间戳查询参数的 `import()` 绕过入口模块缓存，见 [loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L639-L718)。
 
 **必须保留或明确改变的细节：**
 
@@ -136,25 +136,25 @@
 - ESM 查询参数只直接改变入口模块标识，不能简单等同于“整个依赖树都无缓存重载”。
 - 任务函数、`handler` 函数、上下文闭包、类原型和动态字段不是 JSON 可直接表达的插件描述。
 
-插件基类还提供 `reply`、`setContext/getContext/awaitContext/finish` 和 `renderImg`，见 [plugin.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/plugin.js#L10-L121)。
+插件基类还提供 `reply`、`setContext/getContext/awaitContext/finish` 和 `renderImg`，见 [plugin.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/plugin.js#L10-L121)。
 
 ### 4.3 适配器、消息事件与分发
 
-**适配器即插件。** 七个适配器文件通过 `Bot.adapter.push(...)` 注册，之后由监听器调用 `load()`，见 [listener/loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/listener/loader.js#L10-L50) 和 [OneBotv11.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L5-L43)。
+**适配器即插件。** 七个适配器文件通过 `Bot.adapter.push(...)` 注册，之后由监听器调用 `load()`，见 [listener/loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/listener/loader.js#L10-L50) 和 [OneBotv11.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L5-L43)。
 
 消息路径：
 
 1. 协议端 WebSocket/HTTP 事件进入适配器。
 2. 适配器构造账号、好友、群、成员对象和消息段，调用 `Bot.em()`。
-3. `Bot.em()` 对 `message.group.normal` 这类名称逐级发射完整事件及父事件，见 [bot.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L317-L375)。
-4. `message` 监听器调用 `PluginsLoader.deal(e)`，见 [message.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/events/message.js#L6-L13)。
-5. 分发器执行黑白名单、冷却、事件字段规范化、`Runtime.init`、上下文、`accept`、规则匹配、权限和回复包装，见 [loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L188-L290)。
+3. `Bot.em()` 对 `message.group.normal` 这类名称逐级发射完整事件及父事件，见 [bot.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L317-L375)。
+4. `message` 监听器调用 `PluginsLoader.deal(e)`，见 [message.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/events/message.js#L6-L13)。
+5. 分发器执行黑白名单、冷却、事件字段规范化、`Runtime.init`、上下文、`accept`、规则匹配、权限和回复包装，见 [loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L188-L290)。
 
-**Node 强绑定：** `EventEmitter`、可变事件对象、非枚举属性、getter、`Proxy`、动态方法绑定、JS 正则、异步 Promise、`Map/Set`、Buffer，以及账号选择时的动态回退。`Bot` 本身还是一个代理到工具方法与具体账号对象的 `Proxy`，见 [bot.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L66-L81)。
+**Node 强绑定：** `EventEmitter`、可变事件对象、非枚举属性、getter、`Proxy`、动态方法绑定、JS 正则、异步 Promise、`Map/Set`、Buffer，以及账号选择时的动态回退。`Bot` 本身还是一个代理到工具方法与具体账号对象的 `Proxy`，见 [bot.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L66-L81)。
 
 ### 4.4 配置与热重载
 
-[config.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/config.js#L51-L179) 的事实：
+[config.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/config.js#L51-L179) 的事实：
 
 - `config/default_config/` 提供默认值，缺失文件会复制到 `config/config/`。
 - 默认配置与用户配置通过对象展开做**浅合并**，不是递归深合并。
@@ -165,16 +165,16 @@
 
 ### 4.5 Redis、LevelDB 与 SQLite
 
-- **Redis：** 启动时创建全局客户端；连接本地失败时可启动 Redis 子进程，远端连接失败可走退出路径；错误时断开并重连，见 [redis.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/redis.js#L8-L113)。用途包括消息统计、上线冷却、重启状态、Chromium WS endpoint 和各插件自己的缓存/状态。
-- **LevelDB：** `Bot.getMap()` 用 `level` 打开 `${dir}-leveldb`，将数据库包装成带异步持久化 `set/delete` 的 JS `Map`，见 [util.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/util.js#L88-L188)。
-- **SQLite/Sequelize：** 当前配置为 SQLite，路径 `data/db/data.db`。`genshin` 插件直接创建 Sequelize 实例并自动认证，见 [BaseModel.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/genshin/model/db/BaseModel.js#L1-L25)。模型包括 `UserDB`、`MysUserDB`、`UserGameDB`，字段中有 JSON 字符串和自定义 getter/setter，不能仅复制表结构就算迁移完成。
+- **Redis：** 启动时创建全局客户端；连接本地失败时可启动 Redis 子进程，远端连接失败可走退出路径；错误时断开并重连，见 [redis.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/redis.js#L8-L113)。用途包括消息统计、上线冷却、重启状态、Chromium WS endpoint 和各插件自己的缓存/状态。
+- **LevelDB：** `Bot.getMap()` 用 `level` 打开 `${dir}-leveldb`，将数据库包装成带异步持久化 `set/delete` 的 JS `Map`，见 [util.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/util.js#L88-L188)。
+- **SQLite/Sequelize：** 当前配置为 SQLite，路径 `data/db/data.db`。`genshin` 插件直接创建 Sequelize 实例并自动认证，见 [BaseModel.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/genshin/model/db/BaseModel.js#L1-L25)。模型包括 `UserDB`、`MysUserDB`、`UserGameDB`，字段中有 JSON 字符串和自定义 getter/setter，不能仅复制表结构就算迁移完成。
 
 ### 4.6 渲染与日志
 
-- 渲染器由目录动态加载，要求 `id/type/render`，见 [renderer/loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/loader.js#L21-L63)。
-- `art-template` 生成 HTML，写入 `temp/html`，模板有缓存和变更监听，见 [Renderer.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/Renderer.js#L19-L81)。
-- Puppeteer 后端启动或连接 Chromium，使用 Redis 缓存 WS endpoint，每 100 次截图尝试重启，失败时关闭重启，见 [puppeteer.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L51-L118)。
-- 日志使用 `log4js + chalk`，有控制台、按天 command 日志和 error 文件，command 保留 180 份并压缩；`logger` 是全局对象，见 [log.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/log.js#L14-L91)。
+- 渲染器由目录动态加载，要求 `id/type/render`，见 [renderer/loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/loader.js#L21-L63)。
+- `art-template` 生成 HTML，写入 `temp/html`，模板有缓存和变更监听，见 [Renderer.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/Renderer.js#L19-L81)。
+- Puppeteer 后端启动或连接 Chromium，使用 Redis 缓存 WS endpoint，每 100 次截图尝试重启，失败时关闭重启，见 [puppeteer.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L51-L118)。
+- 日志使用 `log4js + chalk`，有控制台、按天 command 日志和 error 文件，command 保留 180 份并压缩；`logger` 是全局对象，见 [log.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/log.js#L14-L91)。
 
 ## 5. 插件上游与真实 API 兼容面
 
@@ -182,8 +182,8 @@
 
 **事实：**
 
-- 更新插件支持核心与插件的 `git pull`，强制更新还包含硬重置；批量更新遍历插件并在包变化后安装依赖，见 [update.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/other/update.js#L89-L130) 和 [update.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/other/update.js#L196-L217)。
-- 当前 `config/config/bot.yaml` 的 `update_time` 为 1440 分钟，`update_cron` 为空；默认配置相同，见 [bot.yaml](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/config/bot.yaml#L14-L25)。
+- 更新插件支持核心与插件的 `git pull`，强制更新还包含硬重置；批量更新遍历插件并在包变化后安装依赖，见 [update.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/other/update.js#L89-L130) 和 [update.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/other/update.js#L196-L217)。
+- 当前 `config/config/bot.yaml` 的 `update_time` 为 1440 分钟，`update_cron` 为空；默认配置相同，见 [bot.yaml](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/config/bot.yaml#L14-L25)。
 - 30 个插件目录有 `.git/config` 和远端 URL；远端列表已保存在中间产物中。
 
 **判断：** 该实例具备并已配置周期性跟随上游的机制，但本次未联网，不能把“配置了自动更新”表述成“所有插件均更新成功或上游均活跃”。
@@ -238,8 +238,8 @@
 
 - 运行时扫描识别出 **141 个不同的导入根标识**，包括 Node 内置模块、内部别名和 npm 包。
 - `oicq` 出现在 24 个插件目录，`node-fetch` 22 个，`axios` 10 个，直接 `puppeteer` 10 个，`icqq` 8 个，`express` 6 个，`sharp` 4 个。
-- `miao-plugin` 自身通过 `#miao` 暴露组件与模型，根 `package.json` 也注册 `#miao` 和 `#miao.models`，见 [package.json](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/package.json#L49-L52)。
-- `Runtime` 直接尝试导入 `genshin` 的 Mys 模型和 `#miao`，见 [runtime.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/runtime.js#L14-L24)。
+- `miao-plugin` 自身通过 `#miao` 暴露组件与模型，根 `package.json` 也注册 `#miao` 和 `#miao.models`，见 [package.json](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/package.json#L49-L52)。
+- `Runtime` 直接尝试导入 `genshin` 的 Mys 模型和 `#miao`，见 [runtime.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/runtime.js#L14-L24)。
 - `genshin` 直接使用 Sequelize；`sharp` 已是原生图像库，重写它的 JS 调用包装并不会自动获得同比例提速。
 
 **结论：** “只实现 `load/deal/reply` 就兼容所有插件”不成立。路线 B 必须兼容核心相对导入、全局对象、npm 与 Node 内置模块；路线 A 则必须把共享插件库和这些外部能力一起纳入原生契约。
@@ -250,9 +250,9 @@
 
 **事实：**
 
-- 核心渲染器每次截图新建 page，执行模板写入、页面导航、尺寸计算、截图，并在 100 次后重启浏览器，见 [puppeteer.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L159-L287)。
-- 默认 `page.goto` 超时为 120 秒，见 [config_default.yaml](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/config_default.yaml#L22-L30)。
-- 插件并非都走核心渲染器。比如 `yenai-plugin` 自己启动浏览器、等待 `networkidle0`、截图并每 100 次重启，见 [插件 puppeteer.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/yenai-plugin/lib/puppeteer/puppeteer.js#L44-L153)。
+- 核心渲染器每次截图新建 page，执行模板写入、页面导航、尺寸计算、截图，并在 100 次后重启浏览器，见 [puppeteer.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L159-L287)。
+- 默认 `page.goto` 超时为 120 秒，见 [config_default.yaml](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/config_default.yaml#L22-L30)。
+- 插件并非都走核心渲染器。比如 `yenai-plugin` 自己启动浏览器、等待 `networkidle0`、截图并每 100 次重启，见 [插件 puppeteer.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/yenai-plugin/lib/puppeteer/puppeteer.js#L44-L153)。
 - 10 个插件目录直接导入 `puppeteer`，因此只优化核心单例不能覆盖全部浏览器路径。
 
 **历史日志事实：** 从 2025-11-05 至 2026-08-21 的现存日志中提取到 86 条带耗时渲染记录：
@@ -267,8 +267,8 @@
 
 ### 6.2 外部 HTTP/API
 
-- 核心 `Bot.Buffer()` 对 URL 直接 `fetch()` 并读完整 `arrayBuffer()`，此处没有显式超时或流式大小限制，见 [util.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/util.js#L273-L327)。
-- OneBot API 请求有 60 秒 echo 超时并终止 WebSocket，见 [OneBotv11.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L17-L43)。
+- 核心 `Bot.Buffer()` 对 URL 直接 `fetch()` 并读完整 `arrayBuffer()`，此处没有显式超时或流式大小限制，见 [util.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/util.js#L273-L327)。
+- OneBot API 请求有 60 秒 echo 超时并终止 WebSocket，见 [OneBotv11.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L17-L43)。
 - 插件使用 `node-fetch`、全局 `fetch`、axios 和自有代理封装，行为不统一。
 - 历史日志存在网络超时/重置匹配行和 Redis 错误匹配行，但日志行不是独立事故数，不能据此计算事故率。
 
@@ -276,7 +276,7 @@
 
 ### 6.3 Redis 消息统计
 
-[loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L467-L488) 对日/月/年/累计四种周期构造总计、Bot、用户、群维度键，并逐键 `await redis.incr`。群消息且字段齐全时一次 `saveCount` 可形成 16 个键；接收和回复路径都会计数。
+[loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L467-L488) 对日/月/年/累计四种周期构造总计、Bot、用户、群维度键，并逐键 `await redis.incr`。群消息且字段齐全时一次 `saveCount` 可形成 16 个键；接收和回复路径都会计数。
 
 **推断：** 这是值得优先测量的 Redis 往返热点。**建议：** 先在现有 Node 中用 pipeline/批量 Lua、键结构审查和指标验证收益；该优化不依赖换语言，并可移植到新核心。
 
@@ -289,10 +289,10 @@
 
 ### 6.5 定时任务、上下文与常驻内存
 
-- 框架用 `node-schedule` 创建任务并按名称去重，见 [loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L490-L535)。
+- 框架用 `node-schedule` 创建任务并按名称去重，见 [loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L490-L535)。
 - 22 个插件目录出现 `task`，9 个出现 `setInterval`，34 个出现 `setTimeout`。
 - 自动更新和重启也通过计时器实现；上下文状态保存在进程内对象中，重启会丢失。
-- `fileToUrl` 会将文件 Buffer 放进内存表并设置过期替换，见 [bot.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L275-L315)。
+- `fileToUrl` 会将文件 Buffer 放进内存表并设置过期替换，见 [bot.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L275-L315)。
 
 **应测指标：** 任务重叠执行、任务耗时、漂移、错过执行、活动计时器数、上下文数量、文件缓存字节数、重启后状态差异。
 
@@ -615,15 +615,15 @@
 
 ## 附录 B：可复核中间产物
 
-- [规模统计 JSON](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/metrics.json)
-- [核心统计 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/core-metrics.csv)
-- [全部插件统计 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/plugin-metrics.csv)
-- [框架 API 扫描 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/framework-api.csv)
-- [Bot 成员扫描 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/bot-api.csv)
-- [包导入扫描 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/package-imports.csv)
-- [插件上游元数据 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/plugin-upstream.csv)
-- [历史日志聚合 JSON](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/log-summary.json)
-- [历史渲染耗时 CSV](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/historical-render-durations.csv)
-- [只读统计脚本](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/collect-metrics.ps1)
-- [只读 API 扫描脚本](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/collect-api-evidence.ps1)
-- [只读日志聚合脚本](file:///d:/Toshikoshi_chan/Agent/音无/2026-11-12/trss-refactor-assessment/work/collect-log-metrics.ps1)
+- [规模统计 JSON](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/metrics.json)
+- [核心统计 CSV](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/core-metrics.csv)
+- [全部插件统计 CSV](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/plugin-metrics.csv)
+- [框架 API 扫描 CSV](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/framework-api.csv)
+- [Bot 成员扫描 CSV](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/bot-api.csv)
+- [包导入扫描 CSV](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/package-imports.csv)
+- [插件上游元数据 CSV](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/plugin-upstream.csv)
+- [历史日志聚合 JSON](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/log-summary.json)
+- [历史渲染耗时 CSV](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/historical-render-durations.csv)
+- [只读统计脚本](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/collect-metrics.ps1)
+- [只读 API 扫描脚本](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/collect-api-evidence.ps1)
+- [只读日志聚合脚本](file:///[workspace]/2026-11-12/trss-refactor-assessment/work/collect-log-metrics.ps1)

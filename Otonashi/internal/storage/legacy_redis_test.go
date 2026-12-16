@@ -17,7 +17,7 @@ func TestLegacyPreservesRawKeyJSONAndTTL(t *testing.T) {
 	backend, server := openTestRedis(t)
 	legacy := backend.Legacy()
 	ctx := context.Background()
-	key := "Yz:loginMsg:2081344177"
+	key := "Yz:loginMsg:200001"
 	payload := []byte(`{"isStop":false,"time":123}`)
 	if err := legacy.Set(ctx, key, payload, 90*time.Second); err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestLegacyInspectIsReadOnlyAndRedactsValues(t *testing.T) {
 	backend, server := openTestRedis(t)
 	legacy := backend.Legacy()
 	ctx := context.Background()
-	key := "Yz:restart:2081344177"
+	key := "Yz:restart:200001"
 	payload := []byte(`{"isExit":true,"time":456}`)
 	if err := legacy.Set(ctx, key, payload, 0); err != nil {
 		t.Fatal(err)

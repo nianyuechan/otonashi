@@ -10,7 +10,7 @@
 
 ## 仓库与测量口径
 
-- 主仓库：`F:\Work\音无\音无`，起点 `master` / `11ad0c55c9a51e83f1234d4b0ce41288355dbe10`，工作区 clean；本轮未 push/amend/reset/git clean。
+- 主仓库：`[workspace]\音无\音无`，起点 `master` / `11ad0c55c9a51e83f1234d4b0ce41288355dbe10`，工作区 clean；本轮未 push/amend/reset/git clean。
 - 构建：当前 HEAD 的 `go-render`，`-tags renderstage`，输出 `renderer-rs-11ad0c5.exe`，16,373,248 B，SHA-256 `8D7F2E32455672B02ED8C153D9CD6716B63433E0462705D300F4CDCF9576F67B`。
 - 启动参数：`-concurrency {1..4} -queue-size 64 -max-timeout 30s -body-limit 4194304`。
 - 固定夹具：`scripts\Measure-OtonashiE2E.ps1` + `Otonashi\internal\app\perf_e2e_test.go`，浏览器 Tabbit 1.21.21.0、DPR 2、快速无损 PNG、8 MiB 补拍、HTML 菜单、fake OneBot v11 WebSocket。
@@ -102,9 +102,9 @@
 ## 最终落地
 
 - 主仓库保持 `sequential`、共享池 2 的当前生产实现；不启用两页并行，不启用独立帮助池。
-- 候选 `help.go`、`RenderOverrides`、双 renderer 测试装配只留在 `F:\Work\音无-pool\cand` 测量 worktree，不提交主仓库。
+- 候选 `help.go`、`RenderOverrides`、双 renderer 测试装配只留在 `[workspace]\音无-pool\cand` 测量 worktree，不提交主仓库。
 - 主仓库只提交本轮测量夹具（`perf_e2e_test.go` 的 pairsign/发送顺序/At 证据，`Measure-OtonashiE2E.ps1` 的 `pairsign` 模式）和本报告。
-- 上一轮的 `candidate-sched.patch`、报告、原始 JSON 保留在 `F:\Work\音无\verification-logs\otonashi-help-sched-20261118`，不覆盖。
+- 上一轮的 `candidate-sched.patch`、报告、原始 JSON 保留在 `[workspace]\音无\verification-logs\otonashi-help-sched-20261118`，不覆盖。
 
 ## 未执行、失败和限制
 
@@ -118,7 +118,7 @@
 
 ## 证据
 
-- 证据根：`F:\Work\音无\verification-logs\otonashi-help-pool-20261118`
+- 证据根：`[workspace]\音无\verification-logs\otonashi-help-pool-20261118`
 - 汇总：`analysis-summary.json`、`analysis-extra.json`、`dual-analysis.json`、`dual-analysis-extra.json`、`gate-evaluation.json`
 - 原始 run：`rounds\{label}.json`、`rounds\{label}-meta.json`
 - 日志：`logs\matrix.log`、`logs\dualhelp-matrix.log`、`logs\pixel-compare.log`、`logs\*\{label}-renderer.stderr.log`
@@ -126,4 +126,4 @@
 - 像素比较：`pixel\pixel-*.json`、`pixel\dualhelp-*.json`
 - 资源：`resource\<label>-summary.json`、`resource\startup-p{1..4}-summary.json`、`resource\dualhelp-renderer-summary.json`、`resource\dualhelp-renderer-meta.json`
 - 复现脚本：`tools\run-matrix.ps1`、`tools\run-one.ps1`、`tools\run-dual-matrix.ps1`、`tools\measure-startup.ps1`、`tools\measure-help-renderer-resource.ps1`、`tools\analyze.py`、`tools\analyze_dual.py`、`tools\build_gate.py`
-- 上一轮候选补丁：`F:\Work\音无\verification-logs\otonashi-help-sched-20261118\candidate-sched.patch`
+- 上一轮候选补丁：`[workspace]\音无\verification-logs\otonashi-help-sched-20261118\candidate-sched.patch`

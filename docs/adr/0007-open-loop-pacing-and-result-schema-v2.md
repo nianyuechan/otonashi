@@ -23,6 +23,7 @@ ADR 0001 规定：新增字段可以留在 v1，但**字段语义变化必须升
 5. **反压不改变分母**：被丢弃的槽位仍生成 `EventRecord`（`dropped=true`、`drop_reason=backpressure`），因此进入 `expected_replies` 与 `missing_replies`；写失败（含重连重试后仍失败）记 `write_errors` 并标 `drop_reason=write_error`。`sent` 只统计真正写入成功的条数，`achieved_rps = sent / 负载窗口`（steady 用 `-duration`，burst 用实际推送耗时）。
 6. **schema v2**：`ResultSchemaVersion = "2"`，`bench/schema/result-v2.schema.json`；v1 的 schema 与文档原样保留，作为历史契约。每个版本一份 schema，不再沿用 ADR 0001 里"只保留一份"的写法。
 7. **历史证据只读**：`docs/evidence/*.json` 不重写、不回填版本；新增测试直接读这些文件验证反序列化（`TestEvidenceResultsRemainReadable`）。
+8. **闭合/突发发送写前预登记（2026-12-15 补遗）**：`closed-loop` 与 `burst` 共用的发送入口（`session.push`）也在 WebSocket `write` 前同一锁内预登记 `EventRecord` 与 `sentIndex`/`sentAt` 配对索引（`preRecordPush`），使被测端在 `write` 返回前就立即写回的同序号回复也能命中配对并计算延迟。若 `write` 失败且该槽位尚未收到回复，则在同锁内精确回滚该未发出槽位（删除指向它的 `sentIndex`/`sentAt` 并撤销尾部未发送记录）；若异常路径中已收到回复，则保留该真实配对样本。`pushWithRecovery` 重连后重推同一 `spec` 时不会产生重复记录或错位时间。结果 schema v2 的字段与口径不变。
 
 ## 后果
 

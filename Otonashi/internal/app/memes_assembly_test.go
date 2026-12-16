@@ -26,7 +26,7 @@ func TestMemesCommandsThroughDefaultAssembly(t *testing.T) {
 
 	fixtures := newDefaultAssemblyFixtures(t)
 	harness := newAssemblyHarness(t, ctx, defaultAssemblyToken, assemblyRenderPNG(t))
-	configPath := writeDefaultAssemblyConfig(t, harness, filepath.Join(t.TempDir(), "memes-assembly.sqlite"), fixtures)
+	configPath := writeDefaultAssemblyConfig(t, harness, filepath.Join(sqliteTempDir(t), "memes-assembly.sqlite"), fixtures)
 	illustration := fixtures.d["猫图"]
 	illustrationDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(illustrationDir, "background.png"), illustration, 0o600); err != nil {
@@ -44,6 +44,9 @@ func TestMemesCommandsThroughDefaultAssembly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	// The list assertions count the bundled corpus, so the generator stays
+	// enabled and only its base_url is redirected off the public host.
+	withOfflineMemesEnabled(t, &cfg)
 	application, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New(config) error = %v", err)
@@ -72,7 +75,7 @@ func TestMemesCommandsThroughDefaultAssembly(t *testing.T) {
 			t.Fatalf("render %d lost the full-card illustration background", index)
 		}
 	}
-	for _, want := range []string{".backdrop{", "background-size:cover", "backdrop-filter:blur(18px)"} {
+	for _, want := range []string{".backdrop{", "background-size:cover", "backdrop-filter:blur(9px)"} {
 		if !strings.Contains(renders[0], want) {
 			t.Fatalf("summary card misses full-card background layer %q", want)
 		}

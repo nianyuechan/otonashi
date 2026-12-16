@@ -23,9 +23,10 @@ $envDir = Join-Path $benchRoot 'env'
 $botDir = Join-Path $envDir 'go-yunzai'
 $botExe = Join-Path $botDir 'Otonashi-bench.exe'
 $benchExe = Join-Path $envDir 'onebot-bench.exe'
-$workspaceParent = Split-Path -Parent (Split-Path -Parent $benchRoot) # F:\Work\音无
+$workspaceParent = Split-Path -Parent (Split-Path -Parent $benchRoot) # 工作区根
 $goExe = Join-Path $workspaceParent 'tools\go\bin\go.exe'
-$gitExe = 'C:\Program Files\Git\cmd\git.exe'
+$gitExe = (Get-Command git.exe -ErrorAction SilentlyContinue).Source
+if (-not $gitExe) { throw '找不到 git.exe；无法记录 HEAD。' }
 $repoRoot = Split-Path -Parent $benchRoot                           # 音无\音无
 $resultsDir = Join-Path $envDir 'results'
 if (-not $OutDir) { $OutDir = Join-Path $envDir 'profiles\current-2026-11-15' }
@@ -63,7 +64,7 @@ function Get-FileSHA256 {
 
 # ---------- 构建 ----------
 Assert-FreeVirtualMemory 1.5
-$goEnv = @{ GOPATH = 'F:\Work\音无\gopath'; GOCACHE = 'F:\Work\音无\gocache'; GOTMPDIR = 'F:\Work\音无\gotmp'; TEMP = 'F:\Work\音无\gotmp'; TMP = 'F:\Work\音无\gotmp'; GOMODCACHE = 'F:\Work\音无\gopath\pkg\mod'; CGO_ENABLED = '0'; GOPROXY = 'https://goproxy.cn,direct'; GOSUMDB = 'off' }
+$goEnv = @{ GOPATH = (Join-Path $workspaceParent 'gopath'); GOCACHE = (Join-Path $workspaceParent 'gocache'); GOTMPDIR = (Join-Path $workspaceParent 'gotmp'); TEMP = (Join-Path $workspaceParent 'gotmp'); TMP = (Join-Path $workspaceParent 'gotmp'); GOMODCACHE = (Join-Path $workspaceParent 'gopath\pkg\mod'); CGO_ENABLED = '0'; GOPROXY = 'https://goproxy.cn,direct'; GOSUMDB = 'off' }
 $saved = @{}
 foreach ($k in $goEnv.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $goEnv[$k], 'Process') }
 $pushed = 0

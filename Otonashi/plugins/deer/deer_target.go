@@ -95,7 +95,7 @@ func deerHasReplySegment(evt *sdk.Event) bool {
 }
 
 func (p *deerPlugin) resolveReplyTarget(ctx context.Context, c *sdk.Context) (deerTarget, string) {
-	messageID, ok := sdk.ReplyTargetID(c.Event)
+	messageID, ok := sdk.ReplyTargetMessageID(c.Event)
 	if !ok {
 		return deerTarget{}, "引用消息无效，无法确定鹿友。"
 	}

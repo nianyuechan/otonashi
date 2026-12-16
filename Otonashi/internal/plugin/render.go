@@ -138,6 +138,7 @@ func cloneRenderImage(image sdk.RenderImage) sdk.RenderImage {
 		Data:   append([]byte(nil), image.Data...),
 		Width:  image.Width,
 		Height: image.Height,
+		Format: image.Format,
 	}
 }
 

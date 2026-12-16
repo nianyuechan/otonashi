@@ -2,7 +2,7 @@
 
 - 分析日期：2026-11-12
 - 项目版本：`trss-yunzai 3.1.3`
-- 项目根目录：`d:\Toshikoshi_chan\Agent\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai`
+- 项目根目录：`[workspace]\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai`
 - 工作方式：只读源码、配置、日志与 RDB 元信息；未启动机器人、`tsab`、Redis 或 Chromium，未压测，未安装依赖，未构建，未执行 Git 写操作。
 - 脱敏：报告不保留账号、群号、Cookie、令牌、WebSocket 鉴权信息、原始消息内容或完整 Redis 业务键。
 
@@ -43,7 +43,7 @@
 | `dump.rdb` | 22,361,626 字节，约 21.33 MiB；头为 `REDIS0012`；2026-08-21 11:15 写入 | 仅读取文件头与元信息，B |
 | `temp-112148.rdb` | 3,006,464 字节，约 2.87 MiB；头为 `REDIS0012`；2026-04-11 写入 | 同上 |
 
-日志配置本身见 [log.js:L14-L56](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/log.js#L14-L56)，RDB 数值仅来自文件系统元信息和前 16 字节，不包含键值内容。
+日志配置本身见 [log.js:L14-L56](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/log.js#L14-L56)，RDB 数值仅来自文件系统元信息和前 16 字节，不包含键值内容。
 
 ## 4. 请求与消息处理链路
 
@@ -64,7 +64,7 @@ OneBot v11 makeMessage
   → sendApi 等待协议端响应；60 秒超时并终止 WebSocket
 ```
 
-协议入口与事件发射见 [OneBotv11.js:L1070-L1120](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L1070-L1120)，事件展开见 [bot.js:L317-L375](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L317-L375)，监听器到插件分发见 [message.js:L6-L13](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/events/message.js#L6-L13)。
+协议入口与事件发射见 [OneBotv11.js:L1070-L1120](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L1070-L1120)，事件展开见 [bot.js:L317-L375](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L317-L375)，监听器到插件分发见 [message.js:L6-L13](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/events/message.js#L6-L13)。
 
 **关键并发语义（A）：** `messageEvent.execute` 调用 `this.plugins.deal(e)` 时没有 `await` 或 `return`，EventEmitter 本身也不等待异步监听器。因此：
 
@@ -74,7 +74,7 @@ OneBot v11 makeMessage
 
 ### 4.2 插件匹配与执行
 
-[loader.js:L188-L288](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L188-L288) 给出主流程：
+[loader.js:L188-L288](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L188-L288) 给出主流程：
 
 1. 接收计数、黑白名单和冷却检查。
 2. 同步拆分文本、图片、at、回复、文件等字段。
@@ -84,18 +84,18 @@ OneBot v11 makeMessage
 6. 逐插件、逐 rule 执行同步 `reg.test(e.msg)`；命中后创建插件实例并 `await` 插件方法。
 7. 插件方法抛错会被记录，当前匹配流程随后返回；返回 `false` 时可继续后续 rule。
 
-规则正则在插件加载时已编译，见 [loader.js:L134-L156](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L134-L156)，所以成本主要是**遍历、同步正则执行、实例分配和插件方法的串行等待**，不是每次重新编译正则。通用 Handler 也按注册顺序逐个 `await`，见 [handler.js:L39-L60](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/handler.js#L39-L60)。
+规则正则在插件加载时已编译，见 [loader.js:L134-L156](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L134-L156)，所以成本主要是**遍历、同步正则执行、实例分配和插件方法的串行等待**，不是每次重新编译正则。通用 Handler 也按注册顺序逐个 `await`，见 [handler.js:L39-L60](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/handler.js#L39-L60)。
 
 **C：性能推断。** 插件数量和规则数量增加会提高未命中消息的匹配成本；但在取得事件分阶段数据前，不应优先重写优先级/插件匹配语义。先做命令前缀或事件类型索引虽然可能提速，却容易改变 accept、优先级和返回值的既有行为。
 
 ### 4.3 Redis 在消息路径中的实际位置
 
-接收和发送计数分别由 [loader.js:L188-L200](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L188-L200) 与 [loader.js:L425-L471](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L425-L471) 触发。核心实现位于 [loader.js:L474-L488](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L474-L488)：
+接收和发送计数分别由 [loader.js:L188-L200](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L188-L200) 与 [loader.js:L425-L471](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L425-L471) 触发。核心实现位于 [loader.js:L474-L488](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L474-L488)：
 
 - 时间桶为日、月、年、总计。
 - 每个时间桶按 total、bot、user、group 组合键。
 - 典型群消息且这些 ID 均存在时，每个方向为 `4 × 4 = 16` 个键，逐个 `await redis.incr(...)`。
-- 实际配置 `msg_type_count: false`，见 [bot.yaml:L35-L36](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/config/bot.yaml#L35-L36)。默认情况下不按每个消息段额外计数；若开启，命令数还会增加。
+- 实际配置 `msg_type_count: false`，见 [bot.yaml:L35-L36](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/config/bot.yaml#L35-L36)。默认情况下不按每个消息段额外计数；若开启，命令数还会增加。
 - 一次接收加一次群回复，典型情况下合计 **32 次 INCR**。
 - 外层 `count` 没有被主流程等待，故这些串行 Redis 往返不直接延长 `deal` 的插件匹配等待；但会占用同一 Redis 客户端命令队列。Redis 拒绝时，未等待 Promise 还可能进入全局未处理拒绝日志。
 
@@ -104,17 +104,17 @@ OneBot v11 makeMessage
 其他有明确 TTL/语义的键：
 
 - `Yz:chromium:browserWSEndpoint:<设备标识>`：30 天 TTL，见渲染章节。
-- `Yz:loginMsg:<bot>`：上线通知冷却键，实际 `online_msg_exp: 1440` 分钟，即 24 小时，见 [connect.js:L12-L24](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/events/connect.js#L12-L24)。
-- `Yz:restart`：保存重启状态，读取后删除；写入为 JSON，见 [restart.js:L94-L128](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/other/restart.js#L94-L128)。
+- `Yz:loginMsg:<bot>`：上线通知冷却键，实际 `online_msg_exp: 1440` 分钟，即 24 小时，见 [connect.js:L12-L24](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/events/connect.js#L12-L24)。
+- `Yz:restart`：保存重启状态，读取后删除；写入为 JSON，见 [restart.js:L94-L128](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/other/restart.js#L94-L128)。
 
 ### 4.4 回复与发送的串行环节
 
-`e.reply` 会等待原始发送函数并捕获异常，见 [loader.js:L414-L464](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L414-L464)。OneBot 发送路径见 [OneBotv11.js:L45-L113](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L45-L113)：
+`e.reply` 会等待原始发送函数并捕获异常，见 [loader.js:L414-L464](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L414-L464)。OneBot 发送路径见 [OneBotv11.js:L45-L113](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L45-L113)：
 
 - 消息段逐个处理，含文件的内容逐个等待 `makeFile`。
 - Buffer 转 Base64 是同步 CPU/内存操作；该调用的默认大小参数为 10 MiB。
 - 先等待合并转发，再逐个等待文件发送，最后等待普通消息发送。
-- `sendApi` 的超时为 **60,000 ms**，超时后 reject、记录并 `ws.terminate()`；echo Map 在 `finally` 中清理，见 [OneBotv11.js:L10-L43](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L10-L43)。
+- `sendApi` 的超时为 **60,000 ms**，超时后 reject、记录并 `ws.terminate()`；echo Map 在 `finally` 中清理，见 [OneBotv11.js:L10-L43](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L10-L43)。
 
 因此“用户感知回复延迟”必须包括文件获取/Base64、协议 API 响应和可能的渲染，而不能只统计插件函数耗时。
 
@@ -122,7 +122,7 @@ OneBot v11 makeMessage
 
 ### 5.1 配置与浏览器复用
 
-渲染器默认选择 `puppeteer`，见 [loader.js:L27-L60](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/loader.js#L27-L60)。项目中不存在 `renderers/puppeteer/config.yaml`，所以该加载器不会读取 `config_default.yaml` 作为运行配置；后者是复制配置的示例。当前代码默认值位于 [puppeteer.js:L15-L46](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L15-L46)：
+渲染器默认选择 `puppeteer`，见 [loader.js:L27-L60](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/loader.js#L27-L60)。项目中不存在 `renderers/puppeteer/config.yaml`，所以该加载器不会读取 `config_default.yaml` 作为运行配置；后者是复制配置的示例。当前代码默认值位于 [puppeteer.js:L15-L46](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L15-L46)：
 
 | 参数 | 当前默认/实际配置 |
 |---|---|
@@ -133,9 +133,9 @@ OneBot v11 makeMessage
 | 浏览器重启计数 | 每 100 次截图检查一次；队列非空时推迟 |
 | 页面并发上限 | **未见上限或排队信号量** |
 
-`TRSS-Yunzai.sh` 会设置 `PUPPETEER_EXECUTABLE_PATH`，见 [TRSS-Yunzai.sh:L7-L10](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/TRSS-Yunzai.sh#L7-L10)。因此实际 Chromium 路径还受启动方式和环境影响，不能仅凭 YAML 断言。
+`TRSS-Yunzai.sh` 会设置 `PUPPETEER_EXECUTABLE_PATH`，见 [TRSS-Yunzai.sh:L7-L10](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/TRSS-Yunzai.sh#L7-L10)。因此实际 Chromium 路径还受启动方式和环境影响，不能仅凭 YAML 断言。
 
-浏览器初始化见 [puppeteer.js:L48-L119](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L48-L119)：
+浏览器初始化见 [puppeteer.js:L48-L119](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L48-L119)：
 
 1. 已存在 `this.browser` 时直接复用。
 2. 否则尝试从 Redis 读取 WebSocket Endpoint 并 `puppeteer.connect`；失败则删除该键。
@@ -143,11 +143,11 @@ OneBot v11 makeMessage
 4. 新实例 Endpoint 写入 Redis，TTL 为 30 天。
 5. `disconnected` 事件触发强制重启。
 
-**结论：不是每次渲染都启动浏览器。** 成本分为冷启动/重连与温浏览器渲染两类，基线必须分开统计。另一个边界是：初始化锁存在时，`browserInit` 直接返回 `false`，不是等待初始化完成，见 [puppeteer.js:L51-L55](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L51-L55)。
+**结论：不是每次渲染都启动浏览器。** 成本分为冷启动/重连与温浏览器渲染两类，基线必须分开统计。另一个边界是：初始化锁存在时，`browserInit` 直接返回 `false`，不是等待初始化完成，见 [puppeteer.js:L51-L55](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L51-L55)。
 
 ### 5.2 每次渲染的成本来源
 
-单次截图流程见 [puppeteer.js:L159-L277](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L159-L277)，模板处理见 [Renderer.js:L38-L68](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/Renderer.js#L38-L68)。
+单次截图流程见 [puppeteer.js:L159-L277](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L159-L277)，模板处理见 [Renderer.js:L38-L68](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/Renderer.js#L38-L68)。
 
 | 阶段 | 代码事实 | 成本性质 |
 |---|---|---|
@@ -160,7 +160,7 @@ OneBot v11 makeMessage
 | 多页 | 默认每页高度 4000；滚动、改 viewport、逐页截图；页数大于 2 时每次循环还等待 200 ms | 多次布局/截图/编码与固定等待 |
 | 清理/重启 | 成功后调用 `page.close()` 但不等待；每 100 次检查重启；任何异常强制重启共享浏览器 | 页面回收、周期性冷启动、并发故障扩散 |
 
-尺寸方面，普通截图使用 `#container/body` 的实际 bounding box；代码未显式固定 `deviceScaleFactor`、`fullPage` 或 `clip`。多页时才把 viewport 设为内容宽度和 `pageHeight + 100`，最后一页设为剩余高度，见 [puppeteer.js:L192-L255](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L192-L255)。因此不能从静态代码给出一个统一像素尺寸，运行基线应记录宽、高、页数、输出字节数。
+尺寸方面，普通截图使用 `#container/body` 的实际 bounding box；代码未显式固定 `deviceScaleFactor`、`fullPage` 或 `clip`。多页时才把 viewport 设为内容宽度和 `pageHeight + 100`，最后一页设为剩余高度，见 [puppeteer.js:L192-L255](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L192-L255)。因此不能从静态代码给出一个统一像素尺寸，运行基线应记录宽、高、页数、输出字节数。
 
 ### 5.3 历史渲染样本（B）
 
@@ -176,11 +176,11 @@ OneBot v11 makeMessage
 
 分模板示例：`UserCard` 20 条，中位数 1511 ms、P95 2357 ms；`miao-plugin/character/profile-detail` 13 条，中位数 1719 ms、P95 1839 ms；`miao-plugin/help/index` 10 条，中位数 1206 ms，但 P95 达 4949 ms。样本证明“模板类型和长尾”必须进入标签与分位数统计，单看全局平均值会掩盖问题。
 
-历史 `error.log` 还出现导航 20 秒超时和 `Target closed`，例如 [error.log:L55332-L55351](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/logs/error.log#L55332-L55351)。20 秒是历史调用覆盖或当时配置的表现，不是当前 120 秒默认值。
+历史 `error.log` 还出现导航 20 秒超时和 `Target closed`，例如 [error.log:L55332-L55351](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/logs/error.log#L55332-L55351)。20 秒是历史调用覆盖或当时配置的表现，不是当前 120 秒默认值。
 
 ### 5.4 并发与生命周期风险
 
-- **C：同名 HTML 竞争。** 默认路径是 `./temp/html/${name}/${saveId}.html`，`saveId` 默认等于 `name`。两个同名渲染可先后覆盖同一路径，而写文件与 `page.goto` 之间存在异步页面创建步骤，见 [Renderer.js:L39-L67](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/Renderer.js#L39-L67) 和 [puppeteer.js:L159-L189](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L159-L189)。结果为错图的风险尚未在本机复现。
+- **C：同名 HTML 竞争。** 默认路径是 `./temp/html/${name}/${saveId}.html`，`saveId` 默认等于 `name`。两个同名渲染可先后覆盖同一路径，而写文件与 `page.goto` 之间存在异步页面创建步骤，见 [Renderer.js:L39-L67](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/renderer/Renderer.js#L39-L67) 和 [puppeteer.js:L159-L189](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/renderers/puppeteer/lib/puppeteer.js#L159-L189)。结果为错图的风险尚未在本机复现。
 - **A/C：故障扩散。** 任一截图异常都会强制关闭共享浏览器；若启用全局截图定时器，它也会重启浏览器并清空整个 `shoting` 数组。其他进行中页面可能因此失败，历史 `Target closed` 与该风险一致，但日志本身不能单独证明每次关闭的调用者。
 - **A：页面关闭不可靠。** 成功路径没有 `await page.close()`；异常路径没有独立的页面 `finally close`，主要依赖浏览器重启。
 - **A/C：队列计数不准确。** `shoting` 用 `push(name)` 和 `pop()` 管理，并发完成顺序不保证 LIFO，可能移除错误名称；它也没有容量限制。
@@ -190,22 +190,22 @@ OneBot v11 makeMessage
 
 ### 6.1 进程模型与重启
 
-[pm2.yaml:L1-L7](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/pm2.yaml#L1-L7) 只声明一个应用条目：
+[pm2.yaml:L1-L7](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/pm2.yaml#L1-L7) 只声明一个应用条目：
 
 - `script: ./app.js`
 - `max_memory_restart: 512M`
 - `exp_backoff_restart_delay: 1000`
 - `env.app_type: pm2`
 
-`instances`、`exec_mode`、`max_restarts`、`kill_timeout` 等未显式配置，不能仅凭该文件断言集群数量或其他 PM2 运行值；应在未来已授权运行的实例上用 `pm2 jlist` 读取。`app.js` 另提供 daemon 循环，使用同步 `spawnSync` 等待子进程退出并决定是否重启，见 [app.js:L9-L29](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js#L9-L29)。项目 shell 还包含外层循环和 `node app start`，见 [TRSS-Yunzai.sh:L1-L11](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/TRSS-Yunzai.sh#L1-L11)。不同启动方式不能混为同一进程树。
+`instances`、`exec_mode`、`max_restarts`、`kill_timeout` 等未显式配置，不能仅凭该文件断言集群数量或其他 PM2 运行值；应在未来已授权运行的实例上用 `pm2 jlist` 读取。`app.js` 另提供 daemon 循环，使用同步 `spawnSync` 等待子进程退出并决定是否重启，见 [app.js:L9-L29](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/app.js#L9-L29)。项目 shell 还包含外层循环和 `node app start`，见 [TRSS-Yunzai.sh:L1-L11](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/TRSS-Yunzai.sh#L1-L11)。不同启动方式不能混为同一进程树。
 
 512M 是该 PM2 应用的内存重启阈值，**不是 Node + Chromium + Redis/Dragonfly 的总内存上限**。Redis 可由脚本单独启动，Chromium 也是独立进程，基线必须分别采集。
 
-Node/Bun 事实见 [package.json:L8-L16](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/package.json#L8-L16)：`start/stop/restart` 均调用 PM2，开发入口为 `node . dev`。未发现 Bun 启动声明。
+Node/Bun 事实见 [package.json:L8-L16](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/package.json#L8-L16)：`start/stop/restart` 均调用 PM2，开发入口为 `node . dev`。未发现 Bun 启动声明。
 
 ### 6.2 Redis 连接与键空间
 
-[redis.js:L8-L21](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/redis.js#L8-L21) 初始化一个挂载到 `global.redis` 的 node-redis 客户端。连接错误时会断开并重连；本地地址连接失败时可启动配置的 Redis 进程，见 [redis.js:L37-L100](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/redis.js#L37-L100)。本次没有执行这些路径。
+[redis.js:L8-L21](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/redis.js#L8-L21) 初始化一个挂载到 `global.redis` 的 node-redis 客户端。连接错误时会断开并重连；本地地址连接失败时可启动配置的 Redis 进程，见 [redis.js:L37-L100](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/redis.js#L37-L100)。本次没有执行这些路径。
 
 键空间特征：
 
@@ -218,9 +218,9 @@ RDB 文件只证明落盘体积和格式版本，不能据此给出键数量、�
 
 ### 6.3 定时任务数量与频率
 
-插件加载器收集 `plugin.task`，按“名称 + cron”跳过重复项，再用 `node-schedule` 创建任务，见 [loader.js:L490-L535](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L490-L535)。
+插件加载器收集 `plugin.task`，按“名称 + cron”跳过重复项，再用 `node-schedule` 创建任务，见 [loader.js:L490-L535](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L490-L535)。
 
-本次扫描范围内得到 **30 个 cron 候选点**。复核发现其中包含块注释、miao 基类通用字段，以及给 `task.push` 赋值而非调用它的非有效调度代码；同时还存在条件开关和动态值。典型噪声见 [Guoba update.js:L41-L55](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/Guoba-Plugin/apps/update.js#L41-L55) 与 [memz puppeteer.js:L79-L87](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/memz-plugin/apps/puppeteer.js#L79-L87)。此外，`other/update.js`、`other/restart.js` 的 4 个候选点可按配置数组生成 0..N 个任务。因此 **30 只是静态候选数，不能换算成实际加载数或去重后的调度数**。未来应在已运行实例内读取 `Object.keys(schedule.scheduledJobs).length` 并保留名称与 cron 清单，作为实际调度数。
+本次扫描范围内得到 **30 个 cron 候选点**。复核发现其中包含块注释、miao 基类通用字段，以及给 `task.push` 赋值而非调用它的非有效调度代码；同时还存在条件开关和动态值。典型噪声见 [Guoba update.js:L41-L55](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/Guoba-Plugin/apps/update.js#L41-L55) 与 [memz puppeteer.js:L79-L87](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/memz-plugin/apps/puppeteer.js#L79-L87)。此外，`other/update.js`、`other/restart.js` 的 4 个候选点可按配置数组生成 0..N 个任务。因此 **30 只是静态候选数，不能换算成实际加载数或去重后的调度数**。未来应在已运行实例内读取 `Object.keys(schedule.scheduledJobs).length` 并保留名称与 cron 清单，作为实际调度数。
 
 最近日志的可读片段中实际出现 9 种任务调度名：
 
@@ -236,15 +236,15 @@ RDB 文件只证明落盘体积和格式版本，不能据此给出键数量、�
 | Waves 自动签到 | `0 10 0 * * ?` | 每日 00:10 |
 | Waves 自动任务 | `0 10 0 * * ?` | 每日 00:10 |
 
-代表定义见 [MonitorTask.js:L25-L32](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/FanSky_Qs/apps/MonitorTask.js#L25-L32)、[remind.js:L78-L82](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/ZZZ-Plugin/apps/remind.js#L78-L82) 和 [UpdateTask.js:L25-L29](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/memz-plugin/apps/UpdateTask.js#L25-L29)。9 种是日志下界，不是加载总数。
+代表定义见 [MonitorTask.js:L25-L32](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/FanSky_Qs/apps/MonitorTask.js#L25-L32)、[remind.js:L78-L82](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/ZZZ-Plugin/apps/remind.js#L78-L82) 和 [UpdateTask.js:L25-L29](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/memz-plugin/apps/UpdateTask.js#L25-L29)。9 种是日志下界，不是加载总数。
 
-核心自动更新另有递归 `setTimeout`：实际 `update_time: 1440` 分钟、`restart_time: 0`，`update_cron` 和 restart/stop/start cron 为空，见 [bot.yaml:L14-L25](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/config/bot.yaml#L14-L25)。自动更新在上一次 Promise `finally` 后才注册下一次，见 [update.js:L42-L67](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/other/update.js#L42-L67)，这一路径不会与自身按固定间隔重叠。
+核心自动更新另有递归 `setTimeout`：实际 `update_time: 1440` 分钟、`restart_time: 0`，`update_cron` 和 restart/stop/start cron 为空，见 [bot.yaml:L14-L25](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/config/config/bot.yaml#L14-L25)。自动更新在上一次 Promise `finally` 后才注册下一次，见 [update.js:L42-L67](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/other/update.js#L42-L67)，这一路径不会与自身按固定间隔重叠。
 
 **C：任务重叠风险。** `startTask` 虽会 `await i.fnc()`，但任务对象没有 running 锁、跳过策略或执行超时；对于执行时间超过 cron 周期的任务，代码层未见防重叠机制。应通过 `task_overlap_total` 实测，而不是直接宣称已发生重叠。
 
 ### 6.4 日志写入
 
-[log.js:L14-L56](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/log.js#L14-L56) 的事实是：
+[log.js:L14-L56](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/log.js#L14-L56) 的事实是：
 
 - `command`：log4js `dateFile`，按日轮转，`numBackups: 180`，`compress: true`。
 - `error`：普通 `file` appender，固定写入 `logs/error.log`，未配置大小或份数轮转。
@@ -258,11 +258,11 @@ RDB 文件只证明落盘体积和格式版本，不能据此给出键数量、�
 
 #### OneBot 初始化异常与重连循环
 
-`sendApi` 超时为 60 秒并终止 WebSocket；初始化又连续等待登录信息、频道信息、在线客户端、版本、Cookie 和 CSRF 等请求。Cookie 部分包括首个域和最多 18 个后续域的串行请求，见 [OneBotv11.js:L1012-L1057](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L1012-L1057)。多个 `.catch(i => i.error)` 后直接读取 `.data`、`.cookies`、`.clients` 或 `.token`，缺少统一的失败结果检查。
+`sendApi` 超时为 60 秒并终止 WebSocket；初始化又连续等待登录信息、频道信息、在线客户端、版本、Cookie 和 CSRF 等请求。Cookie 部分包括首个域和最多 18 个后续域的串行请求，见 [OneBotv11.js:L1012-L1057](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L1012-L1057)。多个 `.catch(i => i.error)` 后直接读取 `.data`、`.cookies`、`.clients` 或 `.token`，缺少统一的失败结果检查。
 
 2026-08-21 日志中：
 
-- `get_cookies` 请求超时后，在 `.cookies` 处抛出 TypeError；首处栈见 [command.2026-08-21.log:L13-L26](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/logs/command.2026-08-21.log#L13-L26)。
+- `get_cookies` 请求超时后，在 `.cookies` 处抛出 TypeError；首处栈见 [command.2026-08-21.log:L13-L26](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/logs/command.2026-08-21.log#L13-L26)。
 - 同类未处理异常计数 **438**。
 - “断开连接” **438**，“建立连接” **437**。
 - 前 89 个可读异常覆盖 00:00:18.703 至 02:13:05.540，间隔中位数 90.534 秒、P95 90.545 秒；全文件计数与可读文本样本分开统计。
@@ -271,23 +271,23 @@ RDB 文件只证明落盘体积和格式版本，不能据此给出键数量、�
 
 #### 全局异常处理不会主动退出进程
 
-[init.js:L28-L37](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/init.js#L28-L37) 对 `uncaughtException` 和 `unhandledRejection` 主要调用 `Bot.makeLog("error", ...)`；只有日志处理再次失败时才退出。因此上述 438 次异常不能直接解释成 438 次 PM2 重启。继续运行可避免单次错误直接终止进程，但也可能保留部分初始化状态，必须依靠指标和修复源头，而不是简单改成“所有异常都退出”。
+[init.js:L28-L37](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/config/init.js#L28-L37) 对 `uncaughtException` 和 `unhandledRejection` 主要调用 `Bot.makeLog("error", ...)`；只有日志处理再次失败时才退出。因此上述 438 次异常不能直接解释成 438 次 PM2 重启。继续运行可避免单次错误直接终止进程，但也可能保留部分初始化状态，必须依靠指标和修复源头，而不是简单改成“所有异常都退出”。
 
-历史日志还出现外部 `fetch failed`、响应头超时进入 `unhandled` 的记录，见 [error.log:L185-L230](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/logs/error.log#L185-L230)。这说明至少有外部请求失败突破了局部错误边界；具体调用来源应结合对应时间段的完整栈另行定位。
+历史日志还出现外部 `fetch failed`、响应头超时进入 `unhandled` 的记录，见 [error.log:L185-L230](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/logs/error.log#L185-L230)。这说明至少有外部请求失败突破了局部错误边界；具体调用来源应结合对应时间段的完整栈另行定位。
 
 ### 7.2 有保护但实现不同的外部 API
 
-Milky HTTP 实现使用 `AbortController`，实际默认 `http_timeout` 为 15 秒，可配置；它处理非 2xx、JSON 解析错误和中断，并在 `finally` 清理定时器，见 [Milky.js:L365-L421](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/Milky.js#L365-L421) 与 [Milky.js:L17-L20](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/Milky.js#L17-L20)。OneBot 则采用 60 秒 echo 超时和断开连接。这两个实现均未在该函数中看到自动重试，不能外推到所有第三方插件。
+Milky HTTP 实现使用 `AbortController`，实际默认 `http_timeout` 为 15 秒，可配置；它处理非 2xx、JSON 解析错误和中断，并在 `finally` 清理定时器，见 [Milky.js:L365-L421](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/Milky.js#L365-L421) 与 [Milky.js:L17-L20](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/Milky.js#L17-L20)。OneBot 则采用 60 秒 echo 超时和断开连接。这两个实现均未在该函数中看到自动重试，不能外推到所有第三方插件。
 
 ### 7.3 缓存、监听器与并发写入
 
 | 对象 | 代码事实 | 风险判断 |
 |---|---|---|
-| 临时文件缓存 `Bot.fs` | 默认 1 分钟后把 `this.fs[file.name]` 替换成 timeout 对象，而不是 `delete`； unnamed 文件使用 ULID 名称，见 [bot.js:L275-L315](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L275-L315) | **C：键元数据无界增长。** Buffer 引用会被释放，但唯一键名会保留；同名文件还需防止旧定时器覆盖新值 |
-| OneBot `request_list` | 每次请求事件 `push(data)`，本文件只见 getter，未见容量/TTL/删除，见 [OneBotv11.js:L983-L985](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L983-L985) 与 [OneBotv11.js:L1441-L1446](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L1441-L1446) | **C：长连接期间数组可增长。** 重连创建新 bot 对象会重置它，因此不能称为跨重连永久泄漏 |
-| 对话文本监听 | `getTextMsg` 注册 `Bot.on("message")`，只在收到匹配文本后移除，没有超时或取消信号，见 [bot.js:L517-L539](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L517-L539) | **C： abandoned conversation 可累积监听器和闭包。** 需用 listenerCount 验证 |
-| OneBot echo Map | 每个请求设置超时，Promise `finally` 删除 echo，见 [OneBotv11.js:L17-L43](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L17-L43) | 已有明确清理，不应列为无界缓存 |
-| 通用事件等待 | `promiseEvent` 在 `finally` 中解绑并清定时器，见 [util.js:L393-L409](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/util.js#L393-L409) | 已有明确清理 |
+| 临时文件缓存 `Bot.fs` | 默认 1 分钟后把 `this.fs[file.name]` 替换成 timeout 对象，而不是 `delete`； unnamed 文件使用 ULID 名称，见 [bot.js:L275-L315](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L275-L315) | **C：键元数据无界增长。** Buffer 引用会被释放，但唯一键名会保留；同名文件还需防止旧定时器覆盖新值 |
+| OneBot `request_list` | 每次请求事件 `push(data)`，本文件只见 getter，未见容量/TTL/删除，见 [OneBotv11.js:L983-L985](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L983-L985) 与 [OneBotv11.js:L1441-L1446](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L1441-L1446) | **C：长连接期间数组可增长。** 重连创建新 bot 对象会重置它，因此不能称为跨重连永久泄漏 |
+| 对话文本监听 | `getTextMsg` 注册 `Bot.on("message")`，只在收到匹配文本后移除，没有超时或取消信号，见 [bot.js:L517-L539](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/bot.js#L517-L539) | **C： abandoned conversation 可累积监听器和闭包。** 需用 listenerCount 验证 |
+| OneBot echo Map | 每个请求设置超时，Promise `finally` 删除 echo，见 [OneBotv11.js:L17-L43](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js#L17-L43) | 已有明确清理，不应列为无界缓存 |
+| 通用事件等待 | `promiseEvent` 在 `finally` 中解绑并清定时器，见 [util.js:L393-L409](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/util.js#L393-L409) | 已有明确清理 |
 | 渲染 HTML | 同名默认路径，同步写后还有异步步骤才导航 | **C：并发写同一文件及错图风险。** 静态分析未证明实际发生 |
 | Redis 计数 | 单键 INCR 原子，多键循环非事务 | 不一概视为并发写错误；重点监测部分完成和后台拒绝 |
 

@@ -2,8 +2,8 @@
 // instance. It runs the ordinary product assembly (config.Load → app.RunWith)
 // behind a single-account, single-user, single-group admission gate:
 //
-//   - QQ 1486632609's private messages to bot 2081344177;
-//   - that same user's message events in group 975187093.
+//   - the authorised user's private messages to the authorised bot account;
+//   - that same user's message events in the authorised group.
 //
 // Every other user, group, bot account and every non-message event is rejected
 // before the plugin manager, so it cannot invoke a provider, write plugin
@@ -27,25 +27,24 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
 )
 
-const (
-	liveAccountID = int64(2081344177)
-	liveUserID    = int64(1486632609)
-	liveGroupID   = int64(975187093)
-)
-
 type options struct {
 	configPath string
 	scope      app.LiveScope
 }
 
-// prepare validates the explicit enable flag and the config path before the
-// process is allowed to load the application. The scope itself is fixed: no
-// command-line value can widen it.
+// prepare validates the explicit enable flag, the config path, and the three
+// required scope ids before the process is allowed to load the application.
+// Every id must be an explicitly supplied positive integer; nothing is
+// defaulted, widened, or wildcarded, and config.Load is not reached until all
+// three pass.
 func prepare(args []string) (options, error) {
 	flags := flag.NewFlagSet("livescope", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	enable := flags.Bool("enable-live-scope", false, "必须显式传入才会启动受限联调实例")
 	configPath := flags.String("config", "", "受限联调实例的 YAML 配置路径")
+	account := flags.Int64("account", 0, "受限联调机器人账号（正整数）")
+	user := flags.Int64("user", 0, "受限联调授权用户（正整数）")
+	group := flags.Int64("group", 0, "受限联调授权群（正整数）")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -58,12 +57,30 @@ func prepare(args []string) (options, error) {
 	if strings.TrimSpace(*configPath) == "" {
 		return options{}, errors.New("-config 必须指定受限实例配置")
 	}
-	return options{
-		configPath: *configPath,
-		scope: app.LiveScope{
-			AccountID: liveAccountID, UserID: liveUserID, GroupID: liveGroupID,
-		},
-	}, nil
+	scope, err := liveScopeFromFlags(*account, *user, *group)
+	if err != nil {
+		return options{}, err
+	}
+	return options{configPath: *configPath, scope: scope}, nil
+}
+
+// liveScopeFromFlags keeps the single-account/single-user/single-group gate:
+// all three ids are mandatory positive integers, so a missing or malformed
+// value fails closed before config.Load.
+func liveScopeFromFlags(account, user, group int64) (app.LiveScope, error) {
+	for _, value := range []struct {
+		name string
+		id   int64
+	}{
+		{"-account", account},
+		{"-user", user},
+		{"-group", group},
+	} {
+		if value.id <= 0 {
+			return app.LiveScope{}, fmt.Errorf("%s 必须是正整数", value.name)
+		}
+	}
+	return app.LiveScope{AccountID: account, UserID: user, GroupID: group}, nil
 }
 
 func main() {

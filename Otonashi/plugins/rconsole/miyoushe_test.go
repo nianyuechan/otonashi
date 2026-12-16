@@ -573,7 +573,7 @@ func TestMiyousheCardTemplateStates(t *testing.T) {
 		`class="mys-title"`, "作者 · 海风手账屋", "绝区零 · 官方发布",
 		"2026.11.27 发布", `class="stat-panel stat-panel--2x2 mys-stats"`,
 		"stat-body", "stat-num", "stat-caption", "点赞", "收藏", "评论", "浏览",
-		"OTONASHI", "by Rukawa", "mys-footer",
+		"OTONASHI", "音无", "mys-footer",
 	} {
 		if !strings.Contains(page, marker) {
 			t.Fatalf("card missing %q", marker)
@@ -587,8 +587,8 @@ func TestMiyousheCardTemplateStates(t *testing.T) {
 			t.Fatalf("template still overrides %q", forbidden)
 		}
 	}
-	if strings.Contains(page, "mys-footer-right") || strings.Contains(page, "badge") && strings.Contains(page, "footer-badge") {
-		t.Fatal("footer contains a forbidden right badge")
+	if strings.Contains(page, "mys-footer-right") || strings.Contains(page, "by Rukawa") || strings.Contains(page, "badge") && strings.Contains(page, "footer-badge") {
+		t.Fatal("footer contains a forbidden right badge or legacy watermark")
 	}
 
 	data.Cover = template.URL(liveCover(t))
@@ -669,7 +669,7 @@ func TestMiyousheCardCoverFailureBypassesCache(t *testing.T) {
 	if strings.Contains(renderer.html(), `<section class="mys-hero`) {
 		t.Fatalf("failed cover still rendered a hero: %s", renderer.html())
 	}
-	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v2:10001:"+miyousheTestPostID); err == nil {
+	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v3:10001:"+miyousheTestPostID); err == nil {
 		t.Fatal("cover failure card was cached")
 	}
 	second, _, _ := instance.renderMiyousheCardWithMeta(context.Background(), store, renderer, 10001, meta, "fallback")
@@ -705,7 +705,7 @@ func TestMiyousheHandlerSendsCardThenGallery(t *testing.T) {
 	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:meta:v1:10001:"+miyousheTestPostID); err != nil {
 		t.Fatalf("metadata cache key missing: %v", err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v2:10001:"+miyousheTestPostID); err != nil {
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v3:10001:"+miyousheTestPostID); err != nil {
 		t.Fatalf("card cache key missing: %v", err)
 	}
 	card := sender.next(t)

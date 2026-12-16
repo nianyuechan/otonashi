@@ -62,25 +62,27 @@ verify-<head>-<yyyyMMdd-HHmmss>[-<level>].log
 ## 2. 什么进版本库
 
 - 代码、脚本、schema、配置模板；
-- `docs/` 下的全部项目文档；
-- `docs/evidence/` 里的**少量代表文件**：必须同时满足"文档正文直接点名"与"单文件 ≤ 50MB"，一次运行最多 1 个代表文件；
-- 文档结论里的每个数字都必须能指向：`docs/evidence/<file>`、某个提交里的结果（按 §3 取回），或明确标注"未验证/无法复核"。
+- `docs/` 下的全部项目文档（不含 `docs/evidence/`）；
+- **当前策略（2026-12-14 起）：原始压测/运行证据一律不入公开仓库。** `docs/evidence/` 已被 `.gitignore` 整体忽略（`git ls-files docs/evidence/` 为空），磁盘上原有的代表快照只留本机，不再随仓库发布；历史提交中仍存在的旧证据可用 `git show`/`cat-file` 按 §5 追溯（仅限仍存在于历史提交中的历史证据），本轮及以后的新验证日志与结果改由本地 `verification-logs/<唯一目录>/` 留档。
+- 文档结论里的每个数字都必须能指向：仍存在于历史提交中的 `docs/evidence/<file>`（按 §5 取回）、某个提交里的结果（按 §5 取回），或明确标注“未验证/无法复核”；新结论同时给出本地 `verification-logs/<唯一目录>/` 路径与对应 HEAD。
 
 ## 3. 什么只留本机
 
 | 内容 | 原因 |
 |---|---|
 | `bench/env/` 全部（results / profiles / verification / 原始 `.err`、`.log`、`.gz`） | 逐事件 JSON 单轮 65–70MB，profile 与验证记录可由脚本重采；整个目录写入 `.gitignore`，磁盘文件保留在本机 |
+| `docs/evidence/` | 原始压测/运行证据的本地代表快照（历史归档，现已整体被 `.gitignore` 忽略），不随公开仓库发布 |
+| `verification-logs/` 与 `scripts/` 产出的验证日志 | 每轮本机证据目录（唯一命名、不覆盖旧输出），只留本机 |
 | `mysy2/` | 可重建的运行环境 |
 | `*.exe`、`*.sqlite`、`*.db`、`*.log` | 构建/运行产物 |
 
-本机副本可以被后续运行覆盖或清理；**可复核性由 `git show` 保证**（见下节），不依赖本机是否还留着。
+本机副本可以被后续运行覆盖或清理；历史证据的可复核性由 `git show` 保证（见下节，仅适用仍存在于历史提交中的证据），新证据以本地 `verification-logs/<唯一目录>/` 留档为准，不依赖本机是否还留着旧快照。
 
 ## 4. 提交前 Fast、收口 Full
 
 | 场景 | 命令 | 覆盖 | 预算 |
 |---|---|---|---|
-| 每次提交（`pre-commit` 钩子） | `scripts/hooks/pre-commit` → 暂存 `.go` 的 gofmt + `git diff --cached --check` | 只查格式，不构建 | < 1s |
+| 每次提交（`pre-commit` 钩子） | `scripts/hooks/pre-commit` → `git diff --cached --check`（任何暂存改动都检查）+ 暂存 `.go` blob 的只读 gofmt（按 `git show :<path>`，不改写工作区） | 只查暂存区格式/空白，不构建 | < 1s |
 | 每次推送（`pre-push` 钩子） | `scripts/Test-Go.ps1 -Level Fast` | gofmt + build + vet（不跑 `go test`） | 独立实测 29.6–38.5s；曾因本机 IO 停滞在提交内涨到 61.6s |
 | 收口 / 合并前 | `scripts/Verify-All.ps1 -Level Full` | 四个目标：gofmt + test + build + vet | 约 68s（历史 Full 实测） |
 
@@ -107,16 +109,18 @@ verify-<head>-<yyyyMMdd-HHmmss>[-<level>].log
 
 ## 5. 按 HEAD 追溯一次验证
 
+2026-12-14 起：新一次验证的日志与产物以本机 `verification-logs/<唯一目录>/` 为准（`Verify-All.ps1` 日志名自带 HEAD 与时间）；下列 `git show`/`cat-file` 追溯只适用仍存在于历史提交中的历史证据。
+
 1. **找日志**：`Verify-All.ps1` 打印 `HEAD=<sha>` 与 `日志=<path>`；日志名本身带 HEAD 与时间。
 2. **找结果**：结果文件名带轮次；文档引用时应同时给出文件名与文档位置（做法见 `docs/evidence-index.md` §2）。
 3. **取回已退出索引的文件**：
 
 ```powershell
 # 列出某提交时 bench/env/results 下有哪些文件
-git -C "G:\ALL WORK\音无\音无" ls-tree --name-only <sha> bench/env/results
+git -C "[workspace]\音无\音无" ls-tree --name-only <sha> bench/env/results
 
 # 取回单份（用 cat-file 而不是 >，避免 PS 5.1 写 UTF-16）
-git -C "G:\ALL WORK\音无\音无" cat-file -p "<sha>:bench/env/results/<file>" |
+git -C "[workspace]\音无\音无" cat-file -p "<sha>:bench/env/results/<file>" |
     Out-File -Encoding utf8 -LiteralPath "$env:TEMP\<file>"
 ```
 
@@ -129,7 +133,7 @@ git -C "G:\ALL WORK\音无\音无" cat-file -p "<sha>:bench/env/results/<file>" 
 - [ ] 结果 JSON 有 `schema_version`（新结果必须，历史除外）；
 - [ ] 数字能回到 `summary` 字段或 `events` 首尾 `sent_ns` 复算；
 - [ ] 未做的测量写成"未验证 + 原因"，不写成"已达标"；
-- [ ] 只有"文档正文引用 + ≤ 50MB"的文件才进 `docs/evidence/`，并在 `docs/evidence-index.md` 登记；
+- [ ] 原始压测/运行证据一律不入公开仓库（`docs/evidence/` 已整体被 `.gitignore` 忽略）；新证据按 §1 命名并留档本地 `verification-logs/<唯一目录>/`，文档引用时写明本地路径与对应 HEAD；只有仍存在于历史提交中的历史证据才用 `git show`/`cat-file` 追溯；
 - [ ] `git diff --check` 通过，`git status` 只包含本批预期变更。
 
 ## 7. CI 与工具链解析

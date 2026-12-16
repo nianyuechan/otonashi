@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>全局统计</title>
+<style>
+{{.Style}}
+{{.HeroCSS}}
+</style>
+</head>
+<body>
+<div class="card{{if .HasHero}} has-hero{{end}}" id="card">
+  <div class="hero-bg"></div>
+  <div class="hero-veil"></div>
+  <div class="glass">
+    <div class="head">
+      {{if .GroupAvatar}}<img class="head-avatar" src="{{.GroupAvatar}}" alt="">{{else if .GroupInitial}}<span class="head-initial">{{.GroupInitial}}</span>{{end}}
+      <div class="head-main">
+        <div class="kicker">{{.Kicker}}</div>
+        <div class="title">{{.Title}}</div>
+      </div>
+      <div class="badge">{{.Badge}}</div>
+    </div>
+    <div class="summary">{{.Summary}}</div>
+    <div class="grid">
+      {{range .Cells}}
+      <div class="cell"><div class="k">{{.Label}}</div><div class="v">{{.Value}}{{if .Unit}}<span class="u">{{.Unit}}</span>{{end}}</div></div>
+      {{end}}
+    </div>
+    <div class="groups">
+      {{range .Groups}}
+      <div class="group">
+        {{if .Avatar}}<img class="g-avatar" src="{{.Avatar}}" alt="">{{else if .Initial}}<span class="g-initial">{{.Initial}}</span>{{end}}
+        <span class="group-left"><span class="g-name">{{.Name}}</span>{{if .Meta}}<span class="g-meta">{{.Meta}}</span>{{end}}</span>
+        <span class="n">{{.Value}}</span>
+      </div>
+      {{end}}
+    </div>
+    <div class="footer"><span class="brand">Otonashi</span><span>{{.Footer}}</span></div>
+  </div>
+  <div id="ready"></div>
+</div>
+</body>
+</html>

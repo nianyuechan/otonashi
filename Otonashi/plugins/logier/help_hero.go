@@ -100,9 +100,11 @@ func (c *helpHeroCache) load(ctx context.Context, accountID, groupID int64) (str
 	if len(picture.Data) == 0 {
 		return helpMainDataURI, nil, ""
 	}
-	uri, err := illustrationCoverDataURI(picture.Data, 700, 200)
-	if err != nil {
-		c.logger.Warn("help hero illustration fallback", "reason", "invalid image")
+	// The hero is the full-bleed poster backdrop now, so it must keep the source
+	// aspect instead of the retired 700x200 banner crop: cover already scales the
+	// picture to the card, and a pre-cropped strip would be stretched and blurred.
+	uri := picture.DataURI()
+	if uri == "" {
 		return helpMainDataURI, nil, ""
 	}
 	original, originalMIME := picture.OriginalImage()

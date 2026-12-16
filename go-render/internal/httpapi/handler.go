@@ -8,6 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -42,6 +45,10 @@ type Config struct {
 	Logger     *slog.Logger
 	Registry   *prometheus.Registry
 	Webpage    WebpageRenderer
+	// FileRoot is the optional allowlist directory for file_path rendering. An
+	// empty value keeps file:// rendering disabled, so the default deployment
+	// only accepts inline HTML and cannot read arbitrary local files.
+	FileRoot string
 }
 
 type handler struct {
@@ -51,6 +58,7 @@ type handler struct {
 	bodyLimit int64
 	authToken string
 	logger    *slog.Logger
+	fileRoot  string
 	requestID atomic.Uint64
 }
 
@@ -65,6 +73,7 @@ func NewHandler(renderer Renderer, cfg Config) http.Handler {
 		bodyLimit: cfg.BodyLimit,
 		authToken: cfg.AuthToken,
 		logger:    cfg.Logger,
+		fileRoot:  cfg.FileRoot,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/render", h.requireAuth(h.render))
@@ -102,6 +111,12 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if req.FilePath != "" {
+		if err := h.validateFilePath(&req); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(req.Options.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	image, err := h.renderer.Render(ctx, req)
@@ -114,10 +129,56 @@ func (h *handler) render(w http.ResponseWriter, r *http.Request) {
 		writeError(w, apiErr)
 		return
 	}
-	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Type", "image/"+req.Options.ImageFormat)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(image)
+}
+
+// validateFilePath enforces the file:// allowlist: only existing .html files
+// inside the configured root are rendered, and every other path is rejected
+// before the renderer ever sees it. Both the root and the target are resolved
+// through symlinks/junctions first, so a link inside the root cannot expose a
+// file outside it; the request then carries the resolved paths, which keeps the
+// renderer's own subresource allowlist comparing the same real locations.
+func (h *handler) validateFilePath(req *api.Request) *api.Error {
+	if h.fileRoot == "" {
+		return &api.Error{Code: api.CodeInvalidArgument, Message: "file_path rendering is disabled"}
+	}
+	if !filepath.IsAbs(req.FilePath) || !strings.EqualFold(filepath.Ext(req.FilePath), ".html") {
+		return &api.Error{Code: api.CodeInvalidArgument, Message: "file_path must be an absolute .html path"}
+	}
+	root, err := filepath.EvalSymlinks(h.fileRoot)
+	if err != nil {
+		return &api.Error{Code: api.CodeInvalidArgument, Message: "file_path rendering root is unavailable"}
+	}
+	target, err := filepath.EvalSymlinks(filepath.Clean(req.FilePath))
+	if err != nil {
+		return &api.Error{Code: api.CodeInvalidArgument, Message: "file_path must be an existing regular file"}
+	}
+	if !pathInsideRoot(root, target) {
+		return &api.Error{Code: api.CodeInvalidArgument, Message: "file_path must stay inside the configured root"}
+	}
+	if !strings.EqualFold(filepath.Ext(target), ".html") {
+		return &api.Error{Code: api.CodeInvalidArgument, Message: "file_path must be an absolute .html path"}
+	}
+	info, err := os.Stat(target)
+	if err != nil || !info.Mode().IsRegular() {
+		return &api.Error{Code: api.CodeInvalidArgument, Message: "file_path must be an existing regular file"}
+	}
+	req.FilePath = target
+	req.FileRoot = root
+	return nil
+}
+
+// pathInsideRoot reports whether candidate is root itself or one of its
+// descendants. The paths must already be symlink-resolved by the caller.
+func pathInsideRoot(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
 }
 
 func (h *handler) webpageInspect(w http.ResponseWriter, r *http.Request) {

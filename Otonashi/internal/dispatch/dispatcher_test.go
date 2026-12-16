@@ -155,18 +155,37 @@ func TestDispatchRejectsOverloadWithoutBlocking(t *testing.T) {
 		t.Fatalf("queue depth = %d, want 2", got)
 	}
 
-	begin := time.Now()
-	for range 3 {
-		dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 7, PostType: "message"})
+	// Overload rejection must not wait for queue capacity. The single worker is
+	// blocked inside its handler and the queue is full, so a Dispatch that ever
+	// waited for a slot would never return before release closes: a generous
+	// hang watchdog is deterministic where a tight wall-clock latency bound
+	// flaked under scheduler/GC stalls.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 3 {
+			dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 7, PostType: "message"})
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("overload dispatch did not return; want immediate rejection without waiting for queue capacity")
 	}
-	if elapsed := time.Since(begin); elapsed > 100*time.Millisecond {
-		t.Fatalf("overload dispatch blocked for %v, want immediate rejection", elapsed)
+	if got := dispatcher.QueueDepth(); got != 2 {
+		t.Fatalf("queue depth after overload = %d, want 2", got)
 	}
 	if got := dispatcher.DroppedCount(); got != 3 {
 		t.Fatalf("dropped = %d, want 3", got)
 	}
 	if got := dispatcher.DeliveredCount(); got != 3 {
 		t.Fatalf("delivered = %d, want 3", got)
+	}
+	// Deterministic no-block evidence without wall-clock thresholds: the three
+	// overload calls have all returned while the handler is still occupied
+	// (completed is unchanged), the queue depth is untouched and dropped rose.
+	if got := completed.Load(); got != 0 {
+		t.Fatalf("handler completed while release was still held: %d", got)
 	}
 
 	close(release)
@@ -367,4 +386,62 @@ func TestDispatchCanceledWaitingEventReleasesQueueQuota(t *testing.T) {
 	if got := dispatcher.activePartitions(); got != 0 {
 		t.Fatalf("idle partitions = %d, want 0", got)
 	}
+}
+
+// TestMessagesCountOnlyCountsChatMessages 锁定 messages_total 口径：只有成功入队的
+// PostType == "message" 事件累加；notice / request / meta_event 心跳与 nil 事件
+// 不累加，但它们与 message 一并计入 DeliveredCount()。
+func TestMessagesCountOnlyCountsChatMessages(t *testing.T) {
+	dispatcher := newTestDispatcher(4, 64)
+	dispatcher.Register(event.HandlerFunc(func(context.Context, *event.Event) error { return nil }))
+
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 1, PostType: "message"})
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 1, PostType: "message"})
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 1, PostType: "notice"})
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 1, PostType: "request"})
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 1, PostType: "meta_event"})
+	dispatcher.Dispatch(context.Background(), nil)
+	dispatcher.Wait()
+
+	if got := dispatcher.DeliveredCount(); got != 6 {
+		t.Fatalf("delivered = %d, want 6", got)
+	}
+	if got := dispatcher.MessagesCount(); got != 2 {
+		t.Fatalf("messages = %d, want 2（只统计 PostType == message）", got)
+	}
+}
+
+// TestMessagesCountIgnoresDroppedEvents 验证队列满被拒绝的消息既不计入
+// DeliveredCount() 也不计入 MessagesCount()。
+func TestMessagesCountIgnoresDroppedEvents(t *testing.T) {
+	dispatcher := newTestDispatcher(1, 1)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var once sync.Once
+	dispatcher.Register(event.HandlerFunc(func(context.Context, *event.Event) error {
+		once.Do(func() { started <- struct{}{} })
+		<-release
+		return nil
+	}))
+
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 7, PostType: "message"})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not start")
+	}
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 7, PostType: "message"}) // 入队
+	dispatcher.Dispatch(context.Background(), &event.Event{GroupID: 7, PostType: "message"}) // 队列满，丢弃
+
+	if got := dispatcher.MessagesCount(); got != 2 {
+		t.Fatalf("messages = %d, want 2（被丢弃的消息不计入）", got)
+	}
+	if got := dispatcher.DeliveredCount(); got != 2 {
+		t.Fatalf("delivered = %d, want 2", got)
+	}
+	if got := dispatcher.DroppedCount(); got != 1 {
+		t.Fatalf("dropped = %d, want 1", got)
+	}
+	close(release)
+	dispatcher.Wait()
 }

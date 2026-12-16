@@ -48,12 +48,17 @@ func statsE2EConfig(t *testing.T) config.Config {
 	cfg.OneBot.RequestTimeout = 200 * time.Millisecond
 	cfg.OneBot.Reconnect.Initial = 50 * time.Millisecond
 	cfg.OneBot.Reconnect.Max = 200 * time.Millisecond
-	cfg.Render.URL = "http://127.0.0.1:18080"
+	// Port 1 is never a renderer: a suite must not depend on an ambient
+	// go-render, because a live one would really capture cards and the 32 KiB
+	// fake OneBot read limit would then fail the run with StatusMessageTooBig.
+	cfg.Render.URL = "http://127.0.0.1:1"
+	cfg.Render.Timeout = 200 * time.Millisecond
 	cfg.Render.MaxRetries = 0
 	cfg.Render.RetryBackoff = time.Millisecond
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "trigger-stats.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "trigger-stats.sqlite")
 	cfg.Dispatch = config.Dispatch{MaxConcurrent: 2, QueueSize: 8}
 	cfg.Observability.StatusAddr = ""
+	withOfflineMemes(t, &cfg)
 	return cfg
 }
 

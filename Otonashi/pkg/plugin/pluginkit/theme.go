@@ -201,8 +201,8 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 // BrandWatermarkHTML is the compact inline crystal-star lockup used by every
 // rendered card footer. It has no external reference, gradient url() or id:
 // eight solid translucent facets build the gem, then a soft ice-blue glow and a
-// sharp white four-point star sit at the centre. The OTONASHI / by Rukawa copy
-// is part of the product identity and must never be shortened.
+// sharp white four-point star sit at the centre. The OTONASHI / 音无 copy
+// aligns the shared lockup with the rest of Otonashi's cards.
 func BrandWatermarkHTML() string {
 	return `<span class="brand-mark"><svg class="brand-star" viewBox="0 0 36 36" aria-hidden="true">` +
 		`<path d="M18 2L22 14L34 18L22 22L18 34L14 22L2 18L14 14Z" fill="none" stroke="rgba(152,160,210,.45)" stroke-width=".9"/>` +
@@ -216,7 +216,7 @@ func BrandWatermarkHTML() string {
 		`<path d="M2 18L14 14L18 18Z" fill="#a6aee6"/>` +
 		`<path d="M18 9.6L19.8 16.2L26.4 18L19.8 19.8L18 26.4L16.2 19.8L9.6 18L16.2 16.2Z" fill="#EEF2FF" fill-opacity=".7"/>` +
 		`<path d="M18 12.8L18.9 17.1L23.2 18L18.9 18.9L18 23.2L17.1 18.9L12.8 18L17.1 17.1Z" fill="#ffffff"/>` +
-		`</svg><span class="brand-copy"><span class="brand-title">OTONASHI</span><span class="brand-sub">by Rukawa</span></span></span>`
+		`</svg><span class="brand-copy"><span class="brand-title">OTONASHI</span><span class="brand-sub">音无</span></span></span>`
 }
 
 func cardThemeVariables(theme CardTheme) string {

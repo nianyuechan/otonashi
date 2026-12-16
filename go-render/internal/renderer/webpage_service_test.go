@@ -344,3 +344,179 @@ func TestClassifyWebpageErrorMapsBlockedPortToWebpageBlocked(t *testing.T) {
 		t.Fatalf("blocked port error = %v, want webpage_blocked", err)
 	}
 }
+
+// TestWebpageServiceTimeoutReleasesWorkerForNextRequest proves a timed-out
+// inspection is truly canceled: the single worker becomes free for the next
+// request immediately instead of staying stuck inside Inspect.
+func TestWebpageServiceTimeoutReleasesWorkerForNextRequest(t *testing.T) {
+	fake := newFakeWebpageExecutor()
+	slowObservedCancel := make(chan struct{})
+	fake.respond = func(ctx context.Context, req api.WebpageRequest) (api.WebpageResponse, error) {
+		if req.URL == "https://example.com/slow" {
+			<-ctx.Done()
+			close(slowObservedCancel)
+			return api.WebpageResponse{}, ctx.Err()
+		}
+		return api.WebpageResponse{URL: req.URL, FinalURL: req.URL, StatusCode: 200, Text: "fast"}, nil
+	}
+	service := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{443}, Concurrency: 1, QueueSize: 2}, fake)
+
+	start := time.Now()
+	_, err := service.Inspect(context.Background(), api.WebpageRequest{
+		URL:     "https://example.com/slow",
+		Options: api.WebpageOptions{TimeoutMS: 40},
+	})
+	var apiErr *api.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeTimeout {
+		t.Fatalf("slow request error = %v, want timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("slow request took %s, want a prompt timeout", elapsed)
+	}
+	select {
+	case <-slowObservedCancel:
+	case <-time.After(time.Second):
+		t.Fatal("timed-out executor never observed context cancellation")
+	}
+
+	fastDone := make(chan struct{})
+	go func() {
+		response, err := service.Inspect(context.Background(), api.WebpageRequest{
+			URL:     "https://example.com/fast",
+			Options: api.WebpageOptions{TimeoutMS: 2000},
+		})
+		if err != nil || response.StatusCode != 200 || response.Text != "fast" {
+			t.Errorf("fast request = %+v, %v; want status 200 fast", response, err)
+		}
+		close(fastDone)
+	}()
+	select {
+	case <-fastDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("single worker was not released after the timed-out inspection")
+	}
+}
+
+// TestWebpageServiceCloseContextCancelsInflight proves service shutdown stops
+// an in-flight inspection promptly and CloseContext returns nil once drained.
+func TestWebpageServiceCloseContextCancelsInflight(t *testing.T) {
+	fake := newFakeWebpageExecutor()
+	service := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{443}, Concurrency: 1, QueueSize: 2}, fake)
+
+	inspectDone := make(chan error, 1)
+	go func() {
+		_, err := service.Inspect(context.Background(), api.WebpageRequest{
+			URL:     "https://example.com/",
+			Options: api.WebpageOptions{TimeoutMS: 10000},
+		})
+		inspectDone <- err
+	}()
+	select {
+	case <-fake.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not start the in-flight request")
+	}
+
+	closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := service.CloseContext(closeCtx); err != nil {
+		t.Fatalf("CloseContext() error = %v, want nil", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("CloseContext took %s, want prompt cancellation propagation", elapsed)
+	}
+	select {
+	case err := <-inspectDone:
+		if err == nil {
+			t.Fatal("in-flight Inspect returned nil error after service close")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("in-flight Inspect did not return after CloseContext")
+	}
+}
+
+// TestWebpageServiceCloseContextIsBoundedWhenWorkerStubborn proves a worker
+// that ignores cancellation cannot deadlock CloseContext: the deadline forces
+// the browser closed and CloseContext returns ctx.Err().
+func TestWebpageServiceCloseContextIsBoundedWhenWorkerStubborn(t *testing.T) {
+	fake := newFakeWebpageExecutor()
+	block := make(chan struct{})
+	fake.respond = func(_ context.Context, req api.WebpageRequest) (api.WebpageResponse, error) {
+		<-block
+		return api.WebpageResponse{URL: req.URL, FinalURL: req.URL, StatusCode: 200}, nil
+	}
+	service := newWebpageService(context.Background(), WebpageServiceConfig{AllowedPorts: []int{443}, Concurrency: 1, QueueSize: 2},
+		func(context.Context, WebpageBrowserConfig) (WebpageExecutor, error) { return fake, nil })
+	if err := service.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(block) }) }
+	t.Cleanup(func() { _ = service.Close() })
+	t.Cleanup(release)
+
+	inspectDone := make(chan error, 1)
+	go func() {
+		_, err := service.Inspect(context.Background(), api.WebpageRequest{
+			URL:     "https://example.com/",
+			Options: api.WebpageOptions{TimeoutMS: 10000},
+		})
+		inspectDone <- err
+	}()
+	select {
+	case <-fake.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("worker did not start the stubborn request")
+	}
+
+	closeCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := service.CloseContext(closeCtx)
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("CloseContext() error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("CloseContext blocked for %s, want bounded return near the 50ms deadline", elapsed)
+	}
+	fake.mu.Lock()
+	closed := fake.closed
+	fake.mu.Unlock()
+	if !closed {
+		t.Fatal("browser was not force-closed after the shutdown deadline")
+	}
+	// Releasing the stubborn worker lets it exit; the second close keeps the
+	// recorded deadline error and must not block or panic.
+	release()
+	select {
+	case <-inspectDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stubborn worker did not exit after release")
+	}
+}
+
+// TestWebpageBrowserCloseBoundaries covers nil receiver and zero-value guards.
+func TestWebpageBrowserCloseBoundaries(t *testing.T) {
+	var nilBrowser *webpageBrowser
+	if err := nilBrowser.Close(); err != nil {
+		t.Fatalf("(*webpageBrowser)(nil).Close() = %v, want nil", err)
+	}
+	zero := &webpageBrowser{}
+	if err := zero.Close(); err != nil {
+		t.Fatalf("(&webpageBrowser{}).Close() = %v, want nil", err)
+	}
+	var nilService *WebpageService
+	if err := nilService.CloseContext(context.Background()); err != nil {
+		t.Fatalf("(*WebpageService)(nil).CloseContext() = %v, want nil", err)
+	}
+	if err := nilService.Close(); err != nil {
+		t.Fatalf("(*WebpageService)(nil).Close() = %v, want nil", err)
+	}
+	fake := newFakeWebpageExecutor()
+	service := startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{443}}, fake)
+	if err := service.CloseContext(nil); err != nil {
+		t.Fatalf("CloseContext(nil) = %v, want nil", err)
+	}
+}

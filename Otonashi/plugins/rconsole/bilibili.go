@@ -170,7 +170,15 @@ func newBiliHTTPClient() *http.Client {
 	transport.MaxIdleConnsPerHost = 16
 	transport.IdleConnTimeout = 60 * time.Second
 	transport.ForceAttemptHTTP2 = true
-	return &http.Client{Transport: transport}
+	// The short-link redirector is the only hop that answers with 302s, but the
+	// same client also fetches the cover CDN, so the shared guard applies here:
+	// five hops, http/https only, no credentials across a host change. The
+	// transport keeps its own pool and ProxyFromEnvironment so a local proxy
+	// (HTTP_PROXY=127.0.0.1:...) still works.
+	return &http.Client{
+		Transport:     transport,
+		CheckRedirect: pluginkit.RedirectPolicy(pluginkit.DefaultMaxRedirects),
+	}
 }
 
 // bindStore installs the plugin-scoped cache. It is safe to call from every

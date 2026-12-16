@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
+
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 )
 
 const (
@@ -182,6 +184,10 @@ func (card memeListCard) BackgroundCSS() template.CSS {
 	return template.CSS(`url("` + card.BackgroundURI + `")`)
 }
 
+// PosterCSS is the shared glass-poster stylesheet; the card only adds its own
+// backdrop image layer and the group/entry rows.
+func (memeListCard) PosterCSS() template.CSS { return template.CSS(pluginkit.PosterGlassCSS) }
+
 // renderMemeListCard executes the offline template.
 func renderMemeListCard(card memeListCard) (string, error) {
 	var buffer bytes.Buffer
@@ -196,31 +202,17 @@ var memeListTemplate = template.Must(template.New("meme-list").Parse(`<!DOCTYPE 
 <head>
 <meta charset="utf-8">
 <style>
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{background:transparent}
-body{position:relative;width:700px;min-height:100vh;padding:24px;font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#EEF1FF;text-shadow:0 1px 5px rgba(0,0,0,.32)}
-.backdrop{position:absolute;inset:24px;overflow:hidden;border-radius:22px;z-index:0;pointer-events:none;background-color:rgba(27,31,59,.16);background-image:linear-gradient(160deg,rgba(27,31,59,.44) 0%,rgba(38,43,82,.36) 55%,rgba(47,52,100,.30) 100%),{{.BackgroundCSS}};background-size:cover;background-position:center;background-repeat:no-repeat}
-.container{--grid-pad:12px;--glass-edge:rgba(184,179,251,.30);position:relative;z-index:1;width:100%;min-height:calc(100vh - 48px);display:flex;flex-direction:column;overflow:hidden;border-radius:22px;padding:20px 24px;background:rgba(20,23,50,.16);backdrop-filter:blur(4px) saturate(1.15);-webkit-backdrop-filter:blur(4px) saturate(1.15)}
-.header{border:1px solid var(--glass-edge);border-radius:16px;padding:10px calc(var(--grid-pad) - 1px);background:rgba(20,23,50,.18);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.title{font-size:26px;line-height:32px;font-weight:750;color:#F6F7FF;letter-spacing:.03em;text-shadow:0 2px 8px rgba(0,0,0,.38)}
-.subtitle{margin-top:3px;font-size:12px;line-height:17px;color:#C3C9E6;letter-spacing:.04em}
-.stats{display:flex;gap:12px;margin-top:18px}
-.stat{flex:1;border:1px solid var(--glass-edge);background:rgba(235,185,219,.14);border-radius:14px;padding:10px calc(var(--grid-pad) - 1px);backdrop-filter:blur(12px) saturate(1.12);-webkit-backdrop-filter:blur(12px) saturate(1.12)}
-.stat b{display:block;font-size:24px;color:#FFE3F3}
-.stat span{font-size:12px;color:#C3C9E6}
-.section-title{margin:14px 0 10px;padding:0 var(--grid-pad);font-size:13px;line-height:20px;font-weight:700;color:#D0C8F0;letter-spacing:.16em;text-shadow:0 1px 6px rgba(0,0,0,.40)}
-.group{display:flex;align-items:center;gap:10px;padding:7px calc(var(--grid-pad) - 1px);border:1px solid var(--glass-edge);border-radius:10px;background:rgba(18,22,46,.20);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+{{.PosterCSS}}
+.backdrop{background-image:linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.14) 55%,rgba(47,52,100,.08) 100%),{{.BackgroundCSS}}}
+.group{display:flex;align-items:center;gap:10px;padding:7px calc(var(--grid-pad) - 1px);border:1px solid var(--glass-edge);border-radius:10px;background:rgba(18,22,46,.11);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
 .group .name{min-width:132px;font-size:14px;line-height:18px;font-weight:700;color:#F3E9FF}
 .group .count{font-size:12px;color:#FFE3F3;background:rgba(235,185,219,.20);border:1px solid rgba(235,185,219,.36);border-radius:999px;padding:2px 8px;white-space:nowrap;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
-.group .examples{flex:1;text-align:right;font-size:12px;color:#C4CAE6}
-.entry{padding:7px calc(var(--grid-pad) - 1px);border:1px solid var(--glass-edge);border-radius:10px;background:rgba(18,22,46,.20);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
-.entry .key{font-size:12px;color:#C4CAE6;font-family:Consolas,monospace}
+.group .examples{flex:1;text-align:right;font-size:12px;color:#DCE1F5}
+.entry{padding:7px calc(var(--grid-pad) - 1px);border:1px solid var(--glass-edge);border-radius:10px;background:rgba(18,22,46,.11);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.entry .key{font-size:12px;color:#DCE1F5;font-family:Consolas,monospace}
 .entry .keywords{font-size:14px;line-height:18px;color:#F3E9FF;margin-top:2px}
-.usage{padding:6px calc(var(--grid-pad) - 1px);border:1px solid var(--glass-edge);border-radius:12px;background:rgba(15,19,40,.28);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
-.usage li{list-style:none;font-size:12px;line-height:22px;color:#C1C8E5}
-.more{margin-top:10px;padding:0 var(--grid-pad);font-size:12px;color:#C4CAE6}
-.footer{margin-top:auto;padding:8px calc(var(--grid-pad) - 1px) 11.625px;min-height:46px;display:flex;align-items:flex-end;justify-content:space-between;border:1px solid var(--glass-edge);border-radius:16px;background:rgba(15,19,40,.18);font-size:12px;line-height:18px;color:#C4CAE6;letter-spacing:.08em;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-.footer span{transform:translateY(.5px)}
+.usage li{list-style:none;font-size:12px;line-height:22px;color:#DBE1F5}
+.more{margin-top:10px;padding:0 var(--grid-pad);font-size:12px;color:#DCE1F5}
 </style>
 </head>
 <body>

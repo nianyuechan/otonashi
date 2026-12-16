@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,10 @@ func openTestStore(t *testing.T, path string) *SQLite {
 		if err := s.Close(); err != nil {
 			t.Error(err)
 		}
+		// Reclaim the store directory before testing's TempDir cleanup: a
+		// just-closed SQLite file can stay delete-pending on Windows and make
+		// the later RemoveAll fail with "The directory is not empty".
+		removeTestTree(t, filepath.Dir(path))
 	})
 	return s
 }
@@ -230,5 +235,149 @@ func TestSQLiteDefaultsToWALNormal(t *testing.T) {
 	value, err := scope.Get(context.Background(), "k")
 	if err != nil || string(value) != "v" {
 		t.Fatalf("store read = %q, %v", value, err)
+	}
+}
+
+// captureHandler 把日志记录留在内存里，供断言告警内容使用。
+type captureHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (h *captureHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *captureHandler) Handle(_ context.Context, record slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.records = append(h.records, record.Clone())
+	return nil
+}
+
+func (h *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+func (h *captureHandler) WithGroup(string) slog.Handler { return h }
+
+func (h *captureHandler) find(message string) (slog.Record, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, record := range h.records {
+		if record.Message == message {
+			return record, true
+		}
+	}
+	return slog.Record{}, false
+}
+
+// TestSQLiteCreatesExpiresPartialIndex 钉住迁移层：带 TTL 的行必须有部分索引，
+// 否则后台清理只能靠全表扫描找过期键。
+func TestSQLiteCreatesExpiresPartialIndex(t *testing.T) {
+	s := openTestStore(t, filepath.Join(t.TempDir(), "index.sqlite"))
+	var name, sql string
+	err := s.db.QueryRow(
+		"SELECT name, sql FROM sqlite_master WHERE type='index' AND name='idx_yzgo_plugin_kv_expires'",
+	).Scan(&name, &sql)
+	if err != nil {
+		t.Fatalf("expires index missing: %v", err)
+	}
+	if !strings.Contains(sql, "expires_at") || !strings.Contains(sql, "WHERE expires_at <> 0") {
+		t.Fatalf("index sql = %q, want partial index on expires_at", sql)
+	}
+}
+
+// TestPurgeExpiredDeletesInBatches 验证分批删除：超过单批上限的过期键必须被多轮
+// 删净，永久键一行都不能少。
+func TestPurgeExpiredDeletesInBatches(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "batch.sqlite"))
+	kv := s.Scope("batch")
+
+	// 先把存储时钟拨到两小时前写入 1 分钟 TTL：按真实时间这些键都已过期。
+	past := time.Now().Add(-2 * time.Hour)
+	s.setClock(func() time.Time { return past })
+	const expired = cleanupBatchSize*2 + 137 // 1137 行，跨 3 批
+	for i := 0; i < expired; i++ {
+		if err := kv.Set(ctx, fmt.Sprintf("k%04d", i), []byte("v"), time.Minute); err != nil {
+			t.Fatalf("set %d: %v", i, err)
+		}
+	}
+	if err := kv.Set(ctx, "forever", []byte("v"), 0); err != nil {
+		t.Fatal(err)
+	}
+	s.setClock(time.Now)
+
+	removed, err := s.purgeExpired(ctx)
+	if err != nil {
+		t.Fatalf("purgeExpired: %v", err)
+	}
+	if removed != expired {
+		t.Fatalf("removed = %d, want %d", removed, expired)
+	}
+	var rows int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM yzgo_plugin_kv").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("rows after purge = %d, want 1（永久键必须保留）", rows)
+	}
+	if value, err := kv.Get(ctx, "forever"); err != nil || string(value) != "v" {
+		t.Fatalf("永久键被清理: %q %v", value, err)
+	}
+}
+
+// TestOpenWithOptionsCleanupFailureIsLogged 验证清理出错/超时不会被静默吞掉：
+// 后台清理必须留下分类告警（只含固定类别，不得带 SQL 文本、表名、键或值），
+// purgeExpired 也必须把 ctx 错误交还调用方。
+func TestOpenWithOptionsCleanupFailureIsLogged(t *testing.T) {
+	capture := &captureHandler{}
+	path := filepath.Join(t.TempDir(), "cleanup.sqlite")
+	s, err := OpenWithOptions(context.Background(), path, SQLiteOptions{
+		Logger:          slog.New(capture),
+		CleanupInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+		removeTestTree(t, filepath.Dir(path))
+	})
+
+	// ctx 已结束：必须返回 ctx 错误，而不是 nil。
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.purgeExpired(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled purge = %v, want context.Canceled", err)
+	}
+
+	// 让后台清理必然失败：删表之后每 10ms 一轮的清理都会报错。
+	if _, err := s.db.Exec("DROP TABLE yzgo_plugin_kv"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var record slog.Record
+	found := false
+	for !found {
+		if record, found = capture.find("plugin store cleanup failed"); found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("后台清理失败被静默吞掉：没有 plugin store cleanup failed 告警")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	attrs := map[string]string{}
+	record.Attrs(func(attr slog.Attr) bool {
+		attrs[attr.Key] = attr.Value.String()
+		return true
+	})
+	if attrs["error_class"] == "" {
+		t.Fatalf("告警缺少 error_class: %v", attrs)
+	}
+	for key, value := range attrs {
+		if strings.Contains(value, "yzgo_plugin_kv") || strings.Contains(value, "no such table") {
+			t.Fatalf("告警泄漏了 SQL 细节: %s=%q", key, value)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,20 +13,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
 // ---- test doubles -----------------------------------------------------------
 
 type fakeSender struct {
-	mu       sync.Mutex
-	outgoing []sdk.Outgoing
+	mu        sync.Mutex
+	outgoing  []sdk.Outgoing
+	messageID int64
 }
 
 func (s *fakeSender) SendMessage(_ context.Context, outgoing sdk.Outgoing) (sdk.SendResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.outgoing = append(s.outgoing, outgoing)
+	if s.messageID != 0 {
+		return sdk.SendResult{MessageID: s.messageID}, nil
+	}
 	return sdk.SendResult{MessageID: int64(len(s.outgoing))}, nil
 }
 
@@ -156,6 +162,12 @@ type memeFixture struct {
 	infoUnknown   map[string]bool
 	infoParams    map[string]memeTemplateInfo
 	availableKeys []string
+	// keysGate, when non-nil, blocks /keys until closed or the request is
+	// cancelled; keysCalls proves whether Start touched the network.
+	keysGate  chan struct{}
+	keysCalls int
+	// hang, when non-nil, blocks every generation request until it is closed.
+	hang chan struct{}
 }
 
 func newMemeFixture(t *testing.T) *memeFixture {
@@ -185,8 +197,17 @@ func newMemeFixture(t *testing.T) *memeFixture {
 		}
 		if r.URL.Path == "/memes/keys" {
 			f.mu.Lock()
+			f.keysCalls++
 			keys := f.availableKeys
+			gate := f.keysGate
 			f.mu.Unlock()
+			if gate != nil {
+				select {
+				case <-gate:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			if keys == nil {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
@@ -225,7 +246,15 @@ func newMemeFixture(t *testing.T) *memeFixture {
 				}
 			}
 			status := f.status
+			hang := f.hang
 			f.mu.Unlock()
+			if hang != nil {
+				select {
+				case <-hang:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			w.WriteHeader(status)
 			_, _ = w.Write(payload)
 			return
@@ -268,6 +297,44 @@ func textOf(out sdk.Outgoing) string {
 		}
 	}
 	return builder.String()
+}
+
+type recordingRouter struct {
+	rules  int
+	accept int
+	tasks  []sdk.Task
+}
+
+func (r *recordingRouter) Rule(sdk.Rule, sdk.HandlerFunc) error {
+	r.rules++
+	return nil
+}
+
+func (r *recordingRouter) Accept(sdk.AcceptFunc) error {
+	r.accept++
+	return nil
+}
+
+func (r *recordingRouter) Task(task sdk.Task, _ sdk.TaskFunc) error {
+	r.tasks = append(r.tasks, task)
+	return nil
+}
+
+// runAvailabilityTask executes the one-shot task synchronously. Direct plugin
+// tests do not go through the plugin manager, which normally runs this task.
+func (f *memeFixture) runAvailabilityTask(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := f.plugin.refreshAvailableTemplatesTask(ctx, nil); err != nil {
+		t.Fatalf("availability task: %v", err)
+	}
+}
+
+func (f *memeFixture) keysCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.keysCalls
 }
 
 // ---- tests ------------------------------------------------------------------
@@ -373,21 +440,21 @@ func TestAcceptAtSelectsTargetAvatar(t *testing.T) {
 	}
 }
 
-// TestAcceptUsesQuotedMessageImage pins the reply-chain image priority: a
-// quoted message's image beats both the current message and the avatar.
-func TestAcceptUsesQuotedMessageImage(t *testing.T) {
+// TestAcceptUsesQuotedMessageImageWithNegativeID pins the reply-chain image
+// priority with SnowLuma's signed message IDs.
+func TestAcceptUsesQuotedMessageImageWithNegativeID(t *testing.T) {
 	f := newMemeFixture(t)
 	quotedURL := f.server.URL + "/avatar/99"
 	f.query.message = sdk.MessageRecord{
-		MessageID: 555,
+		MessageID: -555,
 		Message:   []sdk.Segment{{Type: "image", Data: map[string]any{"url": quotedURL}}},
 	}
-	ctx := f.context("打棒球", sdk.Reply(555))
+	ctx := f.context("打棒球", sdk.Reply(-555))
 	if _, err := f.plugin.accept(context.Background(), ctx); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
-	if f.query.msgCalls != 1 || f.query.messageID != 555 {
-		t.Fatalf("GetMessage calls = %d (id %d), want one call for 555", f.query.msgCalls, f.query.messageID)
+	if f.query.msgCalls != 1 || f.query.messageID != -555 {
+		t.Fatalf("GetMessage calls = %d (id %d), want one call for -555", f.query.msgCalls, f.query.messageID)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -497,6 +564,19 @@ func TestListCommandSummary(t *testing.T) {
 }
 
 // TestListCommandFilter lists one tag's trigger keywords locally.
+func TestListCommandStoresOriginForNegativeMessageID(t *testing.T) {
+	f := newMemeFixture(t)
+	f.sender.messageID = -101
+	ctx := f.context("#土块表情列表")
+	ctx.Render = &fakeRenderer{outcome: sdk.RenderOutcome{Image: &sdk.RenderImage{Data: testPNG(t), Width: 4, Height: 4, Format: "png"}}}
+	if _, err := f.plugin.handleList(context.Background(), ctx); err != nil {
+		t.Fatalf("handleList: %v", err)
+	}
+	if _, err := f.store.Get(context.Background(), pluginkit.OriginMessageKey(10, -101)); err != nil {
+		t.Fatalf("signed origin receipt missing: %v", err)
+	}
+}
+
 func TestListCommandFilter(t *testing.T) {
 	f := newMemeFixture(t)
 	if _, err := f.plugin.handleList(context.Background(), f.context("#土块表情列表 打棒球")); err != nil {
@@ -602,6 +682,7 @@ func TestStartFiltersUnavailableTemplates(t *testing.T) {
 	if err := f.plugin.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	f.runAvailabilityTask(t)
 	if entry, _ := f.plugin.currentIndex().Match("撅"); entry != nil {
 		t.Fatal("do should be filtered out of matching")
 	}
@@ -631,11 +712,91 @@ func TestStartKeepsCorpusWhenKeysUnavailable(t *testing.T) {
 	if err := f.plugin.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	f.runAvailabilityTask(t)
 	if entry, _ := f.plugin.currentIndex().Match("摸摸"); entry == nil {
 		t.Fatal("petpet should remain after a failed keys lookup")
 	}
 	if got := len(f.plugin.currentIndex().entries); got != 768 {
 		t.Fatalf("entries = %d, want the full corpus after a failed lookup", got)
+	}
+}
+
+// TestStartDoesNotProbeAvailability pins the lifecycle split: Start only
+// supervises the optional generator and must not touch /keys. The blocking
+// fixture would hang the test if Start performed the lookup synchronously.
+func TestStartDoesNotProbeAvailability(t *testing.T) {
+	f := newMemeFixture(t)
+	gate := make(chan struct{})
+	defer close(gate)
+	f.mu.Lock()
+	f.keysGate = gate
+	f.mu.Unlock()
+
+	started := time.Now()
+	if err := f.plugin.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Fatalf("Start took %v with a blocking generator, want < 500ms", elapsed)
+	} else {
+		t.Logf("Start with a blocking generator returned in %d ns", elapsed.Nanoseconds())
+	}
+	if got := f.keysCallCount(); got != 0 {
+		t.Fatalf("Start performed %d /keys calls, want 0", got)
+	}
+}
+
+// TestAvailabilityTaskStopsOnContextCancel proves the registered task respects
+// the plugin manager's cancellation and returns before Stop can finish.
+func TestAvailabilityTaskStopsOnContextCancel(t *testing.T) {
+	f := newMemeFixture(t)
+	gate := make(chan struct{})
+	defer close(gate)
+	f.mu.Lock()
+	f.keysGate = gate
+	f.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = f.plugin.refreshAvailableTemplatesTask(ctx, nil)
+		// Keep the task alive until cancellation; the blocking handler would
+		// otherwise return only when the test closes the gate.
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for f.keysCallCount() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("availability task did not reach /keys")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("availability task did not stop after context cancellation")
+	}
+}
+
+// TestRegisterRegistersAvailabilityTask proves the task is wired through the
+// SDK router rather than launched from Start.
+func TestRegisterRegistersAvailabilityTask(t *testing.T) {
+	f := newMemeFixture(t)
+	router := &recordingRouter{}
+	if err := f.plugin.Register(router); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if router.rules != 3 || router.accept != 1 {
+		t.Fatalf("router rules=%d accept=%d, want 3 and 1", router.rules, router.accept)
+	}
+	if len(router.tasks) != 1 {
+		t.Fatalf("registered tasks = %d, want 1", len(router.tasks))
+	}
+	task := router.tasks[0]
+	if task.ID != memeAvailabilityTaskID || task.Every != 0 {
+		t.Fatalf("task = %+v, want ID %q Every 0", task, memeAvailabilityTaskID)
 	}
 }
 
@@ -650,5 +811,42 @@ func TestAcceptRemoteFailureFallsBackToText(t *testing.T) {
 	got := textOf(f.sender.last(t))
 	if !strings.Contains(got, "失败") {
 		t.Fatalf("failure reply = %q, want a text fallback", got)
+	}
+}
+
+// TestAcceptGeneratorBudgetTimesOut proves the generator sub-budget is separate
+// from the dispatcher's handler budget: a hung generator yields one explicit
+// timeout reply plus a warn log, instead of a silent empty chain or a partition
+// held until handler_timeout.
+func TestAcceptGeneratorBudgetTimesOut(t *testing.T) {
+	f := newMemeFixture(t)
+	hang := make(chan struct{})
+	defer close(hang)
+	f.mu.Lock()
+	f.hang = hang
+	f.mu.Unlock()
+	var logs strings.Builder
+	f.plugin.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.plugin.acceptBudget = 150 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	started := time.Now()
+	decision, err := f.plugin.accept(ctx, f.context("5000兆 我去 洛天依"))
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	if decision != sdk.AcceptReturn {
+		t.Fatalf("accept decision = %v, want AcceptReturn", decision)
+	}
+	if elapsed > 3*time.Second {
+		t.Fatalf("generator budget not honoured: %v", elapsed)
+	}
+	if got := textOf(f.sender.last(t)); !strings.Contains(got, "超时") {
+		t.Fatalf("timeout reply = %q, want an explicit timeout text", got)
+	}
+	if !strings.Contains(logs.String(), "meme generation timed out") {
+		t.Fatalf("timeout was not logged: %q", logs.String())
 	}
 }

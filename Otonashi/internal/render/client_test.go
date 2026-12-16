@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"net"
 	"net/http"
@@ -44,8 +45,104 @@ func TestRenderSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Render() error = %v", err)
 	}
-	if result.Width != 12 || result.Height != 8 || !bytes.Equal(result.Data, pngData) {
+	if result.Width != 12 || result.Height != 8 || result.Format != "png" || !bytes.Equal(result.Data, pngData) {
 		t.Fatalf("unexpected image result: %+v", result)
+	}
+}
+
+func TestRenderJPEGSuccess(t *testing.T) {
+	jpegData := makeJPEG(t, 12, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request Request
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if request.Options.CaptureSelector != "#container" || request.Options.ImageFormat != "jpeg" || request.Options.ImageQuality != 90 {
+			t.Errorf("legacy capture options = %+v", request.Options)
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(jpegData)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, 0)
+	request := validRequest()
+	request.Options.CaptureSelector = "#container"
+	request.Options.ImageFormat = " JPEG "
+	request.Options.ImageQuality = 90
+	result, err := client.Render(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	if result.Width != 12 || result.Height != 8 || result.Format != "jpeg" || !bytes.Equal(result.Data, jpegData) {
+		t.Fatalf("unexpected JPEG result: %+v", result)
+	}
+}
+
+// TestRenderFilePathWireContract locks the JSON shape shared with go-render:
+// file_path and the capture options cross the wire, the server-only FileRoot
+// mirror never does, and a request that carries only a file path is accepted
+// without inline HTML.
+func TestRenderFilePathWireContract(t *testing.T) {
+	pngData := makePNG(t, 12, 8)
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngData)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, 0)
+	request := validRequest()
+	request.HTML = ""
+	request.FilePath = "/trss/temp/card.html"
+	request.FileRoot = "/trss"
+	request.Options.CaptureSelector = "#container"
+	request.Options.ImageFormat = "jpeg"
+	request.Options.ImageQuality = 88
+	result, err := client.Render(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	if result.Format != "png" {
+		t.Fatalf("image format = %q, want png", result.Format)
+	}
+	if body["file_path"] != "/trss/temp/card.html" {
+		t.Fatalf("file_path on the wire = %v", body["file_path"])
+	}
+	for _, key := range []string{"FileRoot", "file_root"} {
+		if _, ok := body[key]; ok {
+			t.Fatalf("server-only FileRoot was serialized as %q", key)
+		}
+	}
+	options, _ := body["options"].(map[string]any)
+	for key, want := range map[string]any{"capture_selector": "#container", "image_format": "jpeg", "image_quality": float64(88)} {
+		if options[key] != want {
+			t.Fatalf("options[%q] = %v, want %v", key, options[key], want)
+		}
+	}
+}
+
+func TestRenderRejectsInvalidLegacyCaptureOptionsBeforeHTTP(t *testing.T) {
+	client := newTestClient(t, "http://127.0.0.1:1", 3)
+	for _, options := range []RenderOptions{
+		{CaptureSelector: strings.Repeat("x", 2049)},
+		{ImageFormat: "webp"},
+		{ImageFormat: "jpeg", ImageQuality: -1},
+		{ImageFormat: "jpeg", ImageQuality: 101},
+	} {
+		request := validRequest()
+		request.Options.CaptureSelector = options.CaptureSelector
+		request.Options.ImageFormat = options.ImageFormat
+		request.Options.ImageQuality = options.ImageQuality
+		_, err := client.Render(context.Background(), request)
+		renderErr := requireErrorKind(t, err, ErrorInvalidArgument)
+		if renderErr.Attempts != 0 {
+			t.Fatalf("options %+v reached HTTP: attempts = %d", options, renderErr.Attempts)
+		}
 	}
 }
 
@@ -158,6 +255,40 @@ func TestRenderInvalidArgumentIsNotRetried(t *testing.T) {
 	renderErr := requireErrorKind(t, err, ErrorInvalidArgument)
 	if renderErr.Attempts != 1 || calls.Load() != 1 {
 		t.Fatalf("unexpected error %+v, calls = %d", renderErr, calls.Load())
+	}
+}
+
+// TestRenderRequestTooLargeIsInvalidArgument pins the 413 contract: go-render
+// rejects oversized bodies (miao cards with inlined fonts used to exceed the
+// default 4 MiB), and the fallback text must say so instead of blaming the
+// caller's input.
+func TestRenderRequestTooLargeIsInvalidArgument(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		writeError(w, http.StatusRequestEntityTooLarge, "invalid_argument", "request body too large")
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL, 3)
+	_, err := client.Render(context.Background(), validRequest())
+	renderErr := requireErrorKind(t, err, ErrorInvalidArgument)
+	if renderErr.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", renderErr.StatusCode)
+	}
+	if renderErr.Attempts != 1 || calls.Load() != 1 {
+		t.Fatalf("unexpected error %+v, calls = %d", renderErr, calls.Load())
+	}
+
+	outcome := client.RenderWithFallback(context.Background(), validRequest())
+	if outcome.Image != nil || outcome.Err == nil {
+		t.Fatalf("unexpected fallback outcome: %+v", outcome)
+	}
+	if strings.Contains(outcome.Text, "渲染请求无效") || !strings.Contains(outcome.Text, "大小上限") {
+		t.Fatalf("413 fallback text = %q, want the size-limit reason", outcome.Text)
+	}
+	if strings.Contains(outcome.Text, "request body too large") {
+		t.Fatalf("fallback text leaked the raw service message: %q", outcome.Text)
 	}
 }
 
@@ -308,6 +439,15 @@ func makePNG(t *testing.T, width, height int) []byte {
 	t.Helper()
 	var data bytes.Buffer
 	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, width, height))); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
+}
+
+func makeJPEG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, width, height)), &jpeg.Options{Quality: 90}); err != nil {
 		t.Fatal(err)
 	}
 	return data.Bytes()

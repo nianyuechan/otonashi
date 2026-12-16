@@ -386,6 +386,9 @@ func readNeteaseLimited(reader io.Reader, limit int64) ([]byte, error) {
 
 func normalizeNeteaseQuery(raw string) string {
 	clean := cleanNeteaseText(raw)
+	clean = strings.TrimLeftFunc(clean, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(",，:：、", r)
+	})
 	runes := []rune(clean)
 	if len(runes) > 80 {
 		runes = runes[:80]

@@ -74,14 +74,14 @@ LLM 方向已有初步决策：机器人调用 LLM 处理符合条件的消息�
 
 已完成真实 SnowLuma 握手验证（2026-11-14）：
 
-- 发现并确认 `G:\ALL WORK\SnowLuma` 的 Universal WebSocket 服务正在 `127.0.0.1:3001` 监听。
+- 发现并确认 `[workspace]\SnowLuma` 的 Universal WebSocket 服务正在 `127.0.0.1:3001` 监听。
 - 使用脱敏联调测试验证 Bearer 鉴权和 `array` 消息格式握手成功。
 
 已完成真实 SnowLuma 动作验证（2026-11-14）：
 
-- 通过 SnowLuma 控制台使用账号 `2081344177` 调用 `send_private_msg`。
-- 向 `1486632609` 发送 `[go-yunzai] 真实联调测试`，返回 `status=ok`、`retcode=0`、`message_id=1077594689`。
-- 真实入站事件往返仍待验证；当前账号 `2081344177` 的 `reportSelfMessage=false`，SnowLuma 中可见的第二账号 `2406354517` 当前不在线，无法形成外部入站消息。
+- 通过 SnowLuma 控制台使用账号 `<bot-account>` 调用 `send_private_msg`。
+- 向 `<authorized-user>` 发送 `[go-yunzai] 真实联调测试`，返回 `status=ok`、`retcode=0`、`message_id=1077594689`。
+- 真实入站事件往返仍待验证；当前账号 `<bot-account>` 的 `reportSelfMessage=false`，SnowLuma 中可见的第二账号 `<secondary-bot>` 当前不在线，无法形成外部入站消息。
 
 已开始阶段五插件 SDK 基础实现（2026-11-14）：
 
@@ -122,8 +122,8 @@ LLM 方向已有初步决策：机器人调用 LLM 处理符合条件的消息�
 
 环境已恢复并完成普通验证：
 
-- Go：`go1.27.4 windows/amd64`，安装位置为 `G:\ALL WORK\音无\tools\go`。
-- 统一脚本会为本次运行将 `GOPATH`、模块缓存、构建缓存、Go 临时目录及 `TEMP/TMP` 指向 `G:\ALL WORK\音无` 下，结束后恢复进程环境；尚未改写系统或用户级默认配置，直接调用 Go 不保证使用这些路径。
+- Go：`go1.27.4 windows/amd64`，安装位置为 `[workspace]\音无\tools\go`。
+- 统一脚本会为本次运行将 `GOPATH`、模块缓存、构建缓存、Go 临时目录及 `TEMP/TMP` 指向 `[workspace]\音无` 下，结束后恢复进程环境；尚未改写系统或用户级默认配置，直接调用 Go 不保证使用这些路径。
 - `go-yunzai`：2026-11-14 通过统一脚本的格式检查、`test ./... -count=1 -timeout=60s`、`build ./...` 和 `vet ./...`。
 - `go-render`：同次统一验证全部通过。
 - `go test -race ./...` 暂未执行成功，当前环境 `CGO_ENABLED=0`，需要额外的 C 编译器支持。

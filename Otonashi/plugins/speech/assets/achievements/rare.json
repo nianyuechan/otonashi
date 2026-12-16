@@ -1,0 +1,30 @@
+[
+  {
+    "id": "speech.streak_7",
+    "name": "七日之约",
+    "desc": "连续七天在群里说话",
+    "tier": "rare",
+    "condition": { "type": "daily_streak", "value": 7 }
+  },
+  {
+    "id": "speech.day_hundred",
+    "name": "百句狂人",
+    "desc": "单日发言达到 100 条",
+    "tier": "rare",
+    "condition": { "type": "daily_count", "value": 100 }
+  },
+  {
+    "id": "speech.words_10000",
+    "name": "万字长谈",
+    "desc": "本群累计字数达到 10000",
+    "tier": "rare",
+    "condition": { "type": "total_words", "value": 10000 }
+  },
+  {
+    "id": "speech.laugh_50",
+    "name": "哈哈哈哈",
+    "desc": "累计 50 次把笑声带进群聊",
+    "tier": "rare",
+    "condition": { "type": "text_contains_times", "times": 50, "text": ["哈哈", "嘿嘿", "233"] }
+  }
+]

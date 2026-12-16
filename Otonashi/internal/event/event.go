@@ -26,7 +26,10 @@ type Event struct {
 	Flag          string
 	Comment       string
 	Interval      int64
-	Status        map[string]any
+	// Duration is the OneBot v11 notice-level duration in seconds; group_ban
+	// uses it as the mute length. Zero means the protocol side omitted it.
+	Duration int64
+	Status   map[string]any
 }
 
 // Sender 字段必须带 json 标签：OneBot 载荷使用 snake_case（sender.user_id），

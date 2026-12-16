@@ -2,69 +2,35 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<title>B站视频</title>
 <style>
-{{.ScrimCSS}}
-{{.BrandCSS}}
+{{.PosterCSS}}
+html,body{background:#F6F8FF}
+.backdrop{background-color:#181D38;background-image:radial-gradient(circle at 82% 8%,rgba(156,140,255,.26),transparent 40%),linear-gradient(155deg,#202747 0%,#171C36 56%,#292143 100%);background-position:center top}
+.cover-band{margin:0 0 14px;border-radius:14px;overflow:hidden;border:1px solid var(--glass-edge);background:rgba(15,19,40,.35)}
+.cover-band img{display:block;width:100%;height:{{.CoverHeight}}px;object-fit:cover;object-position:center top}
+.title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.subtitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.stat{min-width:0}
+.stat b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.desc{margin-top:14px}
+.desc p{font-size:12px;line-height:22px;color:#E2E6F7;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.footer{margin-top:14px}
+.footer .index{color:#F2DDF3}
 </style>
 </head>
 <body>
-<main id="ready" class="scrim-card {{.ThemeClass}}">
-  <section class="scrim-frame"{{if .HasCover}} style="--hero-h:{{.CoverHeight}}px"{{end}}>
-    {{if .HasCover}}
-    <img class="scrim-bg" src="{{.Cover}}" alt="">
-    {{if .IsPortrait}}
-    <figure class="scrim-hero scrim-hero--portrait" style="height:{{.CoverHeight}}px">
-      <div class="scrim-feather-x"><img src="{{.Cover}}" alt="视频封面"></div>
-    </figure>
-    {{else}}
-    <figure class="scrim-hero" style="height:{{.CoverHeight}}px">
-      <img src="{{.Cover}}" alt="视频封面">
-    </figure>
-    {{end}}
-    <div class="scrim-scrim"></div>
-    {{else}}
-    <div class="scrim-bg scrim-bg--paper"></div>
-    {{end}}
-    <div class="scrim-content{{if not .HasCover}} scrim-content--plain{{end}}" style="padding-top:{{.ContentTop}}px">
-      <h1 class="scrim-title">{{.Title}}</h1>
-      <div class="scrim-meta">
-        <span class="scrim-meta-item">UP 主 {{.Owner}}</span><span class="scrim-dot">·</span>
-        <span class="scrim-meta-item">{{.BVID}}</span><span class="scrim-dot">·</span>
-        <span class="scrim-meta-item">{{.PageLabel}}</span><span class="scrim-dot">·</span>
-        <span class="scrim-meta-item">{{.Duration}}</span><span class="scrim-dot">·</span>
-        <span class="scrim-meta-item">{{.Published}}{{if ne .Published "日期未公开"}} 发布{{end}}</span>
-        {{if .Online}}<span class="scrim-dot">·</span><span class="scrim-meta-item scrim-online"><span class="scrim-online-dot"></span>当前 {{.OnlineTotal}} 人在看{{if .OnlineCount}}（网页端 {{.OnlineCount}} 人）{{end}}</span>{{end}}
-      </div>
-      {{if .HasDesc}}<p class="scrim-desc">{{.Desc}}</p>{{end}}
-      <section class="scrim-stats scrim-stats--3x2" aria-label="视频数据">
-        <div class="scrim-stat">
-          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M9.6 7.8l7 4.2-7 4.2z" fill="currentColor"/></svg></span>
-          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Views}}</span><span class="scrim-stat-label">播放</span></span>
-        </div>
-        <div class="scrim-stat">
-          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 20.4l-1.2-1.1C6.1 15.5 3.4 12.9 3.4 9.7c0-2.5 2-4.5 4.5-4.5 1.5 0 2.9.7 3.9 1.9 1-1.2 2.4-1.9 3.9-1.9 2.5 0 4.5 2 4.5 4.5 0 3.2-2.7 5.8-7.4 9.6L12 20.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span>
-          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Likes}}</span><span class="scrim-stat-label">点赞</span></span>
-        </div>
-        <div class="scrim-stat">
-          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="12" r="5.9" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M9.4 8.3l2.6 3 2.6-3M12 11.3v4.4M9.9 13.6h4.2" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg></span>
-          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Coins}}</span><span class="scrim-stat-label">投币</span></span>
-        </div>
-        <div class="scrim-stat">
-          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 3.6h11a1.5 1.5 0 0 1 1.5 1.5v15.3l-7-4.4-7 4.4V5.1A1.5 1.5 0 0 1 6.5 3.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></span>
-          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Favorites}}</span><span class="scrim-stat-label">收藏</span></span>
-        </div>
-        <div class="scrim-stat">
-          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 18.8c1-5.2 4.5-8.7 9.4-9.2M13.2 4.2l7 5.3-7 5.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5.2 18.8l2.2-3.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span>
-          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Shares}}</span><span class="scrim-stat-label">分享</span></span>
-        </div>
-        <div class="scrim-stat">
-          <span class="scrim-stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.8c5 0 8.6 2.9 8.6 6.9s-3.6 6.9-8.6 6.9c-1 0-1.9-.1-2.8-.4L5.2 19.8l.7-3.4C4.2 15 3.4 13.1 3.4 10.7c0-4 3.6-6.9 8.6-6.9z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.7" cy="10.7" r="1" fill="currentColor"/><circle cx="12" cy="10.7" r="1" fill="currentColor"/><circle cx="15.3" cy="10.7" r="1" fill="currentColor"/></svg></span>
-          <span class="scrim-stat-body"><span class="scrim-stat-value">{{.Replies}}</span><span class="scrim-stat-label">评论</span></span>
-        </div>
-      </section>
-      <footer class="scrim-footer">{{.BrandFooter}}</footer>
-    </div>
-  </section>
-</main>
+<div class="backdrop" aria-hidden="true"></div>
+<div class="container">
+  {{if .HasCover}}<figure class="cover-band"><img src="{{.Cover}}" alt="视频封面"></figure>{{end}}
+  <div class="header">
+    <div class="title">{{.Title}}</div>
+    <div class="subtitle">{{.Subtitle}}</div>
+  </div>
+  <div class="stats">{{range .Stats}}<div class="stat"><b>{{.Value}}</b><span>{{.Label}}</span></div>{{end}}</div>
+  {{if .HasDesc}}<div class="usage desc"><p>{{.Desc}}</p></div>{{end}}
+  <div class="footer" id="ready"><span>OTONASHI · 音无</span><span class="index">BILIBILI · VIDEO</span></div>
+</div>
 </body>
 </html>

@@ -3,6 +3,7 @@ package stats
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -431,6 +432,28 @@ func TestCardTemplateRendersAllViews(t *testing.T) {
 	}
 	if !inspect.Detail || inspect.DetailName == "" || inspect.DetailShare == "" {
 		t.Fatalf("inspect detail = %+v", inspect)
+	}
+}
+
+func TestCardTemplateRegistersSingleDataDrivenInlineStyle(t *testing.T) {
+	entry := sampleEntry("logier.sign", "logier.sign", 7)
+	settings := settings{topN: 10, showFootnotes: true}
+	single := buildRankCard(WindowTotal, Snapshot{
+		Window: WindowTotal, Total: 7, WindowCount: 7, Max: 7, Entries: []Entry{entry},
+	}, []Entry{entry}, settings)
+	rendered, err := statsCardTemplate.Render(single)
+	if err != nil {
+		t.Fatalf("rank render: %v", err)
+	}
+	// The progress bar width is the only data-driven inline style allowed in
+	// this card (see docs/plugin-development.md §7 tiering rule); it must be
+	// registered here so a second inline style cannot appear unnoticed.
+	if got := strings.Count(rendered, `style="`); got != 1 {
+		t.Fatalf("inline style count = %d, want exactly 1", got)
+	}
+	percent := barPercent(7, 7)
+	if want := fmt.Sprintf(`style="width:%d%%"`, percent); !strings.Contains(rendered, want) {
+		t.Fatalf("rendered card missing %q", want)
 	}
 }
 

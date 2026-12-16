@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -30,6 +29,9 @@ type DispatcherStatus struct {
 	DeliveredTotal uint64 `json:"delivered_total"`
 	DroppedTotal   uint64 `json:"dropped_total"`
 	QueueDepth     int    `json:"queue_depth"`
+	// MessagesTotal 只统计成功入队的聊天消息事件（PostType == "message"），
+	// 不含 notice / request / meta_event；它同样只是脱敏整型计数。
+	MessagesTotal uint64 `json:"messages_total"`
 }
 
 // RenderStatus 是渲染客户端的只读计数摘要。
@@ -114,13 +116,9 @@ func StartStatus(addr string, provider StatusProvider) (*StatusServer, error) {
 	if provider == nil {
 		return nil, fmt.Errorf("status snapshot provider is required")
 	}
-	tcpAddr, err := resolveLoopbackAddr(addr)
+	listener, err := ListenLoopback(addr)
 	if err != nil {
 		return nil, fmt.Errorf("status %w", err)
-	}
-	listener, err := net.ListenTCP("tcp", tcpAddr)
-	if err != nil {
-		return nil, fmt.Errorf("status listen %s: %w", addr, err)
 	}
 
 	mux := http.NewServeMux()

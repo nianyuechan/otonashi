@@ -3,6 +3,7 @@ package logier
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image/color"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,30 @@ func avatarTestProvider(t *testing.T, fields map[string]any) AvatarProvider {
 		t.Fatal("shared illustration provider does not implement AvatarProvider")
 	}
 	return avatars
+}
+
+// TestGroupAvatarProviderGatesBeforeAnyNetwork covers the offline branches of
+// the optional group provider: a closed switch and a non-positive group id both
+// fail before the shared fetcher could issue a request.
+func TestGroupAvatarProviderGatesBeforeAnyNetwork(t *testing.T) {
+	provider := avatarTestProvider(t, map[string]any{"avatar_enabled": false})
+	groupProvider, ok := provider.(GroupAvatarProvider)
+	if !ok {
+		t.Fatal("the shared provider does not implement GroupAvatarProvider")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := groupProvider.GroupAvatar(ctx, GroupAvatarRequest{AccountID: 10, GroupID: 200}); !errors.Is(err, errAvatarUnavailable) {
+		t.Fatalf("disabled switch error = %v, want errAvatarUnavailable", err)
+	}
+	enabled := avatarTestProvider(t, map[string]any{"avatar_enabled": true})
+	enabledGroup, ok := enabled.(GroupAvatarProvider)
+	if !ok {
+		t.Fatal("the shared provider does not implement GroupAvatarProvider")
+	}
+	if _, err := enabledGroup.GroupAvatar(ctx, GroupAvatarRequest{AccountID: 10, GroupID: 0}); !errors.Is(err, errAvatarUnavailable) {
+		t.Fatalf("zero group error = %v, want errAvatarUnavailable", err)
+	}
 }
 
 func TestAvatarProviderOnlyRequiresAvatarSwitchAndPublicPolicy(t *testing.T) {

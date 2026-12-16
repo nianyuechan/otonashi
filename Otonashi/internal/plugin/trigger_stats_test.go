@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -517,5 +518,597 @@ func TestTriggerStatsDayAndMonthRollover(t *testing.T) {
 	}
 	if len(month) != 1 || month[0].Count != 1 {
 		t.Fatalf("month bucket = %+v, want only the current month", month)
+	}
+}
+
+// blockingCASStore wraps one scoped store and blocks the first CompareAndSwap
+// for blockKey until release is closed, so a test can observe Bucket() while a
+// flush is mid-CAS.
+type blockingCASStore struct {
+	sdk.KVStore
+	blockKey  string
+	blockNext bool
+	entered   chan struct{}
+	release   chan struct{}
+}
+
+func (b *blockingCASStore) CompareAndSwap(ctx context.Context, key string, expected, next []byte, ttl time.Duration) (bool, error) {
+	if key == b.blockKey && b.blockNext {
+		b.blockNext = false
+		close(b.entered)
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	return b.KVStore.CompareAndSwap(ctx, key, expected, next, ttl)
+}
+
+type blockingProvider struct{ store sdk.KVStore }
+
+func (p blockingProvider) Scope(string) sdk.KVStore { return p.store }
+
+// TestTriggerStatsBucketDoesNotRegressDuringFlush pins the flushing shadow: from
+// pending to persisted, Bucket() must keep returning the full count even while
+// CompareAndSwap is blocked.
+func TestTriggerStatsBucketDoesNotRegressDuringFlush(t *testing.T) {
+	backend := storage.NewMemory()
+	defer backend.Close()
+	scoped := backend.Scope(TriggerStatsNamespace)
+	existing, err := encodeTriggerBucket(map[string]uint64{"alpha|alpha.hit": 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scoped.Set(context.Background(), "global:total", existing, 0); err != nil {
+		t.Fatal(err)
+	}
+	blocker := &blockingCASStore{
+		KVStore: scoped, blockKey: "global:total", blockNext: true,
+		entered: make(chan struct{}), release: make(chan struct{}),
+	}
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local)
+	stats := NewTriggerStats(TriggerStatsOptions{
+		Store: blockingProvider{store: blocker}, Logger: statsTestLogger(),
+		Now: func() time.Time { return now },
+	})
+	for i := 0; i < 3; i++ {
+		stats.Record(10001, 0, "alpha", "alpha.hit", TriggerOutcomeTriggered)
+	}
+
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- stats.Flush(context.Background()) }()
+	select {
+	case <-blocker.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("flush did not reach CompareAndSwap")
+	}
+
+	// The pending delta was extracted into flushing and the KV baseline was
+	// cached: persisted (5) + flushing (3) = 8 must be visible, never 5 or 3.
+	counts, err := stats.Bucket(context.Background(), TriggerWindowTotal, 10001, 0)
+	if err != nil {
+		t.Fatalf("Bucket during flush: %v", err)
+	}
+	if len(counts) != 1 || counts[0].Count != 8 {
+		t.Fatalf("Bucket during flush = %+v, want alpha|alpha.hit=8", counts)
+	}
+	// A brand-new delta recorded while the flush is blocked also stays visible.
+	stats.Record(10001, 0, "alpha", "alpha.hit", TriggerOutcomeTriggered)
+	counts, err = stats.Bucket(context.Background(), TriggerWindowTotal, 10001, 0)
+	if err != nil {
+		t.Fatalf("Bucket after concurrent record: %v", err)
+	}
+	if len(counts) != 1 || counts[0].Count != 9 {
+		t.Fatalf("Bucket after concurrent record = %+v, want 9", counts)
+	}
+
+	close(blocker.release)
+	if err := <-flushDone; err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+	stats.mu.Lock()
+	flushingLeft := len(stats.flushing)
+	persisted := stats.persisted["global:total"]["alpha|alpha.hit"]
+	stats.mu.Unlock()
+	if flushingLeft != 0 {
+		t.Fatalf("flushing left = %d, want 0", flushingLeft)
+	}
+	if persisted != 8 {
+		// The flush carried the 3 extracted counts; the 4th stayed pending.
+		t.Fatalf("persisted = %d, want 8", persisted)
+	}
+	counts, err = stats.Bucket(context.Background(), TriggerWindowTotal, 10001, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 1 || counts[0].Count != 9 {
+		t.Fatalf("Bucket after flush = %+v, want 9 (persisted 8 + pending 1)", counts)
+	}
+}
+
+// staleGetStore lets a test hold one bucket's Get in flight after capturing the
+// old KV snapshot, so a concurrent Flush can publish a newer persisted value.
+type staleGetStore struct {
+	sdk.KVStore
+	armed   bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *staleGetStore) Get(ctx context.Context, key string) ([]byte, error) {
+	if s.armed {
+		s.armed = false
+		stale, err := s.KVStore.Get(ctx, key)
+		close(s.entered)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return stale, err
+	}
+	return s.KVStore.Get(ctx, key)
+}
+
+// TestTriggerStatsColdReadDoesNotOverwriteNewerFlush pins the epoch guard: a
+// cold Bucket() that read the old KV value before a Flush published newer
+// counts must not cache that stale snapshot over the newer persisted entry.
+func TestTriggerStatsColdReadDoesNotOverwriteNewerFlush(t *testing.T) {
+	backend := storage.NewMemory()
+	defer backend.Close()
+	scoped := backend.Scope(TriggerStatsNamespace)
+	seed, err := encodeTriggerBucket(map[string]uint64{"alpha|alpha.hit": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scoped.Set(context.Background(), "global:total", seed, 0); err != nil {
+		t.Fatal(err)
+	}
+	stale := &staleGetStore{KVStore: scoped, armed: true, entered: make(chan struct{}), release: make(chan struct{})}
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local)
+	stats := NewTriggerStats(TriggerStatsOptions{
+		Store: blockingProvider{store: stale}, Logger: statsTestLogger(),
+		Now: func() time.Time { return now },
+	})
+
+	type bucketResult struct {
+		counts []TriggerCount
+		err    error
+	}
+	resultCh := make(chan bucketResult, 1)
+	go func() {
+		counts, err := stats.Bucket(context.Background(), TriggerWindowTotal, 10001, 0)
+		resultCh <- bucketResult{counts: counts, err: err}
+	}()
+	select {
+	case <-stale.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cold Bucket did not start its KV read")
+	}
+
+	stats.Record(10001, 0, "alpha", "alpha.hit", TriggerOutcomeTriggered)
+	if err := stats.Flush(context.Background()); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+	close(stale.release)
+	result := <-resultCh
+	if result.err != nil {
+		t.Fatalf("cold Bucket error = %v", result.err)
+	}
+	if len(result.counts) != 1 || result.counts[0].Count != 2 {
+		t.Fatalf("cold Bucket = %+v, want 2 (never the stale 1)", result.counts)
+	}
+	stats.mu.Lock()
+	persisted := stats.persisted["global:total"]["alpha|alpha.hit"]
+	stats.mu.Unlock()
+	if persisted != 2 {
+		t.Fatalf("persisted overwritten by stale snapshot = %d, want 2", persisted)
+	}
+	raw, err := scoped.Get(context.Background(), "global:total")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := decodeTriggerBucket(raw)
+	if err != nil || stored["alpha|alpha.hit"] != 2 {
+		t.Fatalf("stored counts = %v, %v; want alpha=2", stored, err)
+	}
+}
+
+// blockingTargetGetStore blocks only the first Get of target before it reads,
+// letting a Flush pause inside flushBucket while the target bucket is in the
+// flushing shadow and has no persisted cache entry yet.
+type blockingTargetGetStore struct {
+	sdk.KVStore
+	mu      sync.Mutex
+	target  string
+	calls   int
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *blockingTargetGetStore) Get(ctx context.Context, key string) ([]byte, error) {
+	if key == s.target {
+		s.mu.Lock()
+		s.calls++
+		call := s.calls
+		s.mu.Unlock()
+		if call == 1 {
+			close(s.entered)
+			select {
+			case <-s.release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return s.KVStore.Get(ctx, key)
+}
+
+func TestTriggerStatsColdReadDuringFlushKeepsStoredBaseline(t *testing.T) {
+	t.Run("epoch-unchanged", func(t *testing.T) {
+		backend := storage.NewMemory()
+		defer backend.Close()
+		scoped := backend.Scope(TriggerStatsNamespace)
+		target := "group:10001:555:total"
+		seed, err := encodeTriggerBucket(map[string]uint64{"alpha|alpha.hit": 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := scoped.Set(context.Background(), target, seed, 0); err != nil {
+			t.Fatal(err)
+		}
+		gate := &blockingTargetGetStore{KVStore: scoped, target: target, entered: make(chan struct{}), release: make(chan struct{})}
+		now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local)
+		stats := NewTriggerStats(TriggerStatsOptions{
+			Store: blockingProvider{store: gate}, Logger: statsTestLogger(), Now: func() time.Time { return now },
+		})
+		for i := 0; i < 3; i++ {
+			stats.Record(10001, 555, "alpha", "alpha.hit", TriggerOutcomeTriggered)
+		}
+		flushDone := make(chan error, 1)
+		go func() { flushDone <- stats.Flush(context.Background()) }()
+		select {
+		case <-gate.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("flush did not reach the target bucket Get")
+		}
+		stats.mu.Lock()
+		_, cached := stats.persisted[target]
+		flushingDelta := stats.flushing[target]["alpha|alpha.hit"]
+		stats.mu.Unlock()
+		if cached || flushingDelta != 3 {
+			t.Fatalf("precondition cached=%v flushingDelta=%d, want false/3", cached, flushingDelta)
+		}
+		counts, err := stats.Bucket(context.Background(), TriggerWindowTotal, 10001, 555)
+		if err != nil {
+			t.Fatalf("cold Bucket error = %v", err)
+		}
+		if len(counts) != 1 || counts[0].Count != 103 {
+			t.Fatalf("cold Bucket during flush = %+v, want 103 (baseline 100 + flushing 3)", counts)
+		}
+		close(gate.release)
+		if err := <-flushDone; err != nil {
+			t.Fatalf("Flush() error = %v", err)
+		}
+		counts, err = stats.Bucket(context.Background(), TriggerWindowTotal, 10001, 555)
+		if err != nil || len(counts) != 1 || counts[0].Count != 103 {
+			t.Fatalf("Bucket after flush = %+v, %v; want 103", counts, err)
+		}
+	})
+
+	t.Run("epoch-advanced-during-read", func(t *testing.T) {
+		backend := storage.NewMemory()
+		defer backend.Close()
+		scoped := backend.Scope(TriggerStatsNamespace)
+		target := "group:10001:555:total"
+		seed, err := encodeTriggerBucket(map[string]uint64{"alpha|alpha.hit": 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := scoped.Set(context.Background(), target, seed, 0); err != nil {
+			t.Fatal(err)
+		}
+		gate := &orderedGateGetStore{
+			KVStore: scoped, target: target,
+			coldEntered: make(chan struct{}), releaseCold: make(chan struct{}),
+			flushEntered: make(chan struct{}), releaseFlush: make(chan struct{}),
+		}
+		now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local)
+		stats := NewTriggerStats(TriggerStatsOptions{
+			Store: blockingProvider{store: gate}, Logger: statsTestLogger(), Now: func() time.Time { return now },
+		})
+		for i := 0; i < 3; i++ {
+			stats.Record(10001, 555, "alpha", "alpha.hit", TriggerOutcomeTriggered)
+		}
+		type bucketResult struct {
+			counts []TriggerCount
+			err    error
+		}
+		cold := make(chan bucketResult, 1)
+		go func() {
+			counts, err := stats.Bucket(context.Background(), TriggerWindowTotal, 10001, 555)
+			cold <- bucketResult{counts: counts, err: err}
+		}()
+		select {
+		case <-gate.coldEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("cold Bucket did not reach its target Get")
+		}
+		flushDone := make(chan error, 1)
+		go func() { flushDone <- stats.Flush(context.Background()) }()
+		select {
+		case <-gate.flushEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("Flush did not reach the target bucket Get after preceding buckets")
+		}
+		close(gate.releaseCold)
+		result := <-cold
+		if result.err != nil {
+			t.Fatalf("cold Bucket error = %v", result.err)
+		}
+		if len(result.counts) != 1 || result.counts[0].Count != 103 {
+			t.Fatalf("cold Bucket after epoch advance = %+v, want 103 (never only the flushing 3)", result.counts)
+		}
+		stats.mu.Lock()
+		_, cached := stats.persisted[target]
+		stats.mu.Unlock()
+		if cached {
+			t.Fatal("cold read with advanced epoch poisoned persisted cache")
+		}
+		close(gate.releaseFlush)
+		if err := <-flushDone; err != nil {
+			t.Fatalf("Flush() error = %v", err)
+		}
+		counts, err := stats.Bucket(context.Background(), TriggerWindowTotal, 10001, 555)
+		if err != nil || len(counts) != 1 || counts[0].Count != 103 {
+			t.Fatalf("Bucket after flush = %+v, %v; want 103", counts, err)
+		}
+	})
+}
+
+// orderedGateGetStore blocks the cold reader after it read the old snapshot
+// (call 1) and later blocks the flush's Get of the same key (call 2), so the
+// reader resumes with an advanced persistEpoch and an active flushing shadow.
+type orderedGateGetStore struct {
+	sdk.KVStore
+	mu           sync.Mutex
+	target       string
+	calls        int
+	coldEntered  chan struct{}
+	releaseCold  chan struct{}
+	flushEntered chan struct{}
+	releaseFlush chan struct{}
+}
+
+func (s *orderedGateGetStore) Get(ctx context.Context, key string) ([]byte, error) {
+	if key != s.target {
+		return s.KVStore.Get(ctx, key)
+	}
+	s.mu.Lock()
+	s.calls++
+	call := s.calls
+	s.mu.Unlock()
+	switch call {
+	case 1:
+		raw, err := s.KVStore.Get(ctx, key)
+		close(s.coldEntered)
+		select {
+		case <-s.releaseCold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return raw, err
+	case 2:
+		close(s.flushEntered)
+		select {
+		case <-s.releaseFlush:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return s.KVStore.Get(ctx, key)
+}
+
+// blockingFailWriteStore blocks the first write of blockKey until release and
+// fails every SetNX/CompareAndSwap like a backend outage.
+type blockingFailWriteStore struct {
+	sdk.KVStore
+	blockKey string
+	once     sync.Once
+	entered  chan struct{}
+	release  chan struct{}
+}
+
+func (s *blockingFailWriteStore) SetNX(ctx context.Context, key string, _ []byte, _ time.Duration) (bool, error) {
+	if key == s.blockKey {
+		s.once.Do(func() {
+			close(s.entered)
+			select {
+			case <-s.release:
+			case <-ctx.Done():
+			}
+		})
+	}
+	return false, errors.New("synthetic backend outage")
+}
+
+func (s *blockingFailWriteStore) CompareAndSwap(context.Context, string, []byte, []byte, time.Duration) (bool, error) {
+	return false, errors.New("synthetic backend outage")
+}
+
+func TestTriggerStatsRollbackAndRecordRespectJointBounds(t *testing.T) {
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local)
+	backend := storage.NewMemory()
+	defer backend.Close()
+	writer := &blockingFailWriteStore{
+		KVStore:  backend.Scope(TriggerStatsNamespace),
+		blockKey: globalBucketKey(TriggerWindowDay, now),
+		entered:  make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	stats := NewTriggerStats(TriggerStatsOptions{
+		Store: blockingProvider{store: writer}, Logger: statsTestLogger(),
+		Now: func() time.Time { return now }, MaxPendingBuckets: 4, MaxEntriesPerBucket: 3,
+	})
+	for _, rule := range []string{"alpha.r1", "alpha.r2", "alpha.r3"} {
+		stats.Record(10001, 0, "alpha", rule, TriggerOutcomeTriggered)
+	}
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- stats.Flush(context.Background()) }()
+	select {
+	case <-writer.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Flush did not reach the blocked write")
+	}
+
+	// New entries on the same keys fill the fresh pending buckets to maxEntries.
+	for _, rule := range []string{"alpha.n1", "alpha.n2", "alpha.n3"} {
+		stats.Record(10001, 0, "alpha", rule, TriggerOutcomeTriggered)
+	}
+	// A grouped trigger tries to add three more buckets: one fits the joint
+	// maxPending budget, the rest must be dropped instead of doubling it.
+	stats.Record(10001, 555, "alpha", "alpha.g1", TriggerOutcomeTriggered)
+	stats.Record(10001, 555, "alpha", "alpha.g2", TriggerOutcomeTriggered)
+
+	close(writer.release)
+	if err := <-flushDone; err == nil {
+		t.Fatal("Flush() error = nil, want backend outage error")
+	}
+
+	buckets, overflow, droppedBuckets, _ := stats.Pending()
+	if buckets > 4 {
+		t.Fatalf("pending buckets = %d, want <= 4 (no 2x rollback leak)", buckets)
+	}
+	if overflow == 0 {
+		t.Fatal("overflow = 0, want per-bucket cap to reject requeued/recorded extra entries")
+	}
+	if droppedBuckets == 0 {
+		t.Fatal("droppedBuckets = 0, want joint pending∪flushing cap to reject new buckets")
+	}
+	stats.mu.Lock()
+	if len(stats.flushing) != 0 {
+		t.Fatalf("flushing left = %d, want 0", len(stats.flushing))
+	}
+	if union := stats.dirtyBucketCountLocked(); union > stats.maxPending {
+		t.Fatalf("dirty union = %d, want <= %d", union, stats.maxPending)
+	}
+	for key, bucket := range stats.pending {
+		if len(bucket) > stats.maxEntries {
+			t.Fatalf("bucket %s entries = %d, want <= %d: %v", key, len(bucket), stats.maxEntries, bucket)
+		}
+	}
+	stats.mu.Unlock()
+
+	t.Run("flushLeftovers", func(t *testing.T) {
+		small := NewTriggerStats(TriggerStatsOptions{Logger: statsTestLogger(), MaxPendingBuckets: 1, MaxEntriesPerBucket: 2})
+		small.mu.Lock()
+		small.pending["k0"] = map[string]uint64{"a": 1, "b": 1}
+		small.flushing = map[string]map[string]uint64{
+			"k0": {"c": 1, "d": 1},
+			"k1": {"e": 1},
+		}
+		small.mu.Unlock()
+		small.flushLeftovers()
+		small.mu.Lock()
+		defer small.mu.Unlock()
+		if len(small.pending) > small.maxPending {
+			t.Fatalf("pending buckets = %d, want <= %d", len(small.pending), small.maxPending)
+		}
+		for key, bucket := range small.pending {
+			if len(bucket) > small.maxEntries {
+				t.Fatalf("bucket %s entries = %d, want <= %d", key, len(bucket), small.maxEntries)
+			}
+		}
+		if len(small.flushing) != 0 {
+			t.Fatalf("flushing left = %d, want 0", len(small.flushing))
+		}
+		if small.overflow == 0 || small.droppedBuckets == 0 {
+			t.Fatalf("overflow=%d droppedBuckets=%d, want both > 0", small.overflow, small.droppedBuckets)
+		}
+		if _, exists := small.pending["k1"]; exists {
+			t.Fatalf("k1 exceeded joint maxPending but was kept: %#v", small.pending)
+		}
+	})
+}
+
+// TestTriggerStatsPersistedCacheIsBoundedAndReloads proves the read cache is
+// bounded without touching storage: evicted buckets reload from KV on demand.
+func TestTriggerStatsPersistedCacheIsBoundedAndReloads(t *testing.T) {
+	backend := storage.NewMemory()
+	defer backend.Close()
+	scoped := backend.Scope(TriggerStatsNamespace)
+	base := time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)
+	now := base
+	stats := NewTriggerStats(TriggerStatsOptions{
+		Store: backend, Logger: statsTestLogger(),
+		Now:                 func() time.Time { return now },
+		MaxPersistedBuckets: 4,
+	})
+
+	const days = 10
+	for day := 0; day < days; day++ {
+		now = base.AddDate(0, 0, day)
+		stats.Record(10001, 0, "alpha", "alpha.hit", TriggerOutcomeTriggered)
+		if err := stats.Flush(context.Background()); err != nil {
+			t.Fatalf("day %d Flush() error = %v", day, err)
+		}
+		stats.mu.Lock()
+		size := len(stats.persisted)
+		stats.mu.Unlock()
+		if size > 4 {
+			t.Fatalf("day %d: persisted cache size = %d, want <= 4", day, size)
+		}
+	}
+
+	stats.mu.Lock()
+	size := len(stats.persisted)
+	_, totalCached := stats.persisted["global:total"]
+	totalCount := stats.persisted["global:total"]["alpha|alpha.hit"]
+	var evictedKey string
+	for day := 0; day < days; day++ {
+		key := bucketKey(TriggerWindowDay, 10001, 0, base.AddDate(0, 0, day))
+		if _, ok := stats.persisted[key]; !ok {
+			evictedKey = key
+			break
+		}
+	}
+	stats.mu.Unlock()
+	if size > 4 {
+		t.Fatalf("persisted cache size = %d, want <= 4", size)
+	}
+	if !totalCached || totalCount != days {
+		t.Fatalf("pinned global:total = cached %v count %d, want cached true count %d", totalCached, totalCount, days)
+	}
+	if evictedKey == "" {
+		t.Fatal("expected at least one historical day bucket to be evicted")
+	}
+	// Eviction is memory-only: the KV row is still there with its flushed value.
+	raw, err := scoped.Get(context.Background(), evictedKey)
+	if err != nil {
+		t.Fatalf("evicted bucket missing from KV: %v", err)
+	}
+	stored, err := decodeTriggerBucket(raw)
+	if err != nil || stored["alpha|alpha.hit"] != 1 {
+		t.Fatalf("stored evicted bucket = %v, %v; want alpha=1", stored, err)
+	}
+	// Querying the evicted day reloads it from KV accurately and keeps the cap.
+	now = base
+	counts, err := stats.Bucket(context.Background(), TriggerWindowDay, 10001, 0)
+	if err != nil {
+		t.Fatalf("Bucket evicted day: %v", err)
+	}
+	if len(counts) != 1 || counts[0].Count != 1 {
+		t.Fatalf("Bucket evicted day = %+v, want alpha|alpha.hit=1", counts)
+	}
+	stats.mu.Lock()
+	size = len(stats.persisted)
+	_, reloaded := stats.persisted[evictedKey]
+	stats.mu.Unlock()
+	if size > 4 {
+		t.Fatalf("persisted cache size after reload = %d, want <= 4", size)
+	}
+	if !reloaded {
+		t.Fatal("evicted day bucket was not reloaded into the cache")
 	}
 }

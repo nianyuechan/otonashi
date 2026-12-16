@@ -33,24 +33,22 @@ type deerBoardRow struct {
 }
 
 type deerBoardData struct {
-	Title       string
-	Month       string
-	Label       string
-	Asc         bool
-	Height      int
-	Rows        []deerBoardRow
-	Total       int
-	Range       string
-	Summary     string
-	BrandCSS    template.CSS
-	BrandFooter template.HTML
+	Title         string
+	Month         string
+	Label         string
+	Asc           bool
+	Height        int
+	Rows          []deerBoardRow
+	Total         int
+	Range         string
+	BackgroundURI string
 }
 
 func deerBoardHeight(rows int) int {
 	if rows < 1 {
 		rows = 1
 	}
-	return 250 + rows*48
+	return 344 + rows*47
 }
 
 func deerBoardTitle(month string, asc bool) string {
@@ -75,18 +73,21 @@ func deerBoardDataOf(month string, asc bool, entries []deerBoardEntry, participa
 		rangeText = fmt.Sprintf("显示第 1–%d 名 · 共 %d 人参与", len(entries), participants)
 	}
 	return deerBoardData{
-		Title:       deerBoardTitle(month, asc),
-		Month:       month,
-		Label:       boardLabel(asc),
-		Asc:         asc,
-		Height:      deerBoardHeight(len(rows)),
-		Rows:        rows,
-		Total:       participants,
-		Range:       rangeText,
-		Summary:     rangeText,
-		BrandCSS:    template.CSS(pluginkit.BrandWatermarkCSS),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+		Title:  deerBoardTitle(month, asc),
+		Month:  month,
+		Label:  boardLabel(asc),
+		Asc:    asc,
+		Height: deerBoardHeight(len(rows)),
+		Rows:   rows,
+		Total:  participants,
+		Range:  rangeText,
 	}
+}
+
+func (deerBoardData) PosterCSS() template.CSS { return template.CSS(pluginkit.PosterGlassCSS) }
+
+func (data deerBoardData) BackgroundCSS() template.CSS {
+	return deerBackgroundCSS(data.BackgroundURI)
 }
 
 func boardLabel(asc bool) string {
@@ -123,7 +124,7 @@ func (p *deerPlugin) handleLeaderboard(ctx context.Context, c *sdk.Context) (sdk
 	asc := strings.HasPrefix(deerEventText(c.Event), "戒")
 	now := p.snapshotNow()
 	key := deerMonthKey(c.Runtime.AccountID, now.Month)
-	record, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
+	record, _, _, err := deerLoadMonth(ctx, c.Store, key, now.Month)
 	if err != nil {
 		return p.replyText(ctx, c, deerReadErrorText(err))
 	}
@@ -217,50 +218,48 @@ const deerBoardTemplate = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <style>
-{{.BrandCSS}}
-*{margin:0;padding:0;box-sizing:border-box}
-body{width:700px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
-background:#F4F5FF;color:#282E4A}
-.card{width:700px;height:{{.Height}}px;padding:22px 24px;display:flex;flex-direction:column;
-background:linear-gradient(165deg,#FCFCFF 0%,#F3F4FF 100%);
-border:1px solid #D9DDF5;box-shadow:0 10px 26px rgba(80,88,150,.14);
---brand-title:#7b82ae;--brand-sub:#949bc0;--brand-star-filter:none}
-.header{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;
-letter-spacing:.2em;color:#8F97B8}
-.title{margin-top:6px;font-size:26px;font-weight:700;color:#282E4A}
-.range{margin-top:3px;font-size:12px;color:#6E779E}
-.columns{display:grid;grid-template-columns:52px 1fr 92px;gap:10px;margin-top:12px;
-font-size:10px;letter-spacing:.12em;color:#9AA1C0;padding-bottom:4px;border-bottom:1px solid #DFE2F4}
-.rows{flex:1;display:flex;flex-direction:column;gap:3px;margin-top:4px;min-height:0}
-.row{display:grid;grid-template-columns:52px 1fr 92px;gap:10px;align-items:center;
-height:44px;padding:0 10px;border:1px solid #E1E4F5;border-radius:8px;background:#FEFEFF;min-width:0}
-.rank{font-size:14px;font-weight:700;color:#6E779E;text-align:center;
-width:28px;height:28px;line-height:26px;border-radius:50%;border:1px solid #D9DDF0;justify-self:start}
-.rank.top1{background:#B9A7E8;color:#FFFFFF;border-color:#B9A7E8}
-.rank.top2{background:#ABB4DA;color:#FFFFFF;border-color:#ABB4DA}
-.rank.top3{background:#8890B4;color:#FFFFFF;border-color:#8890B4}
-.name{font-size:14px;color:#3E4668;overflow:hidden;overflow-wrap:anywhere;word-break:break-all;
-display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;line-height:1.25}
-.name.long{font-size:11px;color:#5B6490}
-.total{font-size:14px;font-weight:700;color:#4F5EC7;text-align:right;white-space:nowrap}
-.footer{margin-top:8px;text-align:left;font-size:10px;letter-spacing:.14em;color:#9AA1C0}
+{{.PosterCSS}}
+.backdrop{background-image:linear-gradient(160deg,rgba(20,24,52,.52) 0%,rgba(29,34,66,.40) 55%,rgba(36,42,80,.32) 100%),{{.BackgroundCSS}}}
+.backdrop.fallback{background-color:#1B1F3B;background-image:linear-gradient(160deg,#1B1F3B 0%,#252A52 52%,#2F3464 100%)}
+.container{height:calc(100vh - 48px)}
+.columns{display:grid;grid-template-columns:52px minmax(0,1fr) 92px;gap:10px;margin:0 var(--grid-pad) 8px;padding-bottom:6px;border-bottom:1px solid var(--glass-edge);font-size:10px;line-height:16px;letter-spacing:.12em;color:#D0C8F0}
+.rows{flex:0 0 auto;display:flex;flex-direction:column;gap:3px;min-height:0}
+.row{display:grid;grid-template-columns:52px minmax(0,1fr) 92px;gap:10px;height:44px;min-width:0;background:rgba(18,22,46,.11)}
+.rank{width:30px;height:30px;line-height:28px;border-radius:50%;border:1px solid var(--glass-edge);justify-self:start;text-align:center;font-size:13px;font-weight:750;color:#E6EAFB;background:rgba(18,22,46,.16);box-shadow:0 1px 3px rgba(0,0,0,.20)}
+.rank.top1{background:linear-gradient(135deg,#F6C9D9,#D9AE68);border-color:rgba(255,227,243,.72);color:#4B3650;box-shadow:0 0 12px rgba(246,201,217,.30)}
+.rank.top2{background:linear-gradient(135deg,#E4E7F3,#AEB8D3);border-color:rgba(238,241,255,.68);color:#3F4661;box-shadow:0 0 10px rgba(228,231,243,.24)}
+.rank.top3{background:linear-gradient(135deg,#D9C6F2,#9B82C8);border-color:rgba(217,198,242,.64);color:#403553;box-shadow:0 0 10px rgba(155,130,200,.28)}
+.name{font-size:14px;color:#F3E9FF}
+.name.long{font-size:11px;color:#DDD5F2}
+.total{font-size:14px;font-weight:700;line-height:18px;color:#FFE3F3;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.usage{margin-top:14px;font-size:12px;line-height:22px;color:#DBE1F5}
+.footer{margin-top:14px}
 </style>
 </head>
 <body>
-<div class="card" id="ready">
-<div class="header"><span>{{.Label}}</span><span>DEER</span></div>
+<div class="backdrop{{if not .BackgroundURI}} fallback{{end}}" aria-hidden="true"></div>
+<div class="container">
+<div class="header">
 <div class="title">{{.Title}}</div>
-<div class="range">{{.Range}}（同次数按用户 ID 升序）</div>
+<div class="subtitle">{{.Month}} · {{if .Asc}}次数升序{{else}}次数降序{{end}}</div>
+</div>
+<div class="section-title">{{.Range}}</div>
 <div class="columns"><span>名次</span><span>成员</span><span>本月次数</span></div>
 <div class="rows">
 {{range .Rows}}<div class="row"><div class="rank{{if .Top}} top{{.Top}}{{end}}">{{.Rank}}</div><div class="name{{if .Long}} long{{end}}">{{.Name}}</div><div class="total">{{.Total}} 次</div></div>{{end}}
 </div>
-<div class="footer">{{.BrandFooter}}</div>
+<div class="usage">同次数按用户 ID 升序 · 最多展示前 20 名</div>
+<div class="footer" id="ready"><span>OTONASHI · 音无</span><span>{{.Label}}</span></div>
 </div>
 </body>
 </html>`
 
 func (p *deerPlugin) replyBoard(ctx context.Context, c *sdk.Context, data deerBoardData) (sdk.Result, error) {
+	if c.Render == nil {
+		return p.replyText(ctx, c, deerBoardText(data, ""))
+	}
+	background := p.cardBackground(ctx, c)
+	data.BackgroundURI = background.URI
 	html, err := sdk.RenderHTMLTemplate("deer.leaderboard.card", deerBoardTemplate, data)
 	if err != nil {
 		return p.replyText(ctx, c, deerBoardText(data, ""))
@@ -271,13 +270,18 @@ func (p *deerPlugin) replyBoard(ctx context.Context, c *sdk.Context, data deerBo
 			Width:             700,
 			Height:            data.Height,
 			DeviceScaleFactor: 2,
-			WaitUntil:         "network_idle",
+			WaitUntil:         sdk.WaitDocumentStable,
 			WaitSelector:      "#ready",
+			OmitBackground:    true,
 		},
 	})
 	if outcome.Image != nil {
-		_, err := c.Reply(ctx, deerReplySegments(c.Event, sdk.ImagePNG(outcome.Image.Data))...)
-		return sdk.Stop, err
+		result, err := c.Reply(ctx, deerReplySegments(c.Event, sdk.ImagePNG(outcome.Image.Data))...)
+		if err != nil {
+			return sdk.Stop, err
+		}
+		pluginkit.StoreCardOrigin(ctx, c, PluginID, result.MessageID, background.Original, background.OriginalMIME, background.URI != "")
+		return sdk.Stop, nil
 	}
 	return p.replyText(ctx, c, deerBoardText(data, outcome.Text))
 }

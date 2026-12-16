@@ -42,6 +42,7 @@ type BrowserFactory func(context.Context) (Browser, error)
 - 换实现只需提供新的 `BrowserFactory`；`Service`、HTTP 层、指标层都不用改。
 - **已知边界（Q4 已解决）**：provider 的"选择"曾写死在 `main.go`（一行 `renderer.NewChromedpBrowser`）。2026-11-15 由 ADR 0005 的进程内注册表 + `-provider` 参数补齐；`main.go` 不再直接引用具体实现。
 - `Service.Close` 超时返回后 worker 可能仍在运行（`service_test.go` 固定了该语义），契约尚未写明调用方如何处理——登记为 P2-7，不在本 ADR 解决。
+- **浏览器崩溃后的恢复与部署边界（2026-12-15 复核，保持懒重建）**：浏览器进程死亡后 `/readyz` 立即转为 503（`Ready=false`、`BrowserAlive=false`）；重建是**下一次进入队列的渲染请求触发**的懒重建（`handleJob` 发现 slot 代次过期或浏览器已停止时调用 `newPage` 启动新浏览器代次并创建页面，`BrowserAlive`/`Ready` 随之恢复为 true，`BrowserGeneration` 递增）。`Service` 不引入额外后台守护协程或自动重拉定时器，保持停机、单测与探针语义简单可控。**部署约束**：不要把 `GET /readyz` 的 503 当作唯一长期摘流信号而不做后续动作——若前置网关严格按 `/readyz` 503 停止导流且永不复查或重启实例，会出现“无请求 → 无重建 → 持续 503”的僵局；单实例场景建议网关在 `/readyz` 持续失败时重启 `go-render` 进程或做实例级故障转移，或保留低频主动渲染探针以触发按请求恢复。`Otonashi` 渲染客户端不按 `/readyz` 门控请求，渲染失败走文本兜底，下一次请求即触发自愈。回归测试见 `go-render/internal/renderer/service_test.go` 的崩溃后无流量 503 → 下一批并发请求成功自愈 → `/readyz` 恢复 200 用例。
 
 ## 备选方案与被否原因
 

@@ -232,7 +232,7 @@ func TestLoadEmojiAccountSnapshotSurvivesSourceDeletion(t *testing.T) {
 // the ordinary assembly still refuses it.
 func TestBenchAssemblySkipsAccountLibraries(t *testing.T) {
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "plugins.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugins.sqlite")
 	cfg.OneBot.AccessToken = "offline-test-token"
 	cfg.Plugins.EmojiLibraryRoot = filepath.Join(t.TempDir(), "missing-default")
 	cfg.Plugins.EmojiLibraryRoots = config.EmojiLibraryAccountRoots{10: filepath.Join(t.TempDir(), "missing-account")}

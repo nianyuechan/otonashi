@@ -200,7 +200,7 @@ plugins:
         avatar_source: %q
 `,
 		"ws"+strings.TrimPrefix(onebot.URL, "http"),
-		filepath.ToSlash(filepath.Join(t.TempDir(), "state.sqlite")),
+		filepath.ToSlash(filepath.Join(tempStoreDir(t), "state.sqlite")),
 		renderServer.URL,
 		imageServer.URL+"/cards/card.png",
 		imageServer.URL+"/avatars/{user_id}.png",
@@ -212,6 +212,7 @@ plugins:
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatalf("app.New() error = %v", err)

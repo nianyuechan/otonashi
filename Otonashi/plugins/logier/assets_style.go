@@ -7,7 +7,7 @@ package logier
 // never has to allow a network subresource.
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/base64"
 )
 
@@ -29,6 +29,15 @@ var helpDeerIconPNG []byte
 //go:embed assets/help-notice-icon.svg
 var helpNoticeIconSVG []byte
 
+//go:embed assets/help-games-icon.svg
+var helpGamesIconSVG []byte
+
+//go:embed assets/help-tools-icon.svg
+var helpToolsIconSVG []byte
+
+//go:embed assets/covers
+var helpCoverAssets embed.FS
+
 var (
 	signIllustrationDataURI = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(signIllustrationJPEG)
 	helpMainDataURI         = "data:image/png;base64," + base64.StdEncoding.EncodeToString(helpMainPNG)
@@ -36,4 +45,6 @@ var (
 	helpLogierIconDataURI   = "data:image/png;base64," + base64.StdEncoding.EncodeToString(helpLogierIconPNG)
 	helpDeerIconDataURI     = "data:image/png;base64," + base64.StdEncoding.EncodeToString(helpDeerIconPNG)
 	helpNoticeIconDataURI   = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(helpNoticeIconSVG)
+	helpGamesIconDataURI    = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(helpGamesIconSVG)
+	helpToolsIconDataURI    = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(helpToolsIconSVG)
 )

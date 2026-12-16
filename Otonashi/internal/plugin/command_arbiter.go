@@ -71,7 +71,10 @@ func (a commandArbiter) claims(text string, earlierOnly bool) bool {
 }
 
 func (a commandArbiter) claimsOrdered(text string, direction int) bool {
-	if a.manager == nil || strings.TrimSpace(text) == "" {
+	// The dispatcher matches the trimmed text view, so the arbiter must use the
+	// same form or a leading @mention would let two rules disagree.
+	trimmed := strings.TrimSpace(text)
+	if a.manager == nil || trimmed == "" {
 		return false
 	}
 	m := a.manager
@@ -101,7 +104,7 @@ func (a commandArbiter) claimsOrdered(text string, direction int) bool {
 	}
 	m.mu.RUnlock()
 	for _, pattern := range patterns {
-		if pattern.MatchString(text) {
+		if pattern.MatchString(trimmed) {
 			return true
 		}
 	}

@@ -48,6 +48,9 @@ const (
 	MaxEmojiAccounts = 16
 	MaxSeedEntries   = 16
 	MaxMessageSegs   = 16
+	// MaxSetupMessages bounds the deterministic get_msg table injected as the
+	// plugin query backend.
+	MaxSetupMessages = 16
 )
 
 // Source kinds and references accepted by this schema version. Only a
@@ -157,9 +160,22 @@ type Setup struct {
 	Emoji         *EmojiStub                `json:"emoji,omitempty"`
 	EmojiAccounts map[string]EmojiStub      `json:"emoji_accounts,omitempty"`
 	Seed          []SeedEntry               `json:"seed,omitempty"`
+	// Messages is an optional deterministic get_msg table. When it is empty the
+	// plugin query backend stays nil, so every existing case keeps its exact
+	// "query unavailable" behaviour.
+	Messages map[string]QueryMessageStub `json:"messages,omitempty"`
 	// WireErrorRetcode makes the loopback OneBot server fail send_msg with
 	// this retcode, so the transport error path is observed on the wire.
 	WireErrorRetcode int64 `json:"wire_error_retcode,omitempty"`
+}
+
+// QueryMessageStub is one reviewed answer for sdk.Querier.GetMessage. It only
+// carries the fields the grading rules read, so a case cannot smuggle message
+// bodies or credentials into the fixture.
+type QueryMessageStub struct {
+	MessageType string `json:"message_type,omitempty"`
+	UserID      int64  `json:"user_id"`
+	GroupID     int64  `json:"group_id,omitempty"`
 }
 
 // PolicySetup mirrors the controllable parts of sdk.Policy. Masters is keyed

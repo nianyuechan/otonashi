@@ -160,7 +160,7 @@ func Defaults() Config {
 		Rate:           20,
 		Duration:       60 * time.Second,
 		Count:          500,
-		SelfID:         2081344177,
+		SelfID:         200001,
 		UserID:         10001,
 		GroupID:        20001,
 		MessageType:    "private",

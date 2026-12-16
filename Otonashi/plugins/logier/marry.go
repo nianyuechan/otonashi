@@ -35,9 +35,14 @@ const (
 	marryReuseStatus = "今天已经迎娶过了"
 )
 
+// marryCASAttempts bounds the compare-and-swap retries; the local lock only
+// removes same-process contention, never the cross-process race.
+const marryCASAttempts = 16
+
 var (
 	errMarryNoCandidates = errors.New("logier.marry: no eligible group members")
 	errMarryMemberQuery  = errors.New("logier.marry: group member query failed")
+	errMarryConflict     = errors.New("logier.marry: record update conflict")
 )
 
 // MarryOptions injects the clock and randomness. Zero values use time.Now and
@@ -166,7 +171,7 @@ func (p *marryPlugin) apply(ctx context.Context, c *sdk.Context, today string) (
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	record, found, err := p.loadRecord(ctx, c.Store, key)
+	record, raw, found, err := p.loadRecord(ctx, c.Store, key)
 	if err != nil {
 		return marryCardData{}, err
 	}
@@ -188,10 +193,30 @@ func (p *marryPlugin) apply(ctx context.Context, c *sdk.Context, today string) (
 		MemberName: candidate.Name,
 		Verse:      p.pickVerse(),
 	}
-	if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
+	encoded, err := json.Marshal(record)
+	if err != nil {
 		return marryCardData{}, err
 	}
-	return p.cardData(c.Event, today, record, false), nil
+	for attempt := 0; attempt < marryCASAttempts; attempt++ {
+		swapped, err := c.Store.CompareAndSwap(ctx, key, raw, encoded, 0)
+		if err != nil {
+			return marryCardData{}, err
+		}
+		if swapped {
+			return p.cardData(c.Event, today, record, false), nil
+		}
+		// Someone else wrote first: reuse today's valid record if that is what
+		// landed, otherwise retry against the newest bytes.
+		latest, latestRaw, latestFound, err := p.loadRecord(ctx, c.Store, key)
+		if err != nil {
+			return marryCardData{}, err
+		}
+		if latestFound && latest.Date == today && validMarryRecord(latest) {
+			return p.cardData(c.Event, today, latest, true), nil
+		}
+		raw = latestRaw
+	}
+	return marryCardData{}, errMarryConflict
 }
 
 func (p *marryPlugin) listMembers(ctx context.Context, c *sdk.Context) ([]sdk.GroupMemberInfo, error) {
@@ -205,27 +230,23 @@ func (p *marryPlugin) listMembers(ctx context.Context, c *sdk.Context) ([]sdk.Gr
 // loadRecord treats an absent key or undecodable JSON as "no usable record".
 // A corrupt record is therefore replaced by the next successful draw instead
 // of blocking today's command forever.
-func (p *marryPlugin) loadRecord(ctx context.Context, store sdk.KVStore, key string) (marryRecord, bool, error) {
+// loadRecord returns the decoded record and the raw bytes that a
+// compare-and-swap must expect: nil for an absent key, the exact stored bytes
+// otherwise (a corrupt value occupies the key even though the caller treats it
+// as no usable record) — AGENTS.md §2.
+func (p *marryPlugin) loadRecord(ctx context.Context, store sdk.KVStore, key string) (marryRecord, []byte, bool, error) {
 	raw, err := store.Get(ctx, key)
 	if errors.Is(err, sdk.ErrKeyNotFound) {
-		return marryRecord{}, false, nil
+		return marryRecord{}, nil, false, nil
 	}
 	if err != nil {
-		return marryRecord{}, false, err
+		return marryRecord{}, nil, false, err
 	}
 	var record marryRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
-		return marryRecord{}, false, nil
+		return marryRecord{}, raw, false, nil
 	}
-	return record, true, nil
-}
-
-func (p *marryPlugin) saveRecord(ctx context.Context, store sdk.KVStore, key string, record marryRecord) error {
-	raw, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return store.Set(ctx, key, raw, 0)
+	return record, raw, true, nil
 }
 
 func validMarryRecord(record marryRecord) bool {

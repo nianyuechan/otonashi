@@ -30,9 +30,10 @@ func statusTestConfig(t *testing.T, renderURL string) config.Config {
 	cfg.Render.URL = renderURL
 	cfg.Render.MaxRetries = 0
 	cfg.Render.RetryBackoff = time.Millisecond
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "plugin-state.sqlite")
+	cfg.Storage.Path = filepath.Join(sqliteTempDir(t), "plugin-state.sqlite")
 	cfg.Dispatch = config.Dispatch{MaxConcurrent: 1, QueueSize: 1}
 	cfg.Observability.StatusAddr = "127.0.0.1:0"
+	withOfflineMemes(t, &cfg)
 	return cfg
 }
 
@@ -105,6 +106,10 @@ func TestStatusSnapshotReportsRealCountersWithoutSecrets(t *testing.T) {
 	if snapshot.Dispatcher.DeliveredTotal != 2 || snapshot.Dispatcher.DroppedTotal != 1 || snapshot.Dispatcher.QueueDepth != 0 {
 		t.Fatalf("dispatcher status = %+v", snapshot.Dispatcher)
 	}
+	// 两条成功入队的都是 PostType == "message"；被丢弃的那条不计入任何计数。
+	if snapshot.Dispatcher.MessagesTotal != 2 {
+		t.Fatalf("messages_total = %d, want 2", snapshot.Dispatcher.MessagesTotal)
+	}
 	if snapshot.Render.RequestsTotal != 1 || snapshot.Render.FailuresTotal != 1 || snapshot.Render.FallbacksTotal != 1 {
 		t.Fatalf("render status = %+v", snapshot.Render)
 	}
@@ -127,7 +132,10 @@ func TestStatusSnapshotReportsRealCountersWithoutSecrets(t *testing.T) {
 // Run 必须在协议流量之前启动端点，并在返回前关闭监听。
 func TestRunStartsAndStopsStatusEndpoint(t *testing.T) {
 	cfg := statusTestConfig(t, "http://127.0.0.1:18080")
-	application, err := NewWith(cfg, Options{})
+	// This test owns the status endpoint lifecycle, not remote plugin probes.
+	// Built-ins stay disabled so a cancel right after /healthz cannot race
+	// memes.core's synchronous /memes/keys startup lookup.
+	application, err := NewWith(cfg, Options{DisableBuiltinPlugins: true})
 	if err != nil {
 		t.Fatal(err)
 	}

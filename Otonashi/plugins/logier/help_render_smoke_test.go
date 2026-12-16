@@ -241,6 +241,7 @@ func TestCaptureHelpRenderRequests(t *testing.T) {
 					TimeoutMS:         int(request.Options.Timeout / time.Millisecond),
 					WaitUntil:         request.Options.WaitUntil,
 					WaitSelector:      request.Options.WaitSelector,
+					OmitBackground:    request.Options.OmitBackground,
 				},
 			},
 		})
@@ -439,6 +440,9 @@ func TestCapturePluginHelpRenderRequests(t *testing.T) {
 	}
 	active := allHelpFeatures()
 	active[logier.CustomAPIPluginID] = true
+	for _, pluginID := range []string{"rconsole", "memes.core", "miao.profile", "stats", "webpage", "speech"} {
+		active[pluginID] = true
+	}
 	cases := make([]logierRenderSmokeCase, 0, 4)
 	capture := func(name, command string, height int) {
 		t.Helper()
@@ -469,13 +473,14 @@ func TestCapturePluginHelpRenderRequests(t *testing.T) {
 				DeviceScaleFactor: request.Options.DeviceScaleFactor,
 				TimeoutMS:         int(request.Options.Timeout / time.Millisecond),
 				WaitUntil:         request.Options.WaitUntil, WaitSelector: request.Options.WaitSelector,
+				OmitBackground: request.Options.OmitBackground,
 			}},
 		})
 	}
-	capture("plugin-main", "#音无帮助", 375)
-	capture("plugin-logier", "#鸢尾花帮助", 1012)
-	capture("plugin-deer", "#鹿管帮助", 512)
-	capture("plugin-notice", "#群管帮助", 408)
+	capture("plugin-main", "#音无帮助", 923)
+	capture("plugin-logier", "#鸢尾花帮助", 1145)
+	capture("plugin-deer", "#鹿管帮助", 641)
+	capture("plugin-notice", "#群管帮助", 537)
 	payload, err := json.MarshalIndent(cases, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -487,4 +492,95 @@ func TestCapturePluginHelpRenderRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("captured %d main/plugin-directory render requests at %s", len(cases), output)
+}
+
+// TestCaptureExtensionHelpRenderRequests exports the dynamic extension
+// directories and the full 11-row main menu (all ten extension plugins
+// mounted) for real Chromium rendering. Set EXT_HELP_RENDER_SMOKE_REQUESTS to
+// the output JSON path.
+func TestCaptureExtensionHelpRenderRequests(t *testing.T) {
+	output := os.Getenv("EXT_HELP_RENDER_SMOKE_REQUESTS")
+	if output == "" {
+		t.Skip("set EXT_HELP_RENDER_SMOKE_REQUESTS to export extension help render requests")
+	}
+	active := allHelpFeatures()
+	active[logier.CustomAPIPluginID] = true
+	for _, pluginID := range []string{"rconsole", "memes.core", "miao.profile", "stats", "webpage", "speech"} {
+		active[pluginID] = true
+	}
+	for _, pluginID := range []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party"} {
+		active[pluginID] = true
+	}
+	cases := make([]logierRenderSmokeCase, 0, 3)
+	capture := func(name, command string, wantHeight int) {
+		t.Helper()
+		renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+		registry, err := pluginconfig.New(map[string]pluginconfig.Layers{
+			logier.HelpPluginID: {Defaults: map[string]any{"enabled": true}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		manager := pluginmanager.NewWithOptions(&captureSender{}, slog.New(slog.NewTextHandler(io.Discard, nil)),
+			pluginmanager.Options{
+				Config: registry, Render: renderer,
+				Policy: sdk.Policy{Masters: map[int64][]int64{10: {20}}},
+			})
+		if err := manager.Register(logier.NewHelp(logier.HelpOptions{Active: &helpActive{enabled: active}})); err != nil {
+			t.Fatal(err)
+		}
+		if err := manager.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			if err := manager.Stop(ctx); err != nil {
+				t.Errorf("Stop() error = %v", err)
+			}
+		})
+		if err := manager.HandleEvent(context.Background(), helpGroupEvent(command)); err != nil {
+			t.Fatal(err)
+		}
+		requests := renderer.snapshot()
+		if len(requests) != 1 {
+			t.Fatalf("%s produced %d pages, want one", command, len(requests))
+		}
+		request := requests[0]
+		if request.Options.Width != 700 || request.Options.Height != wantHeight {
+			t.Fatalf("%s viewport = %dx%d, want 700x%d", command, request.Options.Width, request.Options.Height, wantHeight)
+		}
+		if request.Options.DeviceScaleFactor != 2 || request.Options.WaitUntil != sdk.WaitDocumentStable ||
+			request.Options.WaitSelector != "#ready" || !strings.Contains(request.HTML, `id="ready"`) {
+			t.Fatalf("%s lost its render options or ready node", command)
+		}
+		if strings.Contains(request.HTML, "http://") || strings.Contains(request.HTML, "https://") ||
+			strings.Contains(request.HTML, "url(file:") || strings.Contains(request.HTML, "url(../") || strings.Contains(request.HTML, "url(/") {
+			t.Fatalf("%s contains an external resource", command)
+		}
+		cases = append(cases, logierRenderSmokeCase{
+			Name: name,
+			Request: renderclient.Request{HTML: request.HTML, Options: renderclient.RenderOptions{
+				Width: request.Options.Width, Height: request.Options.Height,
+				DeviceScaleFactor: request.Options.DeviceScaleFactor,
+				TimeoutMS:         int(request.Options.Timeout / time.Millisecond),
+				WaitUntil:         request.Options.WaitUntil, WaitSelector: request.Options.WaitSelector,
+				OmitBackground: request.Options.OmitBackground,
+			}},
+		})
+	}
+	capture("ext-help-games", "#游艺帮助", 745)
+	capture("ext-help-tools", "#工具帮助", 641)
+	capture("ext-help-main", "#音无帮助", 1027)
+	payload, err := json.MarshalIndent(cases, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(output, append(payload, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("captured %d extension help render requests at %s", len(cases), output)
 }

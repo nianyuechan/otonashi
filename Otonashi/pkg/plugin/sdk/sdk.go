@@ -318,6 +318,9 @@ type RuntimeContext struct {
 	MessageID   int64
 	MessageType string
 	SubType     string
+	// DispatchID 是同一次 Manager.HandleEvent 调用中所有插件共享的进程内
+	// 不透明标识；协议 message_id 为零时，事件内协调仍能区分不同事件。
+	DispatchID uint64
 }
 
 // Event is the public, protocol-neutral event shape exposed to plugins.
@@ -340,7 +343,9 @@ type Event struct {
 	Flag          string
 	Comment       string
 	Interval      int64
-	Status        map[string]any
+	// Duration is the notice-level duration in seconds (group_ban mute length).
+	Duration int64
+	Status   map[string]any
 }
 
 // SenderInfo contains the sender fields common to message events.

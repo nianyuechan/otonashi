@@ -114,13 +114,14 @@ func TestTarotRoundTripThroughFakeOneBotAndRenderService(t *testing.T) {
 	defer onebot.Close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "tarot.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "tarot.sqlite")
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(onebot.URL, "http")
 	cfg.OneBot.AccessToken = "logier-tarot-e2e"
 	cfg.Render.URL = renderServer.URL
 	cfg.Render.MaxRetries = 0
 	cfg.Render.Timeout = 8 * time.Second
 	cfg.Dispatch.MaxConcurrent = 1
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)

@@ -39,10 +39,10 @@ type Querier interface {
 `onebotv11.Client` 新增三个动作，全部走既有 `call(ctx, action, params)`：
 
 - `get_login_info` → `sdk.LoginInfo`；
-- `get_msg` → 校验 `messageID > 0`，解码 `MessageID`/`MessageType`/`UserID`/`GroupID`/`Sender`/`Message []Segment`/`Time`；
+- `get_msg` → 校验 `messageID != 0`（SnowLuma 负数 ID 是有效只读引用），解码 `MessageID`/`MessageType`/`UserID`/`GroupID`/`Sender`/`Message []Segment`/`Time`；
 - `get_group_member_info` → 校验 `groupID > 0 && userID > 0`，解码 `GroupID`/`UserID`/`Nickname`/`Card`/`Role`。
 
-非正 ID 在本地直接拒绝、不发线上请求，与 `delete_msg` 的本地校验口径一致。用编译期断言 `var _ sdk.Querier = (*Client)(nil)` 锁住接口实现。适配器返回的 `Message` 段是本次响应新解码的 map，不缓存、不复用。
+零 ID 在本地直接拒绝、不发线上请求；只读 `get_msg` 接受协议端实际使用的负数 ID，`delete_msg` 仍坚持正数安全门控，二者不再强行共用同一口径。用编译期断言 `var _ sdk.Querier = (*Client)(nil)` 锁住接口实现。适配器返回的 `Message` 段是本次响应新解码的 map，不缓存、不复用。
 
 ### 3. `scopedQuerier` 绑代次、能力与后端可用性
 
@@ -52,7 +52,7 @@ type Querier interface {
 2. 插件描述符未声明 `sdk.CapabilityMessages` → `sdk.ErrCapabilityRequired`（查询能读到别人的消息内容，按"读消息"能力门控，不新增能力常量）；
 3. 核心未注入查询后端（`Options.Querier == nil`） → 新增哨兵 `sdk.ErrQueryUnavailable`，与"插件代次已停"区分，便于插件决定是降级还是重试。
 
-`GetMessage` 在返回前对 `MessageRecord.Message` 做深拷贝（复用 `cloneData` 的递归 map/slice 复制）：插件改自己拿到的 `Data` 不会污染适配器响应，也不会影响同一插件下一次查询。参数校验（`messageID > 0`、群号/用户号 > 0）在 `scopedQuerier` 与适配器两处都做，前者让插件尽早拿到明确错误，后者防止绕过 SDK 直接调用适配器。
+`GetMessage` 在返回前对 `MessageRecord.Message` 做深拷贝（复用 `cloneData` 的递归 map/slice 复制）：插件改自己拿到的 `Data` 不会污染适配器响应，也不会影响同一插件下一次查询。参数校验（`messageID != 0`、群号/用户号 > 0）在 `scopedQuerier` 与适配器两处都做，前者让插件尽早拿到明确错误，后者防止绕过 SDK 直接调用适配器。
 
 ### 4. 模板绑定统一走 `html/template`
 

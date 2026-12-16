@@ -1,0 +1,37 @@
+[
+  {
+    "id": "speech.first_word",
+    "name": "初次开口",
+    "desc": "在群里说出第一句被统计的话",
+    "tier": "common",
+    "condition": { "type": "first_message" }
+  },
+  {
+    "id": "speech.ten_words",
+    "name": "十句成行",
+    "desc": "本群累计发言达到 10 条",
+    "tier": "common",
+    "condition": { "type": "total_count", "value": 10 }
+  },
+  {
+    "id": "speech.hundred_words",
+    "name": "百句常客",
+    "desc": "本群累计发言达到 100 条",
+    "tier": "common",
+    "condition": { "type": "total_count", "value": 100 }
+  },
+  {
+    "id": "speech.words_500",
+    "name": "五百字",
+    "desc": "本群累计字数达到 500",
+    "tier": "common",
+    "condition": { "type": "total_words", "value": 500 }
+  },
+  {
+    "id": "speech.day_ten",
+    "name": "一日十句",
+    "desc": "单日发言达到 10 条",
+    "tier": "common",
+    "condition": { "type": "daily_count", "value": 10 }
+  }
+]

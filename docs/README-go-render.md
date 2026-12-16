@@ -13,7 +13,7 @@
 - 区分参数非法、超时、页面崩溃、浏览器不可用、队列满和服务关闭。
 - 崩溃页面自动替换；浏览器断连后作废旧代页面，后续请求自动创建新浏览器与页面。
 - `slog` JSON 结构化日志、Prometheus 指标、健康检查。
-- HTTP 与浏览器/page 的优雅关闭；超过关闭期限后强制取消剩余渲染。
+- HTTP 与浏览器/page 的优雅关闭；超过关闭期限后强制取消剩余渲染；独立网页检查池同样支持请求取消传播与 `CloseContext(ctx)` 有界关闭（2026-12-15）。
 
 ## 环境要求
 
@@ -25,13 +25,13 @@
 
 ```text
 go version go1.27.4 windows/amd64
-C:\Program Files\Google\Chrome\Application\chrome.exe
+[program-files]\Google\Chrome\Application\chrome.exe
 ```
 
 旧终端若找不到 `go`，可重开终端，或使用：
 
 ```text
-C:\Users\14036\AppData\Local\Programs\go\bin\go.exe
+[home]\AppData\Local\Programs\go\bin\go.exe
 ```
 
 ## 启动
@@ -39,7 +39,7 @@ C:\Users\14036\AppData\Local\Programs\go\bin\go.exe
 在项目目录执行：
 
 ```powershell
-$env:CHROMIUM_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+$env:CHROMIUM_PATH = "[program-files]\Google\Chrome\Application\chrome.exe"
 go run ./cmd/renderer -addr 127.0.0.1:8080 -concurrency 2 -queue-size 16
 ```
 
@@ -47,7 +47,7 @@ go run ./cmd/renderer -addr 127.0.0.1:8080 -concurrency 2 -queue-size 16
 
 ```powershell
 go build -o renderer.exe ./cmd/renderer
-.\renderer.exe -chromium "C:\Program Files\Google\Chrome\Application\chrome.exe"
+.\renderer.exe -chromium "[program-files]\Google\Chrome\Application\chrome.exe"
 ```
 
 启动时即创建浏览器和全部工作页面；浏览器不可用时进程启动失败并输出结构化错误日志。仓库内的 `scripts/start-otonashi.ps1` 在带 `-AllowWebpage` 启动时会默认追加 `-webpage-concurrency 2`，可用 `-WebpageConcurrency` 覆盖；独立运行 `go-render` 时该参数仍默认 1。
@@ -75,6 +75,7 @@ go build -o renderer.exe ./cmd/renderer
 | `-webpage-queue-size` | `8` | 网页检查的等待队列上限；0 表示不缓冲排队 |
 | `-webpage-allow-ports` | `80,443` | 网页导航允许的目标端口，逗号分隔；仅允许 1–65535，默认拒绝非标端口 |
 | `-webpage-proxy` | 环境变量 `OTONASHI_RENDER_WEBPAGE_PROXY`（默认空，关闭） | 可选的网页链路上游 HTTP(S) 代理，例如 `http://127.0.0.1:7897`；仅用于 `POST /v1/webpage`，不影响 `POST /v1/render`、`-allow-network` 或卡片渲染池。配置后 Chromium 仍只连本地 SSRF 代理，由它级联到上游代理，并先拦截私网字面量 IP、内网主机名、非白名单端口与域名策略。非法值启动即失败 |
+| `-render-file-root` | 环境变量 `OTONASHI_RENDER_FILE_ROOT`（默认空，禁用） | 允许 `file_path` 渲染的本地 HTML 文件白名单根目录。仅当显式配置该目录时才接受 `file_path` 请求：路径必须是绝对 `.html` 文件且位于该目录内，拒绝路径穿越与任意本地文件读取；子资源同样只允许该目录内的文件。默认空时禁用 file:// 渲染，保持纯内联 HTML 契约。用于与原版 TRSS Puppeteer 完全一致的静态文件渲染（像素级对齐） |
 
 ### 网页检查可选上游代理
 
@@ -92,6 +93,7 @@ go build -o renderer.exe ./cmd/renderer
 4. 超时返回 `504 timeout`。已超时但仍在队列中的任务会在取到页面之前被丢弃，不再执行渲染。
 5. 当前请求发生页面或浏览器崩溃时直接返回错误，不透明重试。后续请求触发页面替换或浏览器重建，避免调用方看到重复结果。
 6. 收到 Ctrl+C、SIGTERM 或 Windows Ctrl+Break 后停止接收新 HTTP 请求，等待已开始/已排队请求完成；超过 `-shutdown-timeout` 时，`Service.Close` 会立即触发强制取消上下文并关闭底层浏览器、禁止后续浏览器重建后按期限返回 `ctx.Err()`，若有未响应取消的滞留 worker，其持有的 `Page` 所有权归该 worker 自身，待其解除阻塞退出循环时由 worker `defer` 自动调用 `Page.Close()` 回收，调用方也可通过 `WaitWorkers` 观测滞留 worker 彻底退出。
+7. 网页检查池（`POST /v1/webpage`，2026-12-15，ADR 0013 §3.3）：worker 通过 `context.AfterFunc(s.ctx, cancelJob)` 把服务停止信号转发给在途 `Inspect`；`webpageBrowser.Inspect` 以 `context.AfterFunc(parent, pageCancel)` 将单请求超时、调用方取消与停机传播到 `pageCtx`，立即中断等待中的 CDP 操作、`chromedp.Poll`、截图加载等待与事件回调协程，`parent == nil` 或 `parent` 无 deadline 且有 `TimeoutMS` 时自动派生总超时。停机阶段 `main` 在同一个 `-shutdown-timeout` 预算内依次执行 `server.Shutdown(shutdownCtx)`、`webpageService.CloseContext(shutdownCtx)` 与 `service.Close(shutdownCtx)`：`CloseContext` 等待 worker 退出后关闭浏览器，若 `ctx` 先到期则强制关闭浏览器并返回 `ctx.Err()`（绝不死锁在 `workers.Wait()`）；`Close()` 为 10 秒有界兼容包装。`(*webpageBrowser).Close()` 基于 `b.ctx` 调 `chromedp.Cancel`（`b.ctx` 已结束时跳过重复关闭，避免 `ErrInvalidContext`），因此 `-allow-webpage` 正常停机不再以错误码退出。
 
 ## HTTP 接口
 
@@ -292,7 +294,7 @@ go test ./... -count=1 -timeout=60s
 设置现有浏览器路径后执行；未设置时该测试自动跳过：
 
 ```powershell
-$env:RENDER_SMOKE_CHROMIUM = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+$env:RENDER_SMOKE_CHROMIUM = "[program-files]\Google\Chrome\Application\chrome.exe"
 go test ./internal/renderer -run TestChromedpSmoke -v -count=1 -timeout=60s
 go test ./internal/renderer -run 'TestChromedpDocumentStableWaitsForInlineAssets' -v -count=1 -timeout=60s
 go test ./internal/renderer -run 'TestChromedpEgressRealBrowser|TestChromedpInlineCardStillRenders' -v -count=1 -timeout=120s

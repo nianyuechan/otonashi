@@ -125,7 +125,8 @@ func connect(ctx context.Context, cfg Config, log *slog.Logger) (*websocket.Conn
 }
 
 // pushWithRecovery 推送一条事件；失败且可重连时等待被测机器人重新接入后重试
-// 同一条（测量记录在写入成功后才登记，重试不会产生孤儿配对）。
+// 同一条。push 在写入前预登记配对索引，并在写入失败且未收到回复时回滚该
+// 槽位，因此重试同一 spec 不会产生重复 EventRecord 或孤儿配对。
 func pushWithRecovery(ctx context.Context, session *session, spec messageSpec, index int, log *slog.Logger, used *int) error {
 	err := session.push(ctx, spec, index)
 	for err != nil && session.reconnectable() && *used < maxLoadReconnects && ctx.Err() == nil {

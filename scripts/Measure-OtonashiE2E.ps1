@@ -18,14 +18,17 @@ param(
     [string]$MixedCommands = '',
     [switch]$Coalesce,
     [switch]$StageTiming,
-    [string]$GoExecutable = 'F:\Work\音无\tools\go\bin\go.exe',
-    [string]$WorkRoot = 'F:\Work\音无',
+    [string]$GoExecutable = '',
+    [string]$WorkRoot = '',
     [string]$LogDirectory = '',
     [int]$TimeoutMinutes = 20
 )
 
 $ErrorActionPreference = 'Stop'
-$module = Join-Path $WorkRoot '音无\Otonashi'
+if (-not $WorkRoot) { $WorkRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
+if (-not $GoExecutable) { $GoExecutable = Join-Path $WorkRoot 'tools\go\bin\go.exe' }
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$module = Join-Path $projectRoot 'Otonashi'
 if (-not $LogDirectory) {
     $LogDirectory = Join-Path $WorkRoot 'verification-logs\e2e-perf-20261118\logs'
 }

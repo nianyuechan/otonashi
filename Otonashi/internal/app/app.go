@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/adapter/onebotv11"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
+	"github.com/nianyuechan/otonashi/Otonashi/internal/control"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/dispatch"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/event"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/observability"
@@ -25,6 +28,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/deer"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
+	miaoprofile "github.com/nianyuechan/otonashi/Otonashi/plugins/miao/profile"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/system"
@@ -45,16 +49,56 @@ type App struct {
 	// built-in product assembly is disabled (bench), so that path keeps no extra
 	// state and performs no extra writes.
 	triggerStats *pluginmanager.TriggerStats
-	logger       *slog.Logger
+	// hostSampler is primed once during assembly and shared by the control plane
+	// and the generic ExtraPluginDeps.Host seam. It never starts a goroutine.
+	hostSampler *observability.HostSampler
+	logger      *slog.Logger
+	// logBuffer is the bounded, already sanitized runtime log ring backing the
+	// control plane's read-only /api/logs view. It is nil whenever the control
+	// plane cannot be started (control disabled, or the bench assembly), so
+	// those paths allocate no ring and take no extra lock.
+	logBuffer *observability.LogBuffer
 	// triggerFlushInterval is the periodic merge cadence resolved at construction.
 	triggerFlushInterval time.Duration
 	// configPath is the file hot-reloaded by the master-only #重载配置 command.
 	// Empty means the caller used an in-memory config and reload is unavailable.
 	configPath string
-	// illustrationStop cancels the shared illustration provider's detached
-	// downloads and its background pool refill. It is nil when the built-in
-	// product plugins are disabled.
+	// cfg is the validated configuration resolved at construction. It is kept
+	// for the read-only control-plane system view; secrets are masked there and
+	// never logged.
+	cfg config.Config
+	// settingsMu serializes plugin-settings reloads and control-plane saves so a
+	// concurrent #重载配置 cannot republish stale settings after a file write.
+	settingsMu sync.Mutex
+	// controlCatalog is the application-owned plugin catalogue for the control
+	// plane (nil when the control plane is not assembled).
+	controlCatalog *controlPluginCatalog
+	// controlFileStore is the only writer for plugins.settings. A nil or empty
+	// path makes every save report control.ErrNoConfigFile.
+	controlFileStore *control.FileStore
+	// renderURL and probeClient back the optional read-only go-render health
+	// probe. They are never exposed in responses.
+	renderURL   string
+	probeClient *http.Client
+	// builtinPluginsDisabled mirrors Options.DisableBuiltinPlugins so the bench
+	// assembly can never start the control plane even if the file enables it.
+	builtinPluginsDisabled bool
+	controlMu              sync.Mutex
+	controlServer          *control.Server
+	controlClosed          bool
+	// controlStartHook is a test seam invoked after control.Start binds but
+	// before the server is published, so a test can race Close with startup.
+	controlStartHook func()
+	// illustration backs the authenticated control-plane backdrop with the shared
+	// fortune/sign gallery; illustrationStop cancels its detached workers on Close.
+	illustration     logier.IllustrationProvider
 	illustrationStop func() error
+	// helpCard is the same logier.help instance registered in the plugin list,
+	// exposed through its render-only interface. It never sends a message; the
+	// control plane calls it only after authentication.
+	helpCard         logier.HelpCardRenderer
+	backgroundMu     sync.Mutex
+	lastBackgroundID string
 
 	statusAddr string
 	startedAt  time.Time
@@ -64,6 +108,24 @@ type App struct {
 
 	closeOnce sync.Once
 	closeErr  error
+}
+
+// ExtraPluginDeps carries the shared services the application already owns to
+// plugins supplied by Options.ExtraPluginsWithDeps. It is deliberately
+// plugin-agnostic: no field names or handling depends on a particular plugin.
+// A nil field means the corresponding shared service was not assembled; the
+// callback must degrade instead of panicking.
+type ExtraPluginDeps struct {
+	// Illustration is the same shared `logier.illustration` provider that backs
+	// the built-in cards. It is nil when DisableBuiltinPlugins is set, because
+	// the provider is only created inside the built-in assembly branch.
+	Illustration logier.IllustrationProvider
+	// Status is the read-only runtime snapshot the /status endpoint serves. It
+	// carries counters and plugin ids only, and is safe to call from any plugin.
+	Status func() observability.StatusSnapshot
+	// Host is the shared, already primed host sampler snapshot. Both the control
+	// plane and any card use the same instance instead of sampling twice.
+	Host func() observability.HostSnapshot
 }
 
 // Options adjusts which plugins an application instance registers.
@@ -76,6 +138,12 @@ type Options struct {
 	DisableBuiltinPlugins bool
 	// ExtraPlugins registers additional plugins after the built-in ones.
 	ExtraPlugins []sdk.Plugin
+	// ExtraPluginsWithDeps registers additional plugins after the built-in ones
+	// and hands the caller the shared dependencies the application already owns,
+	// currently the illustration provider. The callback runs once, after the
+	// built-in set is registered; ExtraPlugins stays the zero-dependency form and
+	// both may be combined. Nil leaves ExtraPlugins unchanged.
+	ExtraPluginsWithDeps func(ExtraPluginDeps) []sdk.Plugin
 	// LiveScope, when non-nil, wraps the plugin manager with the explicit
 	// live-integration admission gate. Nil keeps the default product entry
 	// unchanged: every event reaches the policy and plugin layers as before.
@@ -97,10 +165,28 @@ func New(cfg config.Config) (*App, error) {
 }
 
 func NewWith(cfg config.Config, opts Options) (*App, error) {
+	// The control token may be injected by the environment so a container or a
+	// service manager can keep it out of the YAML file. It wins over the file
+	// value, and validation below sees the effective value.
+	if override := os.Getenv(config.ControlTokenEnv); override != "" {
+		cfg.Control.Token = override
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	logger, err := observability.NewLogger(cfg.Log.Level)
+	// The runtime log ring only exists when the control plane can actually be
+	// started for this assembly: a disabled control section, or the bench
+	// assembly with DisableBuiltinPlugins, must keep the original stderr-only
+	// logger with zero ring allocation and zero extra locking.
+	var logBuffer *observability.LogBuffer
+	var logger *slog.Logger
+	var err error
+	if cfg.Control.Enabled && !opts.DisableBuiltinPlugins {
+		logBuffer = observability.NewLogBuffer(observability.DefaultLogBufferCapacity)
+		logger, err = observability.NewBufferedLogger(cfg.Log.Level, logBuffer)
+	} else {
+		logger, err = observability.NewLogger(cfg.Log.Level)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create logger: %w", err)
 	}
@@ -250,7 +336,7 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 	// 实测的 ~30s 停滞不符。权限不足、目录不可写等损坏路径仍然立即报错。
 	openCtx, cancelOpen := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancelOpen()
-	store, err := openStorage(openCtx, cfg.Storage)
+	store, err := openStorage(openCtx, cfg.Storage, logger)
 	if err != nil {
 		renderer.Close()
 		return nil, fmt.Errorf("open plugin storage: %w", err)
@@ -308,14 +394,37 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 	if flushInterval == 0 {
 		flushInterval = defaultTriggerStatsFlushInterval
 	}
+	// One shared host sampler for the control plane and the generic plugin deps.
+	// It is primed synchronously so the first reader measures a real interval;
+	// no goroutine is started and Control.Enabled does not matter.
+	hostSampler := observability.NewHostSampler(time.Now)
+	hostSampler.Prime()
 	application := &App{
 		onebot: defaultClient, accounts: accounts, dispatcher: dispatcher, plugins: plugins, renderer: renderer,
 		store: store, settings: settings, configPath: opts.ConfigPath, statusAddr: statusAddr, startedAt: time.Now(),
-		triggerStats: triggerStats, logger: logger, triggerFlushInterval: flushInterval,
+		triggerStats: triggerStats, logger: logger, logBuffer: logBuffer, triggerFlushInterval: flushInterval,
+		hostSampler: hostSampler,
+		cfg:         cfg, controlFileStore: control.NewFileStore(opts.ConfigPath),
+		renderURL: cfg.Render.URL, probeClient: &http.Client{Timeout: 2 * time.Second},
+		builtinPluginsDisabled: opts.DisableBuiltinPlugins,
 	}
+	// The catalogue is assembled before any plugin registers so every successful
+	// registration can be recorded. It owns no plugin logic; it only remembers
+	// the instances the application already constructed, which is what makes a
+	// later enable possible after a disable.
+	application.controlCatalog = &controlPluginCatalog{
+		manager: plugins, instances: make(map[string]sdk.Plugin), known: make(map[string]pluginmanager.PluginInfo),
+	}
+	// logier.illustration is a shared service namespace, not an sdk.Plugin. It is
+	// registered explicitly so the console can edit its four settings layers
+	// without ever calling Load/Unload for it (ADR 0025).
+	application.controlCatalog.addSharedConfig(control.PluginInfo{
+		ID:          logier.IllustrationConfigID,
+		Description: "签到、运势、欢迎等卡片共用的本地图库、远程图源与头像配置（共享资源，无插件生命周期）",
+	}, logier.IllustrationConfigSchema())
 	// 在 Run 接收协议流量之前完成插件注册。
 	if !opts.DisableBuiltinDebug && cfg.Debug.Enabled {
-		if err := plugins.Register(builtin.NewDebugPlugin(cfg.Debug.Reply)); err != nil {
+		if err := application.registerPlugin(builtin.NewDebugPlugin(cfg.Debug.Reply)); err != nil {
 			renderer.Close()
 			_ = store.Close()
 			return nil, err
@@ -372,16 +481,21 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			},
 			Logger: logger,
 		})
+		application.illustration = illustration
 		if closer, ok := illustration.(interface{ Close() error }); ok {
 			application.illustrationStop = closer.Close
 		}
 		helpOptions.Illustration = illustration
+		helpPlugin := logier.NewHelp(helpOptions)
+		if renderer, ok := helpPlugin.(logier.HelpCardRenderer); ok {
+			application.helpCard = renderer
+		}
 		signOptions := logier.SignOptions{Illustration: illustration, Logger: logger}
 		if avatars, ok := illustration.(logier.AvatarProvider); ok {
 			signOptions.Avatar = avatars
 		}
 		for _, plugin := range []sdk.Plugin{
-			system.New(system.Options{Status: application.systemStatus, Help: autoHelp, Reload: application.reloadPluginSettings}),
+			system.New(system.Options{Status: application.systemStatus, Help: autoHelp, Reload: application.reloadPluginSettings, ControlLogin: application.controlLogin}),
 			logier.New(pokeOptions),
 			logier.NewFortune(logier.FortuneOptions{Illustration: illustration}),
 			logier.NewSign(signOptions),
@@ -391,7 +505,7 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			logier.NewHello(logier.HelloOptions{}),
 			logier.NewCPMaker(logier.CPMakerOptions{}),
 			logier.NewTarot(logier.TarotOptions{}),
-			logier.NewHelp(helpOptions),
+			helpPlugin,
 			logier.NewWelcome(logier.WelcomeOptions{}),
 			logier.NewExit(logier.ExitOptions{}),
 			// 土块表情合成：独立领域包，词库内嵌，远程生成走带缓存与并发上限的客户端。
@@ -414,6 +528,27 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 					return memes.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
 				},
 			}),
+			// 喵喵面板迁移切片：与 memes 的环境自举一致，只有操作者设置
+			// OTONASHI_MIAO_RESOURCE_ROOT（原 TRSS 运行时根，只读）才启用；
+			// 未设置时插件休眠，不改变既有指令与装配行为。
+			miaoprofile.New(miaoprofile.Options{
+				Logger: logger,
+				BackgroundImageWithOrigin: func(ctx context.Context, request miaoprofile.BackgroundImageRequest) miaoprofile.BackgroundImage {
+					picture, err := illustration.Illustration(ctx, logier.IllustrationRequest{
+						Kind: miaoprofile.PluginID, AccountID: request.AccountID, GroupID: request.GroupID,
+						UserID: request.UserID, Store: request.Store,
+					})
+					if err != nil || len(picture.Data) == 0 {
+						return miaoprofile.BackgroundImage{}
+					}
+					original, mime := picture.OriginalImage()
+					original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
+					if err != nil {
+						return miaoprofile.BackgroundImage{URI: picture.DataURI()}
+					}
+					return miaoprofile.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
+				},
+			}),
 			// The manager-owned arbitration capability is resolved per message,
 			// after every plugin has registered, so a configured literal cannot
 			// duplicate a registered command regardless of registration order.
@@ -421,8 +556,41 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			logier.NewCustomAPI(customAPIOptions),
 			// R插件 MVP sits after the established logier slices so a capability
 			// policy regression still points at the same first failing plugin.
-			rconsole.New(rconsole.Options{Logger: logger}),
-			deer.New(deer.Options{}),
+			rconsole.New(rconsole.Options{
+				Logger: logger,
+				BackgroundImageWithOrigin: func(ctx context.Context, request rconsole.BackgroundImageRequest) rconsole.BackgroundImage {
+					picture, err := illustration.Illustration(ctx, logier.IllustrationRequest{
+						Kind: "rconsole", AccountID: request.AccountID, GroupID: request.GroupID,
+						UserID: request.UserID, Store: request.Store,
+					})
+					if err != nil || len(picture.Data) == 0 {
+						return rconsole.BackgroundImage{}
+					}
+					original, mime := picture.OriginalImage()
+					original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
+					if err != nil {
+						return rconsole.BackgroundImage{URI: picture.DataURI()}
+					}
+					return rconsole.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
+				},
+			}),
+			deer.New(deer.Options{
+				BackgroundImageWithOrigin: func(ctx context.Context, request deer.BackgroundImageRequest) deer.BackgroundImage {
+					picture, err := illustration.Illustration(ctx, logier.IllustrationRequest{
+						Kind: deer.PluginID, AccountID: request.AccountID, GroupID: request.GroupID,
+						UserID: request.UserID, Store: request.Store,
+					})
+					if err != nil || len(picture.Data) == 0 {
+						return deer.BackgroundImage{}
+					}
+					original, mime := picture.OriginalImage()
+					original, mime, err = logier.IllustrationOriginalBytes(logier.Illustration{Data: original, MIME: mime})
+					if err != nil {
+						return deer.BackgroundImage{URI: picture.DataURI()}
+					}
+					return deer.BackgroundImage{URI: picture.DataURI(), Original: original, OriginalMIME: mime}
+				},
+			}),
 			webpage.New(webpage.Options{}),
 			webpage.NewGitHub(webpage.Options{}),
 			webpage.NewAuto(webpage.Options{}),
@@ -430,7 +598,10 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 			// storage capability and never writes plugin state of its own.
 			stats.New(stats.Options{Provider: statsProvider{app: application}}),
 		} {
-			if err := plugins.Register(plugin); err != nil {
+			if err := application.registerPlugin(plugin); err != nil {
+				if application.illustrationStop != nil {
+					_ = application.illustrationStop()
+				}
 				renderer.Close()
 				_ = store.Close()
 				return nil, err
@@ -438,10 +609,32 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 		}
 	}
 	for _, plugin := range opts.ExtraPlugins {
-		if err := plugins.Register(plugin); err != nil {
+		if err := application.registerPlugin(plugin); err != nil {
+			if application.illustrationStop != nil {
+				_ = application.illustrationStop()
+			}
 			renderer.Close()
 			_ = store.Close()
 			return nil, err
+		}
+	}
+	if opts.ExtraPluginsWithDeps != nil {
+		// The deps struct is built once, after the built-in branch, so the
+		// illustration provider is observed exactly as assembled. With
+		// DisableBuiltinPlugins the field stays nil.
+		for _, plugin := range opts.ExtraPluginsWithDeps(ExtraPluginDeps{
+			Illustration: application.illustration,
+			Status:       application.statusSnapshot,
+			Host:         func() observability.HostSnapshot { return *application.hostSampler.Snapshot() },
+		}) {
+			if err := application.registerPlugin(plugin); err != nil {
+				if application.illustrationStop != nil {
+					_ = application.illustrationStop()
+				}
+				renderer.Close()
+				_ = store.Close()
+				return nil, err
+			}
 		}
 	}
 	var handler event.Handler = plugins
@@ -456,7 +649,11 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 // config.Validate. One shared entry point means a value accepted as Redis can
 // never silently fall back to SQLite here (and vice versa), including values
 // with surrounding whitespace or mixed case.
-func openStorage(ctx context.Context, cfg config.Storage) (storage.Backend, error) {
+func openStorage(ctx context.Context, cfg config.Storage, loggers ...*slog.Logger) (storage.Backend, error) {
+	var logger *slog.Logger
+	if len(loggers) > 0 {
+		logger = loggers[0]
+	}
 	switch cfg.BackendKind() {
 	case "redis":
 		return storage.OpenRedis(ctx, storage.RedisOptions{
@@ -465,7 +662,9 @@ func openStorage(ctx context.Context, cfg config.Storage) (storage.Backend, erro
 			DialTimeout: cfg.Redis.DialTimeout, ReadTimeout: cfg.Redis.ReadTimeout, WriteTimeout: cfg.Redis.WriteTimeout,
 		})
 	case "sqlite":
-		return storage.Open(ctx, cfg.Path)
+		// 可选 logger 只用于存储层的分类告警（清理失败/慢耗时、读写失败类别），
+		// 不传时与历史行为完全一致。
+		return storage.OpenWithOptions(ctx, cfg.Path, storage.SQLiteOptions{Logger: logger})
 	default:
 		return nil, fmt.Errorf("storage.backend must be sqlite or redis")
 	}
@@ -521,13 +720,27 @@ func (a *App) flushTriggerStats(parent context.Context) error {
 	return a.triggerStats.Flush(ctx)
 }
 
-func safeRun(fn func() error) (err error) {
+func safeRun(fn func() error, loggers ...*slog.Logger) (err error) {
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			// 哨兵错误保持不变，调用方判断不受影响；panic 现场与堆栈只进日志。
+			logger := slog.Default()
+			if len(loggers) > 0 && loggers[0] != nil {
+				logger = loggers[0]
+			}
+			logger.Error("application runtime panicked",
+				"panic", fmt.Sprint(r),
+				"stack", string(debug.Stack()))
 			err = ErrRuntimePanicked
 		}
 	}()
 	return fn()
+}
+
+// safeRun 让阶段屏障把应用日志器带进 panic 现场；不传日志器的包级 safeRun
+// 回落 slog.Default()，两个入口返回同一个哨兵错误。
+func (a *App) safeRun(fn func() error) error {
+	return safeRun(fn, a.logger)
 }
 
 func (a *App) Run(ctx context.Context) error {
@@ -548,30 +761,48 @@ func (a *App) Run(ctx context.Context) error {
 		}()
 	}
 
-	if err := safeRun(func() error { return a.plugins.Start(runCtx) }); err != nil {
+	// Start plugins before the control plane: enable/disable calls require a
+	// running manager, and a half-started plugin set must not look editable.
+	// The control plane still starts before protocol traffic.
+	if err := a.safeRun(func() error { return a.plugins.Start(runCtx) }); err != nil {
 		return err
 	}
+	if err := a.startControlServer(); err != nil {
+		return fmt.Errorf("start control plane: %w", err)
+	}
+	controlStopped := false
+	defer func() {
+		// Panic/early-return fallback only; the normal path below records the
+		// close error in runErr instead of swallowing it here.
+		if !controlStopped {
+			_ = a.stopControlServer()
+		}
+	}()
 	stopTriggerFlush := a.startTriggerStatsFlush(runCtx, a.triggerFlushInterval)
-	runErr := safeRun(func() error { return a.accounts.Run(runCtx) })
+	runErr := a.safeRun(func() error { return a.accounts.Run(runCtx) })
 	// OneBot.Run returns only after the adapter stops accepting events (its
 	// context ended). The dependency order below is strict: drain the dispatcher
 	// before touching plugin lifecycle, then stop/unload plugins before Close
 	// releases Render and Storage. A timed-out phase must not consume the next
 	// phase's budget, or a slow handler would let Close race a live plugin.
 	cancel()
+	controlStopped = true
+	if closeErr := a.stopControlServer(); closeErr != nil {
+		runErr = errors.Join(runErr, fmt.Errorf("stop control plane: %w", closeErr))
+	}
 	stopTriggerFlush()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), pluginmanager.DefaultShutdownTimeout)
-	drainErr := safeRun(func() error { return a.dispatcher.WaitContext(drainCtx) })
+	drainErr := a.safeRun(func() error { return a.dispatcher.WaitContext(drainCtx) })
 	drainCancel()
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), pluginmanager.DefaultShutdownTimeout)
-	stopErr := safeRun(func() error { return a.plugins.Stop(stopCtx) })
+	stopErr := a.safeRun(func() error { return a.plugins.Stop(stopCtx) })
 	stopCancel()
 	// Final statistics flush: both barriers drained, so no handler can add more
 	// counts, and the store is still open. Storage is closed later by Close, so
 	// this is the last point where the increments can be merged safely.
 	var flushErr error
 	if drainErr == nil && stopErr == nil {
-		flushErr = safeRun(func() error { return a.flushTriggerStats(context.Background()) })
+		flushErr = a.safeRun(func() error { return a.flushTriggerStats(context.Background()) })
 		if flushErr != nil {
 			a.logger.Warn("trigger stats final flush failed", "error", flushErr)
 		}
@@ -622,6 +853,7 @@ func (a *App) statusSnapshot() observability.StatusSnapshot {
 			DeliveredTotal: a.dispatcher.DeliveredCount(),
 			DroppedTotal:   a.dispatcher.DroppedCount(),
 			QueueDepth:     a.dispatcher.QueueDepth(),
+			MessagesTotal:  a.dispatcher.MessagesCount(),
 		},
 		Render: observability.RenderStatus{
 			RequestsTotal:  renderStats.RequestsTotal,
@@ -683,6 +915,17 @@ func (a *App) systemStatus() system.RuntimeStatus {
 // closed under an execution that is still using them.
 func (a *App) Close() error {
 	a.closeOnce.Do(func() {
+		// Stop the control plane first: it is the only component that can start
+		// new plugin/config work from outside the event chain. Marking it closed
+		// also makes a late startControlServer close its fresh listener instead of
+		// leaving an orphan port behind. Stopping before the drain barriers is
+		// idempotent with Run's explicit stop order.
+		a.controlMu.Lock()
+		a.controlClosed = true
+		a.controlMu.Unlock()
+		if closeErr := a.stopControlServer(); closeErr != nil {
+			a.closeErr = errors.Join(a.closeErr, fmt.Errorf("stop control plane: %w", closeErr))
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*pluginmanager.DefaultShutdownTimeout)
 		defer cancel()
 		quiesced := true
@@ -736,6 +979,10 @@ func (a *App) Close() error {
 // replaces plugin settings only. Connection, policy and database settings
 // continue to require an application restart. Failed loads keep the old view.
 func (a *App) ReloadPluginSettings(path string) error {
+	// Serialize with control-plane saves: both paths read the file and publish a
+	// whole settings snapshot, so an interleaving could republish stale layers.
+	a.settingsMu.Lock()
+	defer a.settingsMu.Unlock()
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err

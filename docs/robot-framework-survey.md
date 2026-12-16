@@ -2,7 +2,7 @@
 
 - 调研日期：2026-11-13
 - 数据截止：2026-11-13；提交和发布时间统一按页面返回的 UTC 或原始时区记录
-- 本地基线：`d:\Toshikoshi_chan\Agent\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot`
+- 本地基线：`[workspace]\mysy2\mysy2\home\SERVER2\TRSS_AllBot`
 - 调研方式：实际联网打开官方仓库、提交/发布页、GitHub 搜索/API、官方文档、npm/PyPI 元数据与插件注册表；本地仅作对照
 - 执行边界：未修改 `mysy2`，未安装依赖，未构建或启动机器人，未执行 Git 写操作
 
@@ -70,13 +70,13 @@
 | `Liteyuki` | 只有启动脚本 | 同上 |
 | `Amiya`、`Sagiri`、`Yunzai`、`go-cqhttp`、`Lagrange`、`Mirai` | 均只见到启动脚本；无 Git 元数据 | 版本与源码状态未查证 |
 
-本地证据：[ZeroBot/zbp.sh](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/ZeroBot/zbp.sh)、[Miao-Yunzai.sh](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/Miao-Yunzai/Miao-Yunzai.sh)、[LittlePaimon.sh](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/LittlePaimon/LittlePaimon.sh)。<a id="local-1"></a>
+本地证据：[ZeroBot/zbp.sh](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/ZeroBot/zbp.sh)、[Miao-Yunzai.sh](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/Miao-Yunzai/Miao-Yunzai.sh)、[LittlePaimon.sh](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/LittlePaimon/LittlePaimon.sh)。<a id="local-1"></a>
 
 **重要边界**：本地脚本存在不代表对应框架源码已经下载，也不代表版本与线上相同。后续框架判断均使用线上官方仓库，而不是这些脚本。
 
 ### 2.2 Yunzai 插件加载基线
 
-本地 [loader.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L45-L73) 先寻找 `plugins/<name>/index.js`，否则加载目录顶层 `.js`。按这一规则只读盘点：
+本地 [loader.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/loader.js#L45-L73) 先寻找 `plugins/<name>/index.js`，否则加载目录顶层 `.js`。按这一规则只读盘点：
 
 - 目录总数：**38**。
 - 有 `index.js`：**32**。
@@ -92,12 +92,12 @@
 
 | 能力 | 本地证据 | 迁移含义 |
 |---|---|---|
-| 多协议 | [OneBotv11.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js) 与 [Milky.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/Milky.js) 均实际存在；后者含 WS、Webhook、重连逻辑 | 新核心若只支持旧 OneBot v11，会出现协议回退 |
-| 游戏查询 | [StarRail-plugin README](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/StarRail-plugin/README.md#L16-L27) 明确角色面板、体力与米游社功能；[waves-plugin README](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/waves-plugin/README.md#L5-L10) 明确鸣潮玩家、日常、数据坞、抽卡查询 | 通用“游戏查询”插件不能替代这些数据契约和登录态 |
-| Minecraft 互通 | [mc-plugin README](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/mc-plugin/README.md#L44-L57) 明确服务器消息、指令、图片和多服务器 WS | 与普通 MC 状态查询不是同一功能 |
+| 多协议 | [OneBotv11.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/OneBotv11.js) 与 [Milky.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/adapter/Milky.js) 均实际存在；后者含 WS、Webhook、重连逻辑 | 新核心若只支持旧 OneBot v11，会出现协议回退 |
+| 游戏查询 | [StarRail-plugin README](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/StarRail-plugin/README.md#L16-L27) 明确角色面板、体力与米游社功能；[waves-plugin README](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/waves-plugin/README.md#L5-L10) 明确鸣潮玩家、日常、数据坞、抽卡查询 | 通用“游戏查询”插件不能替代这些数据契约和登录态 |
+| Minecraft 互通 | [mc-plugin README](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/mc-plugin/README.md#L44-L57) 明确服务器消息、指令、图片和多服务器 WS | 与普通 MC 状态查询不是同一功能 |
 | AI Agent | `agent-plugin/package.json` 写明支持对话、Agent 模式和调用 Yunzai 插件 | 普通 AI 聊天插件不能替代“调用现有插件”的耦合能力 |
-| AI 绘图与多模型 | [nai-plugin README](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/nai-plugin/README.md#L5-L10) 明确 NovelAI 绘图；[y-tian-plugin README](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/y-tian-plugin/README.md#L49-L66) 声明多模型与娱乐集成 | 需分别核后端 API、账号、配额和内容审核，不是单一“AI”复选框 |
-| 发言统计与卡片 | [Speech-statistics-plugin README](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/Speech-statistics-plugin/README.md#L13-L28) 明确多维排行、图片和数据管理 | ZBP `chatcount` 只能算部分功能重合，不能直接视为等价替换 |
+| AI 绘图与多模型 | [nai-plugin README](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/nai-plugin/README.md#L5-L10) 明确 NovelAI 绘图；[y-tian-plugin README](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/y-tian-plugin/README.md#L49-L66) 声明多模型与娱乐集成 | 需分别核后端 API、账号、配额和内容审核，不是单一“AI”复选框 |
+| 发言统计与卡片 | [Speech-statistics-plugin README](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/plugins/Speech-statistics-plugin/README.md#L13-L28) 明确多维排行、图片和数据管理 | ZBP `chatcount` 只能算部分功能重合，不能直接视为等价替换 |
 | 签到 | `yunzai-plugin-deer-pipe/package.json` 明示签到用途 | 其他签到插件是否等价仍需检查命令和数据 |
 
 <a id="local-3"></a>
@@ -105,7 +105,7 @@
 ### 2.4 当前渲染与版本
 
 - 本地 `package.json` 为 `trss-yunzai@3.1.3`，依赖 `puppeteer`；线上默认分支还列出 `shotium`。[L4](#local-4) [cite:38](#cite-38)
-- [runtime.js](file:///d:/Toshikoshi_chan/Agent/音无/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/runtime.js#L189-L248) 从插件 `resources` 读取 HTML 模板并调用 `puppeteer.screenshot`，说明模板渲染与框架运行时直接耦合。<a id="local-4"></a>
+- [runtime.js](file:///[workspace]/mysy2/mysy2/home/SERVER2/TRSS_AllBot/TRSS-Yunzai/lib/plugins/runtime.js#L189-L248) 从插件 `resources` 读取 HTML 模板并调用 `puppeteer.screenshot`，说明模板渲染与框架运行时直接耦合。<a id="local-4"></a>
 - 线上 TRSS 最近提交为 2026-11-01，本地 HEAD 为 2026-07-02；因此本地行为基线与线上最新版不能混称。[cite:36](#cite-36)
 
 ---

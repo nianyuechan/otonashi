@@ -15,13 +15,18 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/app"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 )
 
 // TestNoticeRoundTripThroughFakeOneBot proves the real OneBot adapter path:
 // group-increase notices query a standard member object only when the event
-// carries no identity-consistent name, sends At+text with no image; the 30s
-// group cooldown suppresses the second welcome; group-decrease uses the optional
-// member card_old and sends text only, without querying the departed member.
+// carries no identity-consistent name. Production welcomes are At+avatar+text;
+// this end-to-end case sets avatar_enabled=false so it stays offline and pins
+// the At+text degradation, while welcome_avatar_test.go covers the image form.
+// The 30s group cooldown suppresses the second welcome; group-decrease uses the
+// optional member card_old and sends text only, without querying the departed
+// member.
 func TestNoticeRoundTripThroughFakeOneBot(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -91,9 +96,15 @@ func TestNoticeRoundTripThroughFakeOneBot(t *testing.T) {
 	defer onebot.Close()
 
 	cfg := config.Default()
-	cfg.Storage.Path = filepath.Join(t.TempDir(), "notice.sqlite")
+	cfg.Storage.Path = filepath.Join(tempStoreDir(t), "notice.sqlite")
 	cfg.OneBot.URL = "ws" + strings.TrimPrefix(onebot.URL, "http")
 	cfg.OneBot.AccessToken = "logier-notice-e2e"
+	// Keep the whole round trip offline: the production default would otherwise
+	// download the real qlogo avatar for the newcomer.
+	cfg.Plugins.Settings = map[string]pluginconfig.Layers{
+		logier.WelcomePluginID: {Defaults: map[string]any{"avatar_enabled": false}},
+	}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatal(err)

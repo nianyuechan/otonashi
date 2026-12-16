@@ -3,6 +3,7 @@ package logier
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -216,7 +217,7 @@ func TestFortuneConcurrentFirstDrawAcrossGroups(t *testing.T) {
 		"今日运势已测算":      1,
 		"今日已测算，签文保持不变": 1,
 	})
-	record, err := p.loadRecord(context.Background(), store, fortuneKey(10, 20))
+	record, _, err := p.loadRecord(context.Background(), store, fortuneKey(10, 20))
 	if err != nil || record.Date != "2026-11-16" || record.Redrawn {
 		t.Fatalf("stored first-draw record = %+v, err = %v", record, err)
 	}
@@ -227,7 +228,11 @@ func TestFortuneConcurrentRedrawAcrossGroups(t *testing.T) {
 	store := newFortuneConcurrentStore()
 	p := newConcurrentFortunePlugin()
 	key := fortuneKey(10, 20)
-	if err := p.saveRecord(context.Background(), store, key, fortuneRecord{Date: "2026-11-16", Index: 0}); err != nil {
+	seed, err := json.Marshal(fortuneRecord{Date: "2026-11-16", Index: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set(context.Background(), key, seed, 0); err != nil {
 		t.Fatal(err)
 	}
 	calls := []fortuneConcurrentCall{
@@ -239,7 +244,7 @@ func TestFortuneConcurrentRedrawAcrossGroups(t *testing.T) {
 		fortuneRedrawnStatus:   1,
 		fortuneExhaustedStatus: 1,
 	})
-	record, err := p.loadRecord(context.Background(), store, key)
+	record, _, err := p.loadRecord(context.Background(), store, key)
 	if err != nil || !record.Redrawn || record.Index != 1 {
 		t.Fatalf("stored redraw record = %+v, err = %v", record, err)
 	}
@@ -271,7 +276,7 @@ func TestFortuneConcurrentAccountsStayIsolated(t *testing.T) {
 	runFortuneConcurrentCalls(t, p, calls)
 	assertFortuneStatuses(t, calls, map[string]int{"今日运势已测算": 2})
 	for _, accountID := range []int64{10, 11} {
-		record, err := p.loadRecord(context.Background(), store, fortuneKey(accountID, 20))
+		record, _, err := p.loadRecord(context.Background(), store, fortuneKey(accountID, 20))
 		if err != nil || record.Date != "2026-11-16" {
 			t.Fatalf("account %d record = %+v, err = %v", accountID, record, err)
 		}

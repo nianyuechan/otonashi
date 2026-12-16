@@ -45,7 +45,7 @@ func TestCustomAPIReservationThroughOrdinaryAssembly(t *testing.T) {
 	cat := readEmojiLibraryTestFile(t, root, "images/cat.png")
 
 	harness := newFakeOneBotHarness(t, ctx)
-	storagePath := filepath.ToSlash(filepath.Join(t.TempDir(), "customapi-reserved.sqlite"))
+	storagePath := filepath.ToSlash(filepath.Join(tempStoreDir(t), "customapi-reserved.sqlite"))
 	configPath := filepath.Join(t.TempDir(), "customapi-reserved.yaml")
 	document := fmt.Sprintf(`onebot:
   url: %q
@@ -108,6 +108,7 @@ plugins:
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatalf("app.New() rejected the reserved-command config: %v", err)

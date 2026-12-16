@@ -21,6 +21,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/system"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/yenai"
 )
 
 // Closed profile registry. The manifest can only choose one of these fixed
@@ -37,6 +38,7 @@ const (
 	ProfileSystem     = "b1.system"
 	ProfilePoke       = "b1.poke"
 	ProfileProduct    = "b1.product"
+	ProfileYenai      = "b1.yenai"
 )
 
 // Result statuses. Only PASS counts as success; NOT_RUN and ERROR never do.
@@ -212,12 +214,18 @@ func newCaseHarness(parent context.Context, fixture Case) (*caseHarness, error) 
 		return nil, fmt.Errorf("unsupported transport %q", fixture.Transport)
 	}
 
-	manager := plugin.NewWithOptions(sender, logger, plugin.Options{
+	options := plugin.Options{
 		Policy: buildPolicy(fixture.Setup.Policy),
 		Now:    func() time.Time { return fixedNow },
 		Stores: recording,
 		Config: registry,
-	})
+	}
+	// Only cases that declare a reviewed get_msg table get a query backend;
+	// every existing case keeps Querier == nil and its exact old semantics.
+	if len(fixture.Setup.Messages) > 0 {
+		options.Querier = newContractQuerier(fixture.Setup.Messages)
+	}
+	manager := plugin.NewWithOptions(sender, logger, options)
 	harness.manager = manager
 	plugins, err := buildPlugins(fixture, harness.trace)
 	if err != nil {
@@ -401,6 +409,19 @@ func buildPlugins(fixture Case, trace *traceRecorder) ([]sdk.Plugin, error) {
 		return []sdk.Plugin{buildPokePlugin(fixture)}, nil
 	case ProfileProduct:
 		return []sdk.Plugin{system.New(system.Options{Status: fixedStatus}), buildPokePlugin(fixture)}, nil
+	case ProfileYenai:
+		// system stays mounted so the quoted #撤回 cases can prove that yenai
+		// yields to builtin.system.recall for masters instead of claiming the
+		// text itself. UTC plus a fixed clock keeps notice texts independent of
+		// the machine's time zone (ADR 0026 §3). No render backend: every card
+		// path degrades to its text fallback.
+		return []sdk.Plugin{
+			system.New(system.Options{Status: fixedStatus}),
+			yenai.NewAssistantWithOptions(yenai.AssistantOptions{
+				Now:      func() time.Time { return fixedNow },
+				Location: time.UTC,
+			}),
+		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported profile %q", fixture.Profile)
 	}

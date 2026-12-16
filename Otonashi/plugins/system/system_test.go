@@ -264,6 +264,94 @@ func TestStatusPatternsAreExactCommands(t *testing.T) {
 	}
 }
 
+func TestControlLoginIsPrivateMasterOnlyAndGroupSafe(t *testing.T) {
+	calls := 0
+	link := "http://127.0.0.1:6060/?code=fresh-once"
+	sender := &captureSender{}
+	manager := newSystemManagerWithOptions(t, sender, system.Options{
+		Status: fixedStatus,
+		ControlLogin: func(context.Context) (string, time.Duration, error) {
+			calls++
+			return link, 3 * time.Minute, nil
+		},
+	})
+
+	// A non-master gets no reply and never reaches the issuing callback.
+	if err := manager.HandleEvent(context.Background(), privateMessage(30, 200, text("#音无登录"))); err != nil {
+		t.Fatal(err)
+	}
+	if outgoing, _ := sender.snapshot(); len(outgoing) != 0 || calls != 0 {
+		t.Fatalf("non-master login calls=%d outgoing=%+v", calls, outgoing)
+	}
+
+	// A group master receives only the private-chat hint, never the URL/code.
+	if err := manager.HandleEvent(context.Background(), groupMessage(20, 100, 201, text("#控制台登录"))); err != nil {
+		t.Fatal(err)
+	}
+	outgoing, _ := sender.snapshot()
+	if calls != 0 || len(outgoing) != 1 {
+		t.Fatalf("group login calls=%d outgoing=%+v", calls, outgoing)
+	}
+	hint := outgoingText(outgoing[0])
+	if hint != "为保护登录安全，请私聊我发送「#音无登录」获取一次性直达链接。" {
+		t.Fatalf("group hint = %q", hint)
+	}
+	if strings.Contains(hint, "http") || strings.Contains(hint, "code=") {
+		t.Fatalf("group hint leaked a login URL: %q", hint)
+	}
+
+	// The master's private command receives the loopback URL and lifetime note.
+	if err := manager.HandleEvent(context.Background(), privateMessage(20, 202, text("#音无登录"))); err != nil {
+		t.Fatal(err)
+	}
+	outgoing, _ = sender.snapshot()
+	if calls != 1 || len(outgoing) != 2 {
+		t.Fatalf("private login calls=%d outgoing=%+v", calls, outgoing)
+	}
+	reply := outgoingText(outgoing[1])
+	if !strings.Contains(reply, link) {
+		t.Fatalf("private login missing link: %q", reply)
+	}
+	for _, want := range []string{"3 分钟内单次有效", "仅限本机浏览器打开", "手动输入 control.token"} {
+		if !strings.Contains(reply, want) {
+			t.Fatalf("private login missing %q: %q", want, reply)
+		}
+	}
+	if outgoing[1].MessageType != "private" || outgoing[1].UserID != 20 {
+		t.Fatalf("private login target = %+v", outgoing[1])
+	}
+}
+
+func TestControlLoginUnavailableIsReadable(t *testing.T) {
+	sender := &captureSender{}
+	manager := newSystemManagerWithOptions(t, sender, system.Options{Status: fixedStatus})
+	err := manager.HandleEvent(context.Background(), privateMessage(20, 210, text("#音无登录")))
+	if err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("missing callback error = %v", err)
+	}
+	outgoing, _ := sender.snapshot()
+	if len(outgoing) != 1 || !strings.Contains(outgoingText(outgoing[0]), "控制面未启用") {
+		t.Fatalf("missing callback reply = %+v", outgoing)
+	}
+
+	calls := 0
+	sender = &captureSender{}
+	manager = newSystemManagerWithOptions(t, sender, system.Options{
+		Status: fixedStatus,
+		ControlLogin: func(context.Context) (string, time.Duration, error) {
+			calls++
+			return "", 0, errors.New("control plane is not running")
+		},
+	})
+	if err := manager.HandleEvent(context.Background(), privateMessage(20, 211, text("#控制面登录"))); err == nil {
+		t.Fatal("callback failure did not surface")
+	}
+	outgoing, _ = sender.snapshot()
+	if calls != 1 || len(outgoing) != 1 || !strings.Contains(outgoingText(outgoing[0]), "控制面未启用或服务未运行") {
+		t.Fatalf("callback failure calls=%d outgoing=%+v", calls, outgoing)
+	}
+}
+
 type staticHelp struct {
 	groups []system.HelpPlugin
 	seen   []string

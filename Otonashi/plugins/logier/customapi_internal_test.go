@@ -87,7 +87,9 @@ func TestCustomAPIExactLiteralMatching(t *testing.T) {
 		return result == sdk.Stop
 	}
 
-	for _, text := range []string{"#今日猫图", "看看小狗", "a.b", "A+B"} {
+	// Leading/trailing whitespace is normalised before matching (a tapped
+	// @mention leaves one), so the padded forms are positive cases now.
+	for _, text := range []string{"#今日猫图", "看看小狗", "a.b", "A+B", "#今日猫图 ", " #今日猫图", "#今日猫图\n"} {
 		if !hit(text) {
 			t.Fatalf("configured literal %q did not match", text)
 		}
@@ -95,8 +97,8 @@ func TestCustomAPIExactLiteralMatching(t *testing.T) {
 	// Case, prefixes, suffixes, extra body and regex interpretation must all
 	// miss: a.b is not "axb", A+B is not a repetition of A.
 	for _, text := range []string{
-		"#今日猫图 ", " #今日猫图", "请发#今日猫图", "#今日猫图吧", "看看小狗！",
-		"看看小狗 谢谢", "axb", "aXb", "AAB", "a.bc", "", "#今日猫图\n",
+		"请发#今日猫图", "#今日猫图吧", "看看小狗！",
+		"看看小狗 谢谢", "axb", "aXb", "AAB", "a.bc", "",
 	} {
 		if hit(text) {
 			t.Fatalf("near miss %q matched a configured literal", text)

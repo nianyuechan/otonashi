@@ -259,7 +259,7 @@ func TestSuanGuaConcurrentFirstDrawConsumesOneDraw(t *testing.T) {
 	if draws != 1 {
 		t.Fatalf("random calls = %d, want exactly one", draws)
 	}
-	record, found, err := p.loadRecord(context.Background(), store, suanGuaKey(10, 20))
+	record, _, found, err := p.loadRecord(context.Background(), store, suanGuaKey(10, 20))
 	if err != nil || !found || record.Date != "2026-11-16" || record.Redrawn || record.Index != 0 {
 		t.Fatalf("stored record = %+v, found = %v, err = %v", record, found, err)
 	}
@@ -292,7 +292,7 @@ func TestSuanGuaConcurrentRedrawConsumesOneBudget(t *testing.T) {
 	if draws != 1 {
 		t.Fatalf("random calls = %d, want exactly one budgeted redraw", draws)
 	}
-	record, found, err := p.loadRecord(context.Background(), store, suanGuaKey(10, 20))
+	record, _, found, err := p.loadRecord(context.Background(), store, suanGuaKey(10, 20))
 	if err != nil || !found || !record.Redrawn || record.Index != 1 {
 		t.Fatalf("stored redraw record = %+v, found = %v, err = %v", record, found, err)
 	}
@@ -310,7 +310,7 @@ func TestSuanGuaConcurrentAccountsStayIsolated(t *testing.T) {
 	runSuanGuaConcurrentCalls(t, p, concurrent)
 	assertSuanGuaStatuses(t, concurrent, map[string]int{suanGuaFirstStatus: 2})
 	for _, accountID := range []int64{10, 11} {
-		record, found, err := p.loadRecord(context.Background(), store, suanGuaKey(accountID, 20))
+		record, _, found, err := p.loadRecord(context.Background(), store, suanGuaKey(accountID, 20))
 		if err != nil || !found || record.Date != "2026-11-16" {
 			t.Fatalf("account %d record = %+v, found = %v, err = %v", accountID, record, found, err)
 		}

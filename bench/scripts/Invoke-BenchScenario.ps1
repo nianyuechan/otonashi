@@ -36,7 +36,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $envRoot = Split-Path -Parent $PSScriptRoot                         # bench/（位于 音无/音无 下）
 $envDir = Join-Path $envRoot 'env'
-$workspaceParent = Split-Path -Parent (Split-Path -Parent $envRoot) # G:\ALL WORK\音无（Go 工具链所在层）
+$workspaceParent = Split-Path -Parent (Split-Path -Parent $envRoot) # 工作区根（Go 工具链所在层）
 $goExe = Join-Path $workspaceParent 'tools\go\bin\go.exe'
 $benchExe = Join-Path $envDir 'onebot-bench.exe'
 if (-not $OutFile) {
@@ -57,7 +57,7 @@ $srcNewest = Get-ChildItem -Recurse -File (Join-Path $envRoot 'internal\loadgen'
     Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 if (-not (Test-Path $benchExe) -or ($srcNewest -and $srcNewest.LastWriteTimeUtc -gt $exeTime)) {
     Write-Host '构建 onebot-bench...'
-    $goEnv = @{ GOPATH = 'G:\ALL WORK\音无\gopath'; GOCACHE = 'G:\ALL WORK\音无\gocache'; GOTMPDIR = 'G:\ALL WORK\音无\gotmp'; TEMP = 'G:\ALL WORK\音无\gotmp'; TMP = 'G:\ALL WORK\音无\gotmp'; GOMODCACHE = 'G:\ALL WORK\音无\gopath\pkg\mod'; GOPROXY = 'https://goproxy.cn,direct'; GOSUMDB = 'off' }
+    $goEnv = @{ GOPATH = (Join-Path $workspaceParent 'gopath'); GOCACHE = (Join-Path $workspaceParent 'gocache'); GOTMPDIR = (Join-Path $workspaceParent 'gotmp'); TEMP = (Join-Path $workspaceParent 'gotmp'); TMP = (Join-Path $workspaceParent 'gotmp'); GOMODCACHE = (Join-Path $workspaceParent 'gopath\pkg\mod'); GOPROXY = 'https://goproxy.cn,direct'; GOSUMDB = 'off' }
     $saved = @{}
     foreach ($k in $goEnv.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $goEnv[$k], 'Process') }
     try {
@@ -177,7 +177,7 @@ try {
         Write-Host "bot 日志: $botLog / $botErr"
     }
 
-    # 负载器参数。-out 使用相对路径：绝对路径含空格（G:\ALL WORK\...），
+    # 负载器参数。-out 使用相对路径：绝对路径可能含空格，
     # Start-Process 拼接后会截断后续 flag 解析。
     $benchOutRelative = 'results\' + (Split-Path -Leaf $OutFile)
     $benchArgs = @('-workload', $Workload, '-scenario', $Scenario, '-pid', $botProc.Id, '-out', $benchOutRelative, '-message-type', $MessageType, '-group-count', $GroupCount, '-user-count', $UserCount)

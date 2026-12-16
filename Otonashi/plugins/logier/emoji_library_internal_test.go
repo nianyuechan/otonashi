@@ -299,7 +299,7 @@ func TestEmojiLibraryRejectsPaths(t *testing.T) {
 
 func TestEmojiLibraryRejectsBudgets(t *testing.T) {
 	t.Run("manifest over one MiB", func(t *testing.T) {
-		root := t.TempDir()
+		root := emojiTempDir(t)
 		writeEmojiLibraryManifest(t, root, strings.Repeat("x", emojiLibraryMaxManifestBytes+1))
 		_, err := LoadEmojiLibrary(EmojiLibraryOptions{Root: root})
 		if !errors.Is(err, ErrEmojiLibraryInvalid) || !strings.Contains(err.Error(), "outside (0, 1048576]") {
@@ -308,7 +308,7 @@ func TestEmojiLibraryRejectsBudgets(t *testing.T) {
 	})
 
 	t.Run("more than 256 unique files", func(t *testing.T) {
-		root := t.TempDir()
+		root := emojiTempDir(t)
 		// 129 + 129 = 258 unique names spread over two categories: the global
 		// unique-file budget, not a single category's list, must reject it.
 		first := make([]string, 0, 129)
@@ -326,7 +326,7 @@ func TestEmojiLibraryRejectsBudgets(t *testing.T) {
 	})
 
 	t.Run("single file over 8 MiB", func(t *testing.T) {
-		root := t.TempDir()
+		root := emojiTempDir(t)
 		writeEmojiLibraryTruncatedFile(t, root, "images/big.png", emojiImageMaxBytes+1)
 		writeEmojiLibraryManifest(t, root, `{"version":1,"categories":{"a":["images/big.png"]}}`)
 		_, err := LoadEmojiLibrary(EmojiLibraryOptions{Root: root})
@@ -336,7 +336,7 @@ func TestEmojiLibraryRejectsBudgets(t *testing.T) {
 	})
 
 	t.Run("snapshot over 64 MiB", func(t *testing.T) {
-		root := t.TempDir()
+		root := emojiTempDir(t)
 		const each = 7*1024*1024 + 512*1024 // 7.5 MiB, nine files = 67.5 MiB
 		files := make([]string, 0, 9)
 		for index := 0; index < 9; index++ {
@@ -355,7 +355,7 @@ func TestEmojiLibraryRejectsBudgets(t *testing.T) {
 	// an application can load several snapshots without overrunning the
 	// aggregate. The failing file names the point the budget was reached.
 	t.Run("narrowed remaining budget", func(t *testing.T) {
-		root := t.TempDir()
+		root := emojiTempDir(t)
 		first := emojiLibraryPNG(t, 4, 4, color.RGBA{R: 200, A: 255})
 		second := emojiLibraryPNG(t, 8, 8, color.RGBA{G: 200, A: 255})
 		writeEmojiLibraryFile(t, root, "images/a.png", first)

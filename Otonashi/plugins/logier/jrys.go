@@ -65,7 +65,13 @@ const (
 	fortuneUnavailableText = "运势记录暂时不可用，请稍后重试。"
 	fortuneRedrawnStatus   = "异象骤生，运势已改"
 	fortuneExhaustedStatus = "今日已悔过签，签文保持不变"
+
+	// fortuneCASAttempts bounds the compare-and-swap retries; a lost swap is a
+	// normal race, the bound only prevents a livelock on a hammered key.
+	fortuneCASAttempts = 16
 )
+
+var errFortuneConflict = errors.New("logier.jrys: record update conflict")
 
 // FortuneOptions injects the two non-deterministic edges of the fortune
 // plugin. Zero values use time.Now and the concurrency-safe math/rand global
@@ -268,88 +274,100 @@ func fortuneIllustration(ctx context.Context, provider IllustrationProvider, c *
 
 // apply protects the complete read-check-draw-save transition. It returns all
 // card data before the caller renders or sends, keeping those slow operations
-// outside the per-user lock.
+// outside the per-user lock. The write is a compare-and-swap on the raw value
+// read in the same attempt, so two processes can never overwrite each other;
+// a lost swap re-reads and re-decides instead of clobbering (AGENTS.md §2).
 func (p *fortunePlugin) apply(ctx context.Context, c *sdk.Context, key string, redraw bool) (fortuneCardData, error) {
 	unlock := p.locks.lock(key)
 	defer unlock()
 
 	today := p.now().Format(fortuneDateLayout)
-	record, err := p.loadRecord(ctx, c.Store, key)
-	if err != nil {
-		return fortuneCardData{}, err
-	}
-	hasToday := record.Date == today
+	for attempt := 0; attempt < fortuneCASAttempts; attempt++ {
+		record, raw, err := p.loadRecord(ctx, c.Store, key)
+		if err != nil {
+			return fortuneCardData{}, err
+		}
+		hasToday := record.Date == today
 
-	status := ""
-	switch {
-	case redraw && hasToday && record.Redrawn:
-		// The redraw budget is one per day: keep the current sign untouched.
-		status = fortuneExhaustedStatus
-	case redraw && hasToday:
-		record.Index = p.pick(record.Index)
-		record.Redrawn = true
-		status = fortuneRedrawnStatus
-		if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
-			return fortuneCardData{}, err
+		status := ""
+		next := record
+		write := false
+		switch {
+		case redraw && hasToday && record.Redrawn:
+			// The redraw budget is one per day: keep the current sign untouched.
+			status = fortuneExhaustedStatus
+		case redraw && hasToday:
+			next.Index = p.pick(record.Index)
+			next.Redrawn = true
+			status = fortuneRedrawnStatus
+			write = true
+		case redraw:
+			next = fortuneRecord{Date: today, Index: p.pick(-1)}
+			status = "今日首签已测算"
+			write = true
+		case hasToday:
+			status = "今日已测算，签文保持不变"
+		default:
+			next = fortuneRecord{Date: today, Index: p.pick(-1)}
+			status = "今日运势已测算"
+			write = true
 		}
-	case redraw:
-		record = fortuneRecord{Date: today, Index: p.pick(-1)}
-		status = "今日首签已测算"
-		if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
-			return fortuneCardData{}, err
+		if write {
+			encoded, err := json.Marshal(next)
+			if err != nil {
+				return fortuneCardData{}, err
+			}
+			swapped, err := c.Store.CompareAndSwap(ctx, key, raw, encoded, 0)
+			if err != nil {
+				return fortuneCardData{}, err
+			}
+			if !swapped {
+				// Re-read: another writer may have stored today's record; the next
+				// iteration reuses it, including its redraw budget.
+				continue
+			}
+			record = next
 		}
-	case hasToday:
-		status = "今日已测算，签文保持不变"
-	default:
-		record = fortuneRecord{Date: today, Index: p.pick(-1)}
-		status = "今日运势已测算"
-		if err := p.saveRecord(ctx, c.Store, key, record); err != nil {
-			return fortuneCardData{}, err
-		}
-	}
 
-	sign := p.signAt(record.Index)
-	return fortuneCardData{
-		Name:        fortuneName(c.Event),
-		Date:        today,
-		Status:      status,
-		Level:       sign.Level,
-		Stars:       starBar(sign.Stars),
-		Good:        sign.Good,
-		Bad:         sign.Bad,
-		Verse:       sign.Verse,
-		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMysticDark),
-		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMysticDark)),
-		Corners:     template.HTML(pluginkit.JournalCornersHTML()),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
-	}, nil
+		sign := p.signAt(record.Index)
+		return fortuneCardData{
+			Name:        fortuneName(c.Event),
+			Date:        today,
+			Status:      status,
+			Level:       sign.Level,
+			Stars:       starBar(sign.Stars),
+			Good:        sign.Good,
+			Bad:         sign.Bad,
+			Verse:       sign.Verse,
+			ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMysticDark),
+			DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMysticDark)),
+			Corners:     template.HTML(pluginkit.JournalCornersHTML()),
+			BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+		}, nil
+	}
+	return fortuneCardData{}, errFortuneConflict
 }
 
-// loadRecord returns (record, nil) when a record exists and (zero, nil) when
-// the key is absent. Any other storage failure is reported separately so the
+// loadRecord returns the decoded record plus the raw bytes read from the store.
+// The raw value is what a compare-and-swap must expect: nil when the key is
+// absent ("must be absent"), the exact bytes when a record exists — including a
+// corrupt one, which is treated as absent by the caller but still occupies the
+// key (AGENTS.md §2). Any other storage failure is reported separately so the
 // caller can answer with the friendly storage message.
-func (p *fortunePlugin) loadRecord(ctx context.Context, store sdk.KVStore, key string) (fortuneRecord, error) {
+func (p *fortunePlugin) loadRecord(ctx context.Context, store sdk.KVStore, key string) (fortuneRecord, []byte, error) {
 	raw, err := store.Get(ctx, key)
 	if errors.Is(err, sdk.ErrKeyNotFound) {
-		return fortuneRecord{}, nil
+		return fortuneRecord{}, nil, nil
 	}
 	if err != nil {
-		return fortuneRecord{}, err
+		return fortuneRecord{}, nil, err
 	}
 	var record fortuneRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
 		// A corrupt record is treated as absent: the next write replaces it.
-		return fortuneRecord{}, nil
+		return fortuneRecord{}, raw, nil
 	}
-	return record, nil
-}
-
-func (p *fortunePlugin) saveRecord(ctx context.Context, store sdk.KVStore, key string, record fortuneRecord) error {
-	raw, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return store.Set(ctx, key, raw, 0)
+	return record, raw, nil
 }
 
 // pick chooses a sign index, optionally avoiding exclude. The pool has more
@@ -418,7 +436,7 @@ func (p *fortunePlugin) replyCard(ctx context.Context, c *sdk.Context, data fort
 			return p.replyText(ctx, c, fortuneText(data, outcome.Text))
 		}
 		result, err := c.Reply(ctx, cardSegments(c.Event, segment)...)
-		if err == nil && result.MessageID > 0 {
+		if err == nil && result.MessageID != 0 {
 			storeCardOrigin(ctx, c, "fortune", result.MessageID, data.Poster)
 		}
 		return sdk.Stop, err

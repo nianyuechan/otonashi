@@ -467,14 +467,14 @@ func TestManagerPolicyFiltersSubjectsAndProvidesRuntime(t *testing.T) {
 	}
 	startManager(t, manager)
 	for _, userID := range []int64{1001, 1002, 1003} {
-		if err := manager.HandleEvent(context.Background(), &event.Event{PostType: "message", UserID: userID, MessageID: 9, SelfID: 2081344177}); err != nil {
+		if err := manager.HandleEvent(context.Background(), &event.Event{PostType: "message", UserID: userID, MessageID: 9, SelfID: 200001}); err != nil {
 			t.Fatalf("HandleEvent(%d) error = %v", userID, err)
 		}
 	}
 	if calls != 1 {
 		t.Fatalf("handler calls = %d, want 1", calls)
 	}
-	if runtime.AccountID != 2081344177 || runtime.UserID != 1001 || runtime.MessageID != 9 {
+	if runtime.AccountID != 200001 || runtime.UserID != 1001 || runtime.MessageID != 9 {
 		t.Fatalf("runtime context = %+v", runtime)
 	}
 }

@@ -2,8 +2,12 @@ package renderer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -229,12 +233,13 @@ func backgroundOverrideAction(omit bool) chromedp.Action[chromedp.Void] {
 }
 
 type chromedpPage struct {
-	ctx         context.Context
-	browserDone <-chan struct{}
-	target      *chromedp.Target
-	crashed     atomic.Bool
-	network     *networkTracker
-	egress      EgressPolicy
+	ctx           context.Context
+	browserDone   <-chan struct{}
+	target        *chromedp.Target
+	crashed       atomic.Bool
+	network       *networkTracker
+	egress        EgressPolicy
+	allowFileRoot atomic.Value
 }
 
 func (p *chromedpPage) Render(ctx context.Context, req api.Request) ([]byte, error) {
@@ -254,7 +259,7 @@ func (p *chromedpPage) Render(ctx context.Context, req api.Request) ([]byte, err
 	defer stageEnd("total", ctx, totalStart)
 
 	contentStart := stageStart(ctx)
-	err := chromedp.Do(renderCtx,
+	actions := []chromedp.Action[chromedp.Void]{
 		// Always set the override: an explicit alpha=0 requests transparency,
 		// while an empty payload clears it before this page is reused.
 		backgroundOverrideAction(req.Options.OmitBackground),
@@ -264,19 +269,31 @@ func (p *chromedpPage) Render(ctx context.Context, req api.Request) ([]byte, err
 			DeviceScaleFactor: req.Options.DeviceScaleFactor,
 			Mobile:            false,
 		}),
-		chromedp.Navigate("about:blank"),
-		chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
-			frameTree, err := cdp.Call(ctx, target, cdpage.GetFrameTree, cdp.Empty{})
-			if err != nil {
+	}
+	if req.FilePath != "" {
+		// file_path renders the exact static document through file://, matching
+		// the original TRSS Puppeteer pipeline instead of setContent. Subresources
+		// are only allowed inside the same allowlisted root.
+		p.allowFileRoot.Store(req.FileRoot)
+		defer p.allowFileRoot.Store("")
+		actions = append(actions, chromedp.Navigate(fileURLFromPath(req.FilePath)))
+	} else {
+		actions = append(actions,
+			chromedp.Navigate("about:blank"),
+			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				frameTree, err := cdp.Call(ctx, target, cdpage.GetFrameTree, cdp.Empty{})
+				if err != nil {
+					return err
+				}
+				_, err = cdp.Call(ctx, target, cdpage.SetDocumentContent, cdpage.SetDocumentContentParams{
+					FrameID: frameTree.FrameTree.Frame.ID,
+					HTML:    req.HTML,
+				})
 				return err
-			}
-			_, err = cdp.Call(ctx, target, cdpage.SetDocumentContent, cdpage.SetDocumentContentParams{
-				FrameID: frameTree.FrameTree.Frame.ID,
-				HTML:    req.HTML,
-			})
-			return err
-		}),
-	)
+			}),
+		)
+	}
+	err := chromedp.Do(renderCtx, actions...)
 	stageEnd("content_set", ctx, contentStart)
 	if err != nil {
 		return nil, p.classifyError(ctx, err)
@@ -311,8 +328,18 @@ func (p *chromedpPage) Render(ctx context.Context, req api.Request) ([]byte, err
 		return nil, p.classifyError(ctx, err)
 	}
 
+	var clip *cdpage.Viewport
+	if req.Options.CaptureSelector != "" {
+		clip, err = legacyCaptureClip(renderCtx, req.Options.CaptureSelector)
+		if err != nil {
+			return nil, p.classifyError(ctx, err)
+		}
+	}
 	shotStart := stageStart(ctx)
 	image, err := captureScreenshot(renderCtx, len(req.HTML), fastPNGMaxBytes, func(ctx context.Context, fast bool) ([]byte, error) {
+		if clip != nil || req.Options.ImageFormat == api.ImageFormatJPEG {
+			return chromedp.Run(ctx, captureConfiguredImage(req.Options, clip, fast))
+		}
 		if fast {
 			return chromedp.Run(ctx, captureFastPNG)
 		}
@@ -323,6 +350,34 @@ func (p *chromedpPage) Render(ctx context.Context, req api.Request) ([]byte, err
 		return nil, p.classifyError(ctx, err)
 	}
 	return image, nil
+}
+
+func legacyCaptureClip(ctx context.Context, selector string) (*cdpage.Viewport, error) {
+	encodedSelector, err := json.Marshal(selector)
+	if err != nil {
+		return nil, err
+	}
+	expression := fmt.Sprintf(`(() => {
+  const element = document.querySelector(%s);
+  if (!element) { throw new Error('capture selector not found'); }
+  const rect = element.getBoundingClientRect();
+  const documentRect = element.ownerDocument.documentElement.getBoundingClientRect();
+  return { x: rect.left - documentRect.left, y: rect.top - documentRect.top, width: rect.width, height: rect.height };
+})()`, encodedSelector)
+	if err := chromedp.Do(ctx, chromedp.ScrollIntoView(selector)); err != nil {
+		return nil, err
+	}
+	clip, err := chromedp.Run(ctx, chromedp.Evaluate[cdpage.Viewport](expression))
+	if err != nil {
+		return nil, err
+	}
+	x, y := math.Round(clip.X), math.Round(clip.Y)
+	clip.Width, clip.Height = math.Round(clip.Width+clip.X-x), math.Round(clip.Height+clip.Y-y)
+	clip.X, clip.Y, clip.Scale = x, y, 1
+	if clip.Width <= 0 || clip.Height <= 0 {
+		return nil, errors.New("capture selector has an empty bounding box")
+	}
+	return &clip, nil
 }
 
 // waitDocumentStable waits for every visible asset to be ready without a
@@ -380,9 +435,75 @@ func (p *chromedpPage) resolveRequest(event *fetch.EventRequestPaused) {
 		_, _ = cdp.Call(ctx, p.target, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: event.RequestID})
 		return
 	}
+	// file_path rendering allows only subresources inside the same allowlisted
+	// root as the main document; every other scheme stays blocked.
+	if root, _ := p.allowFileRoot.Load().(string); root != "" {
+		if path, ok := fileURLToPath(rawURL); ok && pathWithinRoot(root, path) {
+			_, _ = cdp.Call(ctx, p.target, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: event.RequestID})
+			return
+		}
+	}
 	_, _ = cdp.Call(ctx, p.target, fetch.FailRequest, fetch.FailRequestParams{
 		RequestID: event.RequestID, ErrorReason: network.ErrorReasonBlockedByClient,
 	})
+}
+
+// fileURLFromPath builds the file:// URL for an absolute OS path. url.URL owns
+// the escaping, so CJK names, spaces and '#', '?', '%' characters round-trip
+// through fileURLToPath instead of being parsed as fragment or query.
+func fileURLFromPath(path string) string {
+	slashed := filepath.ToSlash(path)
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
+}
+
+// fileURLToPath converts a file:// URL into an OS path. Only an empty or
+// localhost host is accepted: a UNC host such as file://attacker/share would
+// make Windows open an SMB connection (and leak NTLM credentials) while the
+// path itself can still look allowlisted. url.Parse has already decoded the
+// escaped characters, so CJK directories and spaces arrive as real path
+// elements.
+func fileURLToPath(rawURL string) (string, bool) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "file") {
+		return "", false
+	}
+	if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
+		return "", false
+	}
+	path := parsed.Path
+	if len(path) >= 3 && path[0] == '/' && path[2] == ':' {
+		path = path[1:]
+	}
+	converted := filepath.FromSlash(path)
+	if !filepath.IsAbs(converted) {
+		return "", false
+	}
+	return converted, true
+}
+
+// pathWithinRoot resolves both sides through symlinks/junctions and then
+// requires the candidate to be the root or one of its descendants. The lexical
+// check alone would let a link inside the root point at any local file.
+func pathWithinRoot(root, candidate string) bool {
+	if !filepath.IsAbs(candidate) {
+		return false
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	resolvedCandidate, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(resolvedRoot, resolvedCandidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
 }
 
 func (p *chromedpPage) classifyError(callerCtx context.Context, err error) error {

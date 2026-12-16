@@ -308,6 +308,10 @@ func (s *session) write(payload []byte) error {
 // push 发送一条私聊消息事件并记录测量起点。基准 v1 只用私聊：旧版群消息
 // 带 groupCD/singleCD/1 秒文本去重，而 Go 版尚未实现这些功能，混入会变成
 // 功能差异对比而不是性能对比。
+//
+// 配对索引在 write 之前登记：被测端可能在同一微秒内写回同序号回复，若等
+// write 返回才登记，快速回包会被当成未配对文本丢失延迟样本。write 失败时
+// 回滚未收到回复的槽位，避免 pushWithRecovery 重试同一 spec 产生重复记录。
 func (s *session) push(ctx context.Context, spec messageSpec, index int) error {
 	at := time.Now()
 	startQPC := clockNow()
@@ -315,10 +319,11 @@ func (s *session) push(ctx context.Context, spec messageSpec, index int) error {
 	if err != nil {
 		return err
 	}
+	recIdx := s.preRecordPush(at, index, spec, messageType, startQPC)
 	if err := s.write(payload); err != nil {
+		s.rollbackPush(recIdx, spec)
 		return err
 	}
-	s.recordPush(at, index, spec, messageType, startQPC)
 	return nil
 }
 
@@ -370,8 +375,9 @@ func (s *session) buildEvent(spec messageSpec, index int, at time.Time) ([]byte,
 	return payload, messageType, nil
 }
 
-// recordPush 登记闭环节奏的测量记录：起点是推送前一刻。
-func (s *session) recordPush(at time.Time, index int, spec messageSpec, messageType string, startQPC int64) {
+// preRecordPush 在写入前登记闭环节奏的测量记录与配对索引：起点是推送前
+// 一刻，回复可在 write 返回前完成配对。返回记录下标供失败回滚。
+func (s *session) preRecordPush(at time.Time, index int, spec messageSpec, messageType string, startQPC int64) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	record := EventRecord{
@@ -379,10 +385,39 @@ func (s *session) recordPush(at time.Time, index int, spec messageSpec, messageT
 		MessageType: messageType,
 	}
 	s.events = append(s.events, record)
+	recordIndex := len(s.events) - 1
 	if spec.Seq > 0 {
-		s.sentIndex[spec.Seq] = len(s.events) - 1
+		s.sentIndex[spec.Seq] = recordIndex
 		s.sentAt[spec.Seq] = startQPC
 	}
+	return recordIndex
+}
+
+// rollbackPush removes a pre-registered slot whose write failed, unless a real
+// reply already paired with it in the meantime. The closed-loop/burst sender is
+// the only appender, so a rollback is normally the tail and shrinks cleanly;
+// a non-tail slot without a reply is marked dropped rather than leaving a hole.
+func (s *session) rollbackPush(recordIndex int, spec messageSpec) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if recordIndex < 0 || recordIndex >= len(s.events) {
+		return
+	}
+	if s.events[recordIndex].ReplyNS != 0 {
+		return
+	}
+	if spec.Seq > 0 {
+		if index, ok := s.sentIndex[spec.Seq]; ok && index == recordIndex {
+			delete(s.sentIndex, spec.Seq)
+			delete(s.sentAt, spec.Seq)
+		}
+	}
+	if recordIndex == len(s.events)-1 {
+		s.events = s.events[:recordIndex]
+		return
+	}
+	s.events[recordIndex].Dropped = true
+	s.events[recordIndex].DropReason = dropReasonWriteError
 }
 
 // prepareOpenLoopJob 构造一条开环事件并立即登记计划记录：延迟起点固定为计划

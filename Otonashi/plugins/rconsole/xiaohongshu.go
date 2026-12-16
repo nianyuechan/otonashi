@@ -1496,22 +1496,13 @@ type xhsPrefetch struct {
 // rendered and sent. It derives from the plugin context so returning from the
 // event handler never cancels the background transfer.
 func (p *plugin) startXhsPrefetch(parent context.Context, meta xhsMeta, maxBytes int64) *xhsPrefetch {
-	base := parent
-	p.startMu.Lock()
-	pluginCtx := p.ctx
-	p.startMu.Unlock()
-	if pluginCtx != nil {
-		base = pluginCtx
-	} else if parent != nil {
-		base = context.WithoutCancel(parent)
-	} else {
-		base = context.Background()
-	}
+	base, gen := p.prefetchGeneration(parent)
 	prefetchCtx, cancel := context.WithTimeout(base, xhsVideoTimeout)
 	prefetch := &xhsPrefetch{done: make(chan struct{}), cancel: cancel}
-	p.workers.Add(1)
 	go func() {
-		defer p.workers.Done()
+		if gen != nil {
+			defer gen.wg.Done()
+		}
 		defer cancel()
 		defer close(prefetch.done)
 		if p.xhs == nil {
@@ -1606,16 +1597,14 @@ func buildXhsGalleryNodes(title string, frames [][]byte, selfID int64, now time.
 }
 
 func (p *plugin) enqueueXhs(job xhsJob) bool {
-	p.startMu.Lock()
-	ctx := p.ctx
-	p.startMu.Unlock()
-	if ctx == nil || ctx.Err() != nil {
+	gen := p.activeGeneration()
+	if gen == nil {
 		return false
 	}
 	select {
-	case p.xhsJobs <- job:
+	case gen.xhsJobs <- job:
 		return true
-	case <-ctx.Done():
+	case <-gen.ctx.Done():
 		return false
 	default:
 		return false
@@ -2159,7 +2148,7 @@ func (p *plugin) renderXhsCardWithMeta(ctx context.Context, store sdk.KVStore, r
 	}
 	data := buildXhsCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhs:card:v4:%d:%s", account, meta.NoteID)
+	cacheKey := fmt.Sprintf("rconsole:xhs:card:v5:%d:%s", account, meta.NoteID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {

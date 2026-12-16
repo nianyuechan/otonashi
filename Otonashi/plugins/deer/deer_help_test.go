@@ -361,7 +361,15 @@ func (s *deerBlockingStore) SetNX(ctx context.Context, key string, value []byte,
 	return s.inner.SetNX(ctx, key, value, ttl)
 }
 
+// CompareAndSwap is the primitive the month record uses now, so the ordering
+// hook must live here as well as on Set.
 func (s *deerBlockingStore) CompareAndSwap(ctx context.Context, key string, expectedOld, newValue []byte, ttl time.Duration) (bool, error) {
+	if strings.HasPrefix(key, "deer:month:") {
+		s.provider.once.Do(func() {
+			close(s.provider.entered)
+			<-s.provider.release
+		})
+	}
 	return s.inner.CompareAndSwap(ctx, key, expectedOld, newValue, ttl)
 }
 

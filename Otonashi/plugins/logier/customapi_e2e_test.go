@@ -53,7 +53,7 @@ func TestCustomAPIThroughOrdinaryConfigAndFakeOneBot(t *testing.T) {
 
 	harness := newFakeOneBotHarness(t, ctx)
 
-	storagePath := filepath.ToSlash(filepath.Join(t.TempDir(), "customapi.sqlite"))
+	storagePath := filepath.ToSlash(filepath.Join(tempStoreDir(t), "customapi.sqlite"))
 	configPath := filepath.Join(t.TempDir(), "customapi.yaml")
 	document := fmt.Sprintf(`onebot:
   url: %q
@@ -105,6 +105,7 @@ plugins:
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatalf("app.New() rejected the ordinary customapi config: %v", err)
@@ -212,7 +213,9 @@ plugins:
 	harness.expectNoSend(t, 600*time.Millisecond)
 
 	// 8. Exact matching: a prefix, suffix or different case never matches.
-	for _, text := range []string{"#今日猫图 ", " #今日猫图", "看看小狗!", "看看小狗 谢谢"} {
+	// Padded whitespace is deliberately NOT a near miss: the dispatcher trims
+	// it so "@某人 #今日猫图" works in a real group (2026-12-14).
+	for _, text := range []string{"请发#今日猫图", "#今日猫图吧", "看看小狗!", "看看小狗 谢谢"} {
 		harness.sendText(t, 10, 400, 23, text)
 	}
 	harness.expectNoSend(t, 600*time.Millisecond)
@@ -271,7 +274,7 @@ func TestCustomAPIDisabledPluginConfigAnswersNothing(t *testing.T) {
 
 	harness := newFakeOneBotHarness(t, ctx)
 
-	storagePath := filepath.ToSlash(filepath.Join(t.TempDir(), "customapi-disabled.sqlite"))
+	storagePath := filepath.ToSlash(filepath.Join(tempStoreDir(t), "customapi-disabled.sqlite"))
 	configPath := filepath.Join(t.TempDir(), "customapi-disabled.yaml")
 	document := fmt.Sprintf(`onebot:
   url: %q
@@ -299,6 +302,7 @@ plugins:
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatalf("app.New() error = %v", err)

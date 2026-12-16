@@ -1676,9 +1676,10 @@ func TestIllustrationCloseWaitsForRefillExit(t *testing.T) {
 	}
 }
 
-func TestIllustrationRemoteModePrefersRemoteAndLocalModeStaysOffline(t *testing.T) {
+func TestIllustrationRemoteModeServesLocalWithoutBlockingAndLocalModeStaysOffline(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "local.png"), illustrationPNG(t, 48, 32, color.RGBA{G: 160, A: 255}), 0o644); err != nil {
+	localBytes := illustrationPNG(t, 48, 32, color.RGBA{G: 160, A: 255})
+	if err := os.WriteFile(filepath.Join(dir, "local.png"), localBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	picture := illustrationPNG(t, 400, 220, color.RGBA{R: 180, G: 80, B: 40, A: 255})
@@ -1705,12 +1706,39 @@ func TestIllustrationRemoteModePrefersRemoteAndLocalModeStaysOffline(t *testing.
 			t.Errorf("Close() error = %v", err)
 		}
 	})
+	started := time.Now()
 	image, err := remote.Illustration(context.Background(), IllustrationRequest{Kind: "sign", AccountID: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if image.MIME != "image/jpeg" || image.Source == "local" || hits.Load() != 1 {
-		t.Fatalf("remote-first = %q/%q hits=%d", image.MIME, image.Source, hits.Load())
+	// The remote-first mode serves the local gallery first: the request must not
+	// wait for the live endpoint, which now only fills the detached batch.
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Fatalf("remote-first blocked on the remote source for %s", elapsed)
+	}
+	if image.Source != "local" || image.MIME != "image/png" {
+		t.Fatalf("remote-first = %q/%q", image.MIME, image.Source)
+	}
+	internal := remote.(*illustrationProvider)
+	internal.waitBatchRefresh()
+	if hits.Load() == 0 {
+		t.Fatal("the detached batch refresh never probed the remote source")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchFound := false
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() == illustrationRemoteBatchDirName {
+			batchFound = true
+		}
+	}
+	if !batchFound {
+		t.Fatal("remote batch directory was not created under the gallery")
+	}
+	if current, err := os.ReadFile(filepath.Join(dir, "local.png")); err != nil || !bytes.Equal(current, localBytes) {
+		t.Fatalf("the operator's local.png was modified: %v", err)
 	}
 
 	local := NewIllustrationProvider(IllustrationOptions{
@@ -1728,12 +1756,402 @@ func TestIllustrationRemoteModePrefersRemoteAndLocalModeStaysOffline(t *testing.
 			t.Errorf("Close() error = %v", err)
 		}
 	})
+	hitsBefore := hits.Load()
 	offline, err := local.Illustration(context.Background(), IllustrationRequest{Kind: "sign", AccountID: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if offline.Source != "local" || offline.MIME != "image/png" || hits.Load() != 1 {
-		t.Fatalf("local mode = %q/%q hits=%d", offline.Source, offline.MIME, hits.Load())
+	if offline.Source != "local" || offline.MIME != "image/png" || hits.Load() != hitsBefore {
+		t.Fatalf("local mode = %q/%q hits=%d want %d", offline.Source, offline.MIME, hits.Load(), hitsBefore)
+	}
+	// Hidden batch directories are not part of the generic gallery scan; a
+	// disabled account must not see the remote bytes another policy fetched.
+	if offline.ID == illustrationKey(picture) {
+		t.Fatal("local mode served a remote-batch picture")
+	}
+}
+
+func TestIllustrationRequestsDoNotWaitForBlockedRemoteBatch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local.png"), illustrationPNG(t, 64, 48, color.RGBA{B: 160, A: 255}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	picture := illustrationPNG(t, 400, 220, color.RGBA{R: 30, G: 90, B: 150, A: 255})
+	started := make(chan struct{})
+	var startedOnce sync.Once
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		startedOnce.Do(func() { close(started) })
+		select {
+		case <-request.Context().Done():
+		case <-release:
+		}
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(picture)
+	}))
+	defer server.Close()
+	defer releaseOnce.Do(func() { close(release) })
+
+	provider := NewIllustrationProvider(IllustrationOptions{
+		ConfigFor: func(int64, int64) sdk.ConfigView {
+			return illustrationView(t, map[string]any{
+				"remote_illustration_enabled": true,
+				"allow_private_hosts":         true,
+				"illustration_urls":           []string{server.URL + "/random.png"},
+				"illustration_dir":            dir,
+			})
+		},
+		LocalDir: dir,
+	})
+	internal := provider.(*illustrationProvider)
+	defer func() { _ = internal.Close() }()
+
+	// The first call starts the detached batch and must still return from the
+	// local gallery immediately. The handler blocks far longer than a card
+	// render, so any synchronous download would blow the assertion.
+	startedAt := time.Now()
+	image, err := provider.Illustration(context.Background(), IllustrationRequest{Kind: "help", AccountID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(startedAt); elapsed > 500*time.Millisecond {
+		t.Fatalf("first call took %s while the remote batch was blocked", elapsed)
+	}
+	if image.Source != "local" {
+		t.Fatalf("first call source = %q", image.Source)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the detached batch never reached the remote source")
+	}
+	for call := 0; call < 3; call++ {
+		startedAt = time.Now()
+		image, err = provider.Illustration(context.Background(), IllustrationRequest{Kind: "help", AccountID: 1})
+		if err != nil || image.Source != "local" {
+			t.Fatalf("call %d = %q, %v", call, image.Source, err)
+		}
+		if elapsed := time.Since(startedAt); elapsed > 500*time.Millisecond {
+			t.Fatalf("call %d took %s while the remote batch was blocked", call, elapsed)
+		}
+	}
+}
+
+func TestIllustrationCloseCancelsBlockedBatchFetch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local.png"), illustrationPNG(t, 64, 48, color.RGBA{G: 120, A: 255}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	picture := illustrationPNG(t, 320, 180, color.RGBA{R: 90, G: 30, B: 120, A: 255})
+	started := make(chan struct{})
+	var once sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		once.Do(func() { close(started) })
+		<-request.Context().Done()
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(picture)
+	}))
+	defer server.Close()
+
+	provider := NewIllustrationProvider(IllustrationOptions{
+		ConfigFor: func(int64, int64) sdk.ConfigView {
+			return illustrationView(t, map[string]any{
+				"remote_illustration_enabled": true,
+				"allow_private_hosts":         true,
+				"illustration_urls":           []string{server.URL + "/random.png"},
+				"illustration_dir":            dir,
+			})
+		},
+		LocalDir: dir,
+	})
+	internal := provider.(*illustrationProvider)
+	if _, err := provider.Illustration(context.Background(), IllustrationRequest{Kind: "help", AccountID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the batch never started its blocked download")
+	}
+	closed := make(chan struct{})
+	go func() {
+		_ = internal.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not cancel and join the blocked batch worker")
+	}
+	internal.batchMu.Lock()
+	busy := internal.batchBusy
+	exit := internal.batchExit
+	internal.batchMu.Unlock()
+	if busy || exit != nil {
+		t.Fatalf("Close returned with batchBusy=%v batchExit=%v", busy, exit)
+	}
+	select {
+	case <-internal.closeDone:
+	default:
+		t.Fatal("Close did not close closeDone")
+	}
+	if err := internal.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIllustrationBatchRotatesEveryIntervalAndSurvivesFailures(t *testing.T) {
+	dir := t.TempDir()
+	manual := make(map[string][]byte)
+	for index := 1; index <= 8; index++ {
+		name := fmt.Sprintf("%02d.webp", index)
+		data := illustrationPNG(t, 40+index, 30+index, color.RGBA{R: uint8(index * 20), G: 40, B: 80, A: 255})
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		manual[name] = data
+	}
+	pictures := make([][]byte, 12)
+	for index := range pictures {
+		pictures[index] = illustrationPNG(t, 300, 200, color.RGBA{
+			R: uint8(10 + index*15), G: uint8(80 + index), B: uint8(200 - index*10), A: 255,
+		})
+	}
+	var hits atomic.Int32
+	var attempts atomic.Int32
+	var failing atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		attempts.Add(1)
+		if failing.Load() {
+			http.Error(writer, "down", http.StatusServiceUnavailable)
+			return
+		}
+		hit := int(hits.Add(1))
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(pictures[(hit-1)%len(pictures)])
+	}))
+	defer server.Close()
+
+	clock := &illustrationClock{now: time.Date(2026, 12, 3, 10, 0, 0, 0, time.Local)}
+	settings := map[string]any{
+		"remote_illustration_enabled": true,
+		"allow_private_hosts":         true,
+		"illustration_urls":           []string{server.URL + "/random.png"},
+		"illustration_dir":            dir,
+	}
+	provider := NewIllustrationProvider(IllustrationOptions{
+		ConfigFor: func(int64, int64) sdk.ConfigView { return illustrationView(t, settings) },
+		LocalDir:  dir,
+		Now:       clock.Now,
+	})
+	internal := provider.(*illustrationProvider)
+	defer func() { _ = internal.Close() }()
+
+	image, err := provider.Illustration(context.Background(), IllustrationRequest{Kind: "help", AccountID: 1})
+	if err != nil || image.Source != "local" {
+		t.Fatalf("first = %q, %v", image.Source, err)
+	}
+	internal.waitBatchRefresh()
+	bucket, ok := internal.batchBucket(illustrationSettingsFrom(illustrationView(t, settings)))
+	if !ok {
+		t.Fatal("no batch bucket for the remote-first settings")
+	}
+	first, err := readIllustrationBatchManifest(bucket)
+	if err != nil || first == nil {
+		t.Fatalf("first manifest = %+v, %v", first, err)
+	}
+	if len(first.Files) != illustrationRemoteBatchTarget {
+		t.Fatalf("first batch files = %d, want %d", len(first.Files), illustrationRemoteBatchTarget)
+	}
+	if hits.Load() < int32(illustrationRemoteBatchTarget) {
+		t.Fatalf("first batch downloads = %d", hits.Load())
+	}
+	assertIllustrationManualGallery(t, dir, manual)
+
+	// 47h later the 48h slot is not due: no request reaches the endpoint.
+	hitsBefore := hits.Load()
+	clock.Advance(47 * time.Hour)
+	if _, err := provider.Illustration(context.Background(), IllustrationRequest{Kind: "help", AccountID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	internal.waitBatchRefresh()
+	if hits.Load() != hitsBefore {
+		t.Fatalf("batch refreshed before the interval: hits %d -> %d", hitsBefore, hits.Load())
+	}
+
+	// Crossing the interval starts a new batch and atomically replaces the old
+	// one; the gallery stays untouched.
+	clock.Advance(time.Hour + time.Minute)
+	if _, err := provider.Illustration(context.Background(), IllustrationRequest{Kind: "help", AccountID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	internal.waitBatchRefresh()
+	second, err := readIllustrationBatchManifest(bucket)
+	if err != nil || second == nil {
+		t.Fatalf("second manifest = %+v, %v", second, err)
+	}
+	if second.Batch == first.Batch || !second.Updated.After(first.Updated) {
+		t.Fatalf("second batch = %q updated=%s, first = %q updated=%s", second.Batch, second.Updated, first.Batch, first.Updated)
+	}
+	if _, err := os.Stat(filepath.Join(bucket, first.Batch)); !os.IsNotExist(err) {
+		t.Fatalf("old batch directory still exists: %v", err)
+	}
+	assertIllustrationManualGallery(t, dir, manual)
+
+	// A fully failing remote keeps the previous batch live and intact.
+	failing.Store(true)
+	hitsBefore = hits.Load()
+	attemptsBefore := attempts.Load()
+	clock.Advance(48*time.Hour + time.Minute)
+	if _, err := provider.Illustration(context.Background(), IllustrationRequest{Kind: "help", AccountID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	internal.waitBatchRefresh()
+	third, err := readIllustrationBatchManifest(bucket)
+	if err != nil || third == nil {
+		t.Fatalf("third manifest = %+v, %v", third, err)
+	}
+	if third.Batch != second.Batch || !third.Updated.Equal(second.Updated) {
+		t.Fatalf("failed refresh replaced the live batch: %+v", third)
+	}
+	if attempts.Load() == attemptsBefore {
+		t.Fatal("failed refresh never attempted the remote source")
+	}
+	if hits.Load() != hitsBefore {
+		t.Fatalf("failing source produced accepted pictures: hits %d -> %d", hitsBefore, hits.Load())
+	}
+	for _, name := range third.Files {
+		if _, err := os.Stat(filepath.Join(bucket, third.Batch, name)); err != nil {
+			t.Fatalf("live batch file %q missing after failure: %v", name, err)
+		}
+	}
+	assertIllustrationManualGallery(t, dir, manual)
+}
+
+func assertIllustrationManualGallery(t *testing.T, dir string, manual map[string][]byte) {
+	t.Helper()
+	for name, want := range manual {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("manual picture %q missing: %v", name, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("manual picture %q was modified", name)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && illustrationLocalImageExtension(entry.Name()) {
+			visible++
+		}
+	}
+	if visible != len(manual) {
+		t.Fatalf("gallery has %d pictures, want %d", visible, len(manual))
+	}
+}
+
+func TestIllustrationBatchPoliciesOwnSeparateBuckets(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local.png"), illustrationPNG(t, 40, 32, color.RGBA{R: 200, A: 255}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	provider := NewIllustrationProvider(IllustrationOptions{
+		ConfigFor: func(int64, int64) sdk.ConfigView { return illustrationView(t, map[string]any{}) },
+		LocalDir:  dir,
+	})
+	internal := provider.(*illustrationProvider)
+	defer func() { _ = internal.Close() }()
+
+	publicSettings := illustrationSettings{
+		RemoteEnabled: true, RemoteFirst: true,
+		RemoteSources: []string{"https://example.invalid/a.png"},
+	}
+	privateSettings := publicSettings
+	privateSettings.AllowPrivate = true
+	otherSettings := publicSettings
+	otherSettings.RemoteSources = []string{"https://example.invalid/b.png"}
+
+	publicBucket, ok := internal.batchBucket(publicSettings)
+	if !ok {
+		t.Fatal("public bucket missing")
+	}
+	privateBucket, ok := internal.batchBucket(privateSettings)
+	if !ok {
+		t.Fatal("private bucket missing")
+	}
+	otherBucket, ok := internal.batchBucket(otherSettings)
+	if !ok {
+		t.Fatal("other bucket missing")
+	}
+	if publicBucket == privateBucket || publicBucket == otherBucket || privateBucket == otherBucket {
+		t.Fatalf("buckets collide: %q %q %q", publicBucket, privateBucket, otherBucket)
+	}
+
+	// A batch written into the private bucket is invisible to the public
+	// settings and to the generic gallery scan.
+	batchDir := filepath.Join(privateBucket, "batch-1")
+	if err := os.MkdirAll(batchDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	privatePicture := illustrationPNG(t, 60, 40, color.RGBA{G: 220, A: 255})
+	if err := os.WriteFile(filepath.Join(batchDir, "001.jpg"), privatePicture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := illustrationBatchManifest{
+		Version: illustrationRemoteBatchVersion, Policy: filepath.Base(privateBucket),
+		Updated: time.Now(), Batch: "batch-1", Files: []string{"001.jpg"},
+	}
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeIllustrationBatchManifest(privateBucket, encoded); err != nil {
+		t.Fatal(err)
+	}
+	if images := internal.batchImages(context.Background(), privateBucket); len(images) != 1 {
+		t.Fatalf("private batch images = %d, want 1", len(images))
+	}
+	if images := internal.batchImages(context.Background(), publicBucket); len(images) != 0 {
+		t.Fatalf("public bucket saw %d private batch images", len(images))
+	}
+	gallery, err := loadIllustrationPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gallery) != 1 || gallery[0].ID == illustrationKey(privatePicture) {
+		t.Fatalf("generic gallery scan leaked the hidden batch: %d images", len(gallery))
+	}
+}
+
+func TestIllustrationBatchIntervalClampsAndParses(t *testing.T) {
+	if got := normalizeIllustrationBatchInterval(0); got != illustrationRemoteBatchInterval {
+		t.Fatalf("zero interval = %s", got)
+	}
+	if got := normalizeIllustrationBatchInterval(5 * time.Minute); got != illustrationRemoteBatchMinInterval {
+		t.Fatalf("short interval = %s", got)
+	}
+	if got := normalizeIllustrationBatchInterval(60 * 24 * time.Hour); got != illustrationRemoteBatchMaxInterval {
+		t.Fatalf("long interval = %s", got)
+	}
+	if got := normalizeIllustrationBatchInterval(48 * time.Hour); got != 48*time.Hour {
+		t.Fatalf("valid interval = %s", got)
+	}
+	if got := illustrationBatchInterval(json.RawMessage(`"36h"`)); got != 36*time.Hour {
+		t.Fatalf("duration string = %s", got)
+	}
+	if got := illustrationBatchInterval(json.RawMessage(`7200`)); got != 2*time.Hour {
+		t.Fatalf("seconds number = %s", got)
+	}
+	if got := illustrationBatchInterval(json.RawMessage(`"7200"`)); got != 2*time.Hour {
+		t.Fatalf("seconds string = %s", got)
+	}
+	if got := illustrationBatchInterval(json.RawMessage(`"nonsense"`)); got != 0 {
+		t.Fatalf("invalid duration = %s", got)
 	}
 }
 

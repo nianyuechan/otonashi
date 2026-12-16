@@ -6,9 +6,11 @@ package logier
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,7 +30,7 @@ const (
 	helpSubtitle       = "离线功能菜单"
 	helpMainSubtitle   = "选择插件查看目录"
 	helpMainReturnText = "返回 #音无帮助"
-	helpFooter         = "Otonashi · 音无"
+	helpFooter         = "OTONASHI · 音无"
 
 	helpEmptyText  = "当前没有已运行且启用的功能。"
 	helpNoticeText = "仅显示当前账号/群中已运行且已启用的功能；默认构建不含真实表情素材、GPT 或外部图源，进退群通知仅纯文本。"
@@ -45,33 +47,36 @@ const (
 	maxHelpGroups       = 6
 	maxHelpItemsPerRoom = 10
 	maxHelpItems        = 24
-	maxHelpTitleRunes   = 24
+	maxHelpTitleRunes   = 36
 	maxHelpDescRunes    = 34
 	maxHelpGroupRunes   = 20
 
-	// A2 uses one 52 px command row per item. Each group adds a 20 px chapter
-	// title and its 10 px gap; later groups are separated by another 12 px.
+	// Each command item is one 52 px glass row. Each group adds a 44 px
+	// section heading (18 px line, 14 px top margin and 10 px bottom margin);
+	// groups are otherwise flush so consecutive headings own the gap.
 	helpCommandRowHeight  = 52
-	helpGroupHeaderHeight = 30
-	helpPanelMargin       = 12
-	// helpCardFixedHeight remains the pagination budget so the visual height
-	// reduction cannot move commands between pages. The render fixed height is
-	// the real poster chrome; shorter menus shrink instead of reserving a banner.
-	helpCardFixedHeight       = 415
-	helpCardRenderFixedHeight = 274
-	minHelpCardHeight         = 375
+	helpGroupHeaderHeight = 44
+	helpPanelMargin       = 0
+	// helpCardRenderFixedHeight is the poster chrome that is always present:
+	// 48 body padding, 40 container padding, a 74 px header, the 87 px stat
+	// strip, a 46 px footer and the 94 px three-line usage strip.
+	helpCardRenderFixedHeight = 389
+	minHelpCardHeight         = helpCardRenderFixedHeight
 
-	// A page never exceeds six groups, seventeen command rows or 1500 CSS px.
-	// The shipped default menu (five groups and seventeen items) is exactly
-	// 1497 px; the eighteenth item moves the notice group to a second page.
+	// A page never exceeds six groups, seventeen command rows or 1500 CSS px:
+	// the shipped default menu (five groups, seventeen items) measures 1493 px,
+	// and the eighteenth item moves the notice group to a second page.
 	maxHelpCardHeight = 1500
 	maxHelpPageGroups = 6
 	maxHelpPageRows   = 17
 
-	// The main card has no notice or command-group heading. Its fixed chrome is
-	// 225 px: outer frame, card padding, header, one section title and footer.
-	helpMainRowHeight   = 50
-	helpMainFixedHeight = 225
+	// The main card adds one section heading and a four-line usage strip to the
+	// same chrome: 48 + 40 + 74 + 87 + 46 + 116 + 44 = 455 px.
+	helpMainRowHeight   = 52
+	helpMainFixedHeight = 455
+	// helpEmptyCardHeight keeps the empty state's 108 px notice strip (94 px
+	// box plus its 14 px top margin) inside the same poster chrome.
+	helpEmptyCardHeight = 497
 )
 
 // HelpAvailability is the app-supplied, read-only availability snapshot. App
@@ -110,6 +115,26 @@ type HelpOptions struct {
 	Logger *slog.Logger
 }
 
+// HelpCardResult is the render-only result consumed by the control plane. Image
+// is the finished PNG when the renderer succeeded; Text is always the same
+// plain-text menu that a chat fallback would send, so the caller can degrade
+// without rebuilding the menu. Cached reports whether Image came from the
+// existing help image cache instead of a fresh render.
+type HelpCardResult struct {
+	Image   []byte
+	Text    string
+	Reason  string
+	Cached  bool
+	Elapsed time.Duration
+}
+
+// HelpCardRenderer is the narrow, side-effect-free view of the help plugin used
+// by the control plane. It must render only: no Reply, no message origin, no
+// command arbitration and no mutation of the chat path.
+type HelpCardRenderer interface {
+	RenderCard(context.Context, *sdk.Context) (HelpCardResult, error)
+}
+
 type helpItem struct {
 	Title      string
 	Desc       string
@@ -130,15 +155,28 @@ const (
 	helpScopeLogier helpScope = iota
 	helpScopeDeer
 	helpScopeNotice
+	helpScopeGames
+	helpScopeTools
 )
 
+// helpMainEntry is one glass row on the main directory. Scope entries reuse the
+// three directory cards and their own illustration; direct entries name a single
+// plugin whose live availability gates the row and carry a sprite icon instead.
 type helpMainEntry struct {
 	Name       string
 	Command    string
 	Desc       string
 	CountLabel string
 	IconURI    template.URL
+	Icon       int
+	Scope      helpScope
+	Direct     bool
+	PluginID   string
 }
+
+func (entry helpMainEntry) IconX() int { return helpIconX(entry.Icon) }
+
+func (entry helpMainEntry) IconY() int { return helpIconY(entry.Icon) }
 
 // HelpGroup and HelpItem expose the catalog shape to embedding tests without
 // adding a generic plugin registry to the SDK.
@@ -197,6 +235,26 @@ var helpFeatures = []helpGroup{
 			{Title: "成员退群", Desc: "发送纯文本退群通知；不查询已退成员，不附头像", PluginID: ExitPluginID, Icon: 22, GroupOnly: true},
 		},
 	},
+	{
+		Name: "群聊游艺",
+		Items: []helpItem{
+			{Title: "#五子棋 / #落子 H8 / #棋盘 / #弃子", Desc: "两人在群里轮流落子，3 分钟未落子自动结束", PluginID: "gomoku", Icon: 7, GroupOnly: true},
+			{Title: "#猜成语 / #表情猜成语 / #成语答案", Desc: "看表情抢答四字成语，每轮两分钟", PluginID: "idiom", Icon: 2, GroupOnly: true},
+			{Title: "#小游戏帮助 / #猜拳 / #21点 / #给我点颜色看看", Desc: "猜拳、记忆训练、单/多人 21 点与色差找不同", PluginID: "minigames", Icon: 2},
+			{Title: "#买面包 / #啃面包 / #面包记录 / #面包排行", Desc: "群里面包领取、食用与排行", PluginID: "bakery", Icon: 7, GroupOnly: true},
+			{Title: "#pgr今日人品 / /phi jrrp", Desc: "每日节奏练习分数与一宜一忌", PluginID: "rhythmsign", Icon: 7},
+			{Title: "#派对帮助 / #大话骰 / #你说我猜 / #一站到底 / #故事接龙", Desc: "群聊派对：大话骰、你说我猜、一站到底与故事接龙", PluginID: "party", Icon: 7, GroupOnly: true},
+		},
+	},
+	{
+		Name: "实用扩展",
+		Items: []helpItem{
+			{Title: "#N后提醒 正文 / #我的提醒 / #取消提醒", Desc: "在当前会话设置、查看或取消定时提醒", PluginID: "reminder", Icon: 68},
+			{Title: "#进制转换 / #URL编码 / #Unicode编码 / #文字工具", Desc: "进制转换与 URL、Unicode、ASCII、HEX 离线编解码", PluginID: "texttools", Icon: 14},
+			{Title: "#今日番剧 / #番剧", Desc: "查看今天的放送安排与评分", PluginID: "anime", Icon: 4},
+			{Title: "#md <正文>", Desc: "主人专用：离线排版标题、列表和引用", PluginID: "notecard", Icon: 14, MasterOnly: true},
+		},
+	},
 }
 
 type helpCardData struct {
@@ -209,13 +267,20 @@ type helpCardData struct {
 	EmptyText   string
 	BackHint    string
 	HeroURI     string
+	FooterIndex string
 	Main        bool
 	Entries     []helpMainEntry
 	Groups      []helpCardGroup
+	Stats       []helpCardStat
+	Usage       []string
 	Empty       bool
 	Height      int
-	BrandCSS    template.CSS
-	BrandFooter template.HTML
+}
+
+// helpCardStat is one pink glass tile under the header.
+type helpCardStat struct {
+	Value string
+	Label string
 }
 
 type helpCardGroup struct {
@@ -224,9 +289,11 @@ type helpCardGroup struct {
 }
 
 type helpCardItem struct {
-	Title string
-	Desc  string
-	Icon  int
+	Title    string
+	Desc     string
+	Icon     int
+	IconURI  template.URL
+	PluginID string
 }
 
 // BackgroundCSS and IconSpriteCSS expose local bytes as complete CSS url(...)
@@ -242,24 +309,31 @@ func (helpCardData) IconSpriteCSS() template.CSS {
 	return template.CSS(`url("` + helpIconSpriteDataURI + `")`)
 }
 
+// PosterCSS is the shared glass-poster stylesheet; the help card only adds its
+// backdrop picture layer, usage paragraphs and empty state.
+func (helpCardData) PosterCSS() template.CSS { return template.CSS(pluginkit.PosterGlassCSS) }
+
 func (item helpCardItem) HasIcon() bool { return item.Icon > 0 }
 
 // IconX/IconY reproduce the original ten-column sprite with each cell scaled
 // to 32 CSS px and the sheet background scaled to 320 px.
-func (item helpCardItem) IconX() int {
-	if item.Icon <= 0 {
+func (item helpCardItem) IconX() int { return helpIconX(item.Icon) }
+
+func (item helpCardItem) IconY() int { return helpIconY(item.Icon) }
+
+func helpIconX(icon int) int {
+	if icon <= 0 {
 		return 0
 	}
-	x := (item.Icon - 1) % 10
-	return x * 32
+	return ((icon - 1) % 10) * 32
 }
 
-func (item helpCardItem) IconY() int {
-	if item.Icon <= 0 {
+func helpIconY(icon int) int {
+	if icon <= 0 {
 		return 0
 	}
-	x := (item.Icon - 1) % 10
-	return ((item.Icon - x - 1) / 10) * 32
+	x := (icon - 1) % 10
+	return ((icon - x - 1) / 10) * 32
 }
 
 type helpPlugin struct {
@@ -277,6 +351,9 @@ type helpPlugin struct {
 	customCatalog     bool
 	hero              *helpHeroCache
 	card              *sdk.HTMLTemplate
+	// covers resolves one optional 32 px plugin cover. Nil only in zero-value
+	// test fixtures; production always goes through NewHelp.
+	covers *helpCoverResolver
 	// images caches only the rendered PNG keyed by the finished HTML and options.
 	// The visible menu is still computed on every event, so a permission, account
 	// material or catalogue change produces different HTML and misses the old
@@ -307,6 +384,7 @@ func NewHelp(opts HelpOptions) sdk.Plugin {
 		customCatalog:     opts.Catalog != nil,
 		hero:              newHelpHeroCache(opts.Illustration, opts.Now, opts.Logger),
 		card:              helpCardHTML(),
+		covers:            newHelpCoverResolver(opts.Logger),
 		images:            newHelpImageCache(nil),
 		flows:             newHelpRenderFlows(opts.Logger),
 	}
@@ -385,6 +463,8 @@ func (p *helpPlugin) Register(router sdk.Router) error {
 		{"logier.help.menu", `^#?(logier|鸢尾花|yuanweihua|iris|鸢尾|yuanwei)(帮助|help|指令|菜单|命令)$`, "查看鸢尾花插件目录（兼容旧指令）", p.handleLogier},
 		{"logier.help.deer", `^#?鹿管帮助$`, "查看鹿管插件目录", p.handleDeer},
 		{"logier.help.notice", `^#?群管帮助$`, "查看群管插件目录", p.handleNotice},
+		{"logier.help.games", `^#?(?:游艺|娱乐|游戏)帮助$`, "查看群聊游艺扩展目录", p.handleGames},
+		{"logier.help.tools", `^#?(?:工具|扩展)帮助$`, "查看实用扩展目录", p.handleTools},
 		{"logier.help.origin", originPattern, "查看引用帮助卡片使用的背景原图", p.handleOrigin},
 	}
 	for _, rule := range rules {
@@ -426,19 +506,90 @@ func (p *helpPlugin) handleMain(ctx context.Context, c *sdk.Context) (sdk.Result
 	if (text == "#音无帮助" || text == "音无帮助") && c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
 		return sdk.Next, nil
 	}
-	catalog, _ := p.catalogForEvent(c)
-	entries := p.mainEntries(c, catalog)
-	data := helpCardData{
-		Title: helpTitle, Subtitle: helpMainSubtitle, Version: HelpVersion,
-		HeroURI:   p.hero.dataURI(ctx, helpAccountID(c), helpGroupID(c)),
-		PageLabel: helpVersionLabel(1, 1), Height: helpMainCardHeight(len(entries)),
-		Main: true, Entries: entries,
-		BrandCSS: template.CSS(pluginkit.BrandWatermarkCSS), BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
-	}
+	data := p.mainCardData(ctx, c)
 	fallback := func(reason string) (sdk.Result, error) {
 		return p.replyText(ctx, c, helpText(data, reason))
 	}
 	return p.renderPages(ctx, c, []helpCardData{data}, fallback)
+}
+
+// mainCardData builds the live main-menu model without touching the chat path.
+// Both handleMain and the control-plane RenderCard call it; only handleMain
+// checks command arbitration and replies.
+func (p *helpPlugin) mainCardData(ctx context.Context, c *sdk.Context) helpCardData {
+	catalog, _ := p.catalogForEvent(c)
+	entries := p.mainEntries(ctx, c, catalog)
+	sections := 0
+	for _, scope := range []helpScope{helpScopeLogier, helpScopeDeer, helpScopeNotice, helpScopeGames, helpScopeTools} {
+		sections += helpVisibleItemCount(filterHelpGroups(p.scopedCatalog(catalog, scope), c, p.active))
+	}
+	direct := 0
+	for _, entry := range entries {
+		if entry.Direct {
+			direct++
+		}
+	}
+	scene := "私聊"
+	if helpGroupID(c) > 0 {
+		scene = "群聊"
+	}
+	return helpCardData{
+		Title: helpTitle, Subtitle: helpMainSubtitle, Version: HelpVersion,
+		HeroURI:   p.hero.dataURI(ctx, helpAccountID(c), helpGroupID(c)),
+		PageLabel: helpVersionLabel(1, 1), Height: helpMainCardHeight(len(entries)),
+		Main: true, Entries: entries, Footer: helpFooter, FooterIndex: "MAIN MENU · 音无功能索引",
+		Stats: []helpCardStat{
+			{Value: strconv.Itoa(len(entries)), Label: "已启用模块"},
+			{Value: strconv.Itoa(sections + direct), Label: "可用指令"},
+			{Value: scene, Label: "当前场景"},
+		},
+		Usage: []string{
+			"发送 #鸢尾花帮助 / #鹿管帮助 / #群管帮助 查看分组明细",
+			"游艺与工具扩展见 #游艺帮助 / #工具帮助",
+			"引用帮助卡片发送 #查看原图 获取背景原图",
+			"默认离线运行：不访问在线图源、GPT 或外部服务",
+		},
+	}
+}
+
+// RenderCard renders the main help card for the control plane without sending
+// anything. It reuses the exact main-menu model, the per-account image cache
+// and the shared render flights; only an actual cache miss reaches the renderer.
+func (p *helpPlugin) RenderCard(ctx context.Context, c *sdk.Context) (HelpCardResult, error) {
+	started := time.Now()
+	if c == nil || c.Event == nil {
+		return HelpCardResult{Text: helpEmptyText, Reason: "缺少渲染上下文"}, errors.New("help card context is missing")
+	}
+	data := p.mainCardData(ctx, c)
+	if c.Render == nil {
+		reason := "渲染服务未配置"
+		return HelpCardResult{Text: helpText(data, reason), Reason: reason, Elapsed: time.Since(started)}, nil
+	}
+	html, err := p.card.Render(data)
+	if err != nil {
+		reason := "帮助卡片模板生成失败"
+		return HelpCardResult{Text: helpText(data, reason), Reason: reason, Elapsed: time.Since(started)}, nil
+	}
+	options := helpRenderOptions(data)
+	key := helpImageKey(html, options)
+	if cached, ok := p.images.get(key); ok {
+		return HelpCardResult{Image: cached, Text: helpText(data, ""), Cached: true, Elapsed: time.Since(started)}, nil
+	}
+	image, reason, err := p.renderPage(ctx, c, key, html, options)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = "帮助卡片渲染超时"
+			return HelpCardResult{Text: helpText(data, reason), Reason: reason, Elapsed: time.Since(started)}, nil
+		}
+		return HelpCardResult{Text: helpText(data, ""), Elapsed: time.Since(started)}, err
+	}
+	if len(image) == 0 {
+		if reason == "" {
+			reason = "帮助卡片渲染服务未返回图片"
+		}
+		return HelpCardResult{Text: helpText(data, reason), Reason: reason, Elapsed: time.Since(started)}, nil
+	}
+	return HelpCardResult{Image: image, Text: helpText(data, ""), Elapsed: time.Since(started)}, nil
 }
 
 func (p *helpPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
@@ -457,6 +608,14 @@ func (p *helpPlugin) handleNotice(ctx context.Context, c *sdk.Context) (sdk.Resu
 	return p.handleScope(ctx, c, helpScopeNotice)
 }
 
+func (p *helpPlugin) handleGames(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return p.handleScope(ctx, c, helpScopeGames)
+}
+
+func (p *helpPlugin) handleTools(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	return p.handleScope(ctx, c, helpScopeTools)
+}
+
 func (p *helpPlugin) handleScope(ctx context.Context, c *sdk.Context, scope helpScope) (sdk.Result, error) {
 	if c == nil || c.Event == nil {
 		return sdk.Next, nil
@@ -469,14 +628,19 @@ func (p *helpPlugin) handleScope(ctx context.Context, c *sdk.Context, scope help
 	}
 	catalog, notice := p.catalogForEvent(c)
 	pages := helpCardPages(c, p.scopedCatalog(catalog, scope), p.active)
-	title, subtitle := "", ""
+	p.applyCoverURIs(ctx, c.Config, pages)
+	title, subtitle, footerIndex := "", "", ""
 	switch scope {
 	case helpScopeDeer:
-		title, subtitle = "鹿管帮助", "鹿与互助目录"
+		title, subtitle, footerIndex = "鹿管帮助", "鹿与互助目录", "DEER DIRECTORY · 鹿管索引"
 	case helpScopeNotice:
-		title, subtitle = "群管帮助", "群事件目录"
+		title, subtitle, footerIndex = "群管帮助", "群事件目录", "NOTICE DIRECTORY · 群管索引"
+	case helpScopeGames:
+		title, subtitle, footerIndex = "游艺帮助", "群聊游艺目录", "GAMES DIRECTORY · 游艺索引"
+	case helpScopeTools:
+		title, subtitle, footerIndex = "工具帮助", "实用扩展目录", "TOOLS DIRECTORY · 工具索引"
 	default:
-		title, subtitle = "鸢尾花帮助", "日常玩法目录"
+		title, subtitle, footerIndex = "鸢尾花帮助", "日常玩法目录", "LOGIER DIRECTORY · 鸢尾花索引"
 	}
 	heroURI := p.hero.dataURI(ctx, helpAccountID(c), helpGroupID(c))
 	for index := range pages {
@@ -485,6 +649,7 @@ func (p *helpPlugin) handleScope(ctx context.Context, c *sdk.Context, scope help
 		pages[index].Subtitle = subtitle
 		pages[index].BackHint = helpMainReturnText
 		pages[index].Notice = notice
+		pages[index].FooterIndex = footerIndex
 	}
 	fallback := func(reason string) (sdk.Result, error) {
 		return p.replyText(ctx, c, helpText(helpFullCardData(pages), reason))
@@ -530,10 +695,15 @@ func (p *helpPlugin) scopedCatalog(catalog []HelpGroup, scope helpScope) []HelpG
 		return nil
 	}
 	order := []string{"今日系列", "塔罗", "表情包"}
-	if scope == helpScopeDeer {
+	switch scope {
+	case helpScopeDeer:
 		order = []string{"鹿"}
-	} else if scope == helpScopeNotice {
+	case helpScopeNotice:
 		order = []string{"进退群通知"}
+	case helpScopeGames:
+		order = []string{"群聊游艺"}
+	case helpScopeTools:
+		order = []string{"实用扩展"}
 	}
 	byName := make(map[string]helpGroup, len(catalog))
 	for _, group := range catalog {
@@ -556,24 +726,87 @@ func helpVisibleItemCount(groups []helpGroup) int {
 	return count
 }
 
-func (p *helpPlugin) mainEntries(c *sdk.Context, catalog []HelpGroup) []helpMainEntry {
+// helpDirectEntries lists the shipped plugins that are not part of the three
+// grouped directories. The plugin ID is a plain string: this slice must not
+// import another plugin package, and every row is gated by the same live
+// availability provider as the catalogue, so a dormant plugin disappears.
+var helpDirectEntries = []struct {
+	PluginID   string
+	Name       string
+	Command    string
+	Desc       string
+	CountLabel string
+	Icon       int
+}{
+	{"rconsole", "R插件", "#R帮助", "B站、抖音、小红书、小黑盒、米游社解析与网易云点歌", "解析与点歌", 4},
+	{"memes.core", "土块表情", "#土块表情列表", "表情模板索引、分组与触发词查询", "表情索引", 2},
+	{"miao.profile", "喵喵面板", "#面板帮助", "角色面板、伤害、圣遗物评分、#更新面板与 UID 管理", "面板查询", 7},
+	{"stats", "指令排行", "#指令排行", "群内触发排行与主人全局指令统计", "触发统计", 68},
+	{"webpage", "网页预览", "发送网页链接", "网页与 GitHub 链接预览", "链接预览", 14},
+	{"speech", "水群统计", "#水群帮助", "群聊发言排行、个人跨群报告、全局统计与分级成就", "排行成就", 68},
+}
+
+func (p *helpPlugin) mainEntries(ctx context.Context, c *sdk.Context, catalog []HelpGroup) []helpMainEntry {
 	definitions := []struct {
 		scope         helpScope
 		name, command string
 		desc          string
 		iconURI       string
+		icon          int
 	}{
-		{helpScopeLogier, "鸢尾花", "#鸢尾花帮助", "运势、签到、算卦、塔罗、表情包、早安晚安、老婆与CP", helpLogierIconDataURI},
-		{helpScopeDeer, "鹿管", "#鹿管帮助", "鹿、鹿榜、鹿友与帮鹿", helpDeerIconDataURI},
-		{helpScopeNotice, "群管", "#群管帮助", "迎新与退群通知", helpNoticeIconDataURI},
+		{helpScopeLogier, "鸢尾花", "#鸢尾花帮助", "运势、签到、算卦、塔罗、表情包、早安晚安、老婆与CP", helpLogierIconDataURI, 0},
+		{helpScopeDeer, "鹿管", "#鹿管帮助", "鹿、鹿榜、鹿友与帮鹿", helpDeerIconDataURI, 0},
+		{helpScopeNotice, "群管", "#群管帮助", "迎新与退群通知", helpNoticeIconDataURI, 0},
 	}
-	entries := make([]helpMainEntry, 0, len(definitions))
+	entries := make([]helpMainEntry, 0, len(definitions)+len(helpDirectEntries)+2)
 	for _, definition := range definitions {
 		visible := filterHelpGroups(p.scopedCatalog(catalog, definition.scope), c, p.active)
 		entries = append(entries, helpMainEntry{
 			Name: definition.name, Command: definition.command, Desc: definition.desc,
 			CountLabel: fmt.Sprintf("%d 条", helpVisibleItemCount(visible)),
 			IconURI:    template.URL(definition.iconURI),
+			Icon:       definition.icon,
+			Scope:      definition.scope,
+		})
+	}
+	// Extension directories only appear while at least one extension in the
+	// group is running and enabled for this account/group. A build with only
+	// the built-in set keeps the original nine-row 923 px main menu.
+	for _, definition := range []struct {
+		scope         helpScope
+		name, command string
+		desc          string
+		iconURI       string
+		icon          int
+	}{
+		{helpScopeGames, "游艺", "#游艺帮助", "五子棋、猜成语、小游戏、面包、节奏签与派对", helpGamesIconDataURI, 7},
+		{helpScopeTools, "工具", "#工具帮助", "个人提醒、文字工具、番剧日历与主人手账", helpToolsIconDataURI, 14},
+	} {
+		visible := filterHelpGroups(p.scopedCatalog(catalog, definition.scope), c, p.active)
+		if len(visible) == 0 {
+			continue
+		}
+		entries = append(entries, helpMainEntry{
+			Name: definition.name, Command: definition.command, Desc: definition.desc,
+			CountLabel: fmt.Sprintf("%d 条", helpVisibleItemCount(visible)),
+			IconURI:    template.URL(definition.iconURI),
+			Icon:       definition.icon,
+			Scope:      definition.scope,
+		})
+	}
+	accountID, groupID := helpScopeIDs(c)
+	overrides := map[string]string(nil)
+	if c != nil {
+		overrides = helpCoverOverrides(c.Config)
+	}
+	for _, direct := range helpDirectEntries {
+		if p.active == nil || !p.active.Active(direct.PluginID, accountID, groupID) {
+			continue
+		}
+		entries = append(entries, helpMainEntry{
+			Name: direct.Name, Command: direct.Command, Desc: direct.Desc,
+			CountLabel: direct.CountLabel, Icon: direct.Icon, Direct: true,
+			PluginID: direct.PluginID, IconURI: p.coverURI(ctx, direct.PluginID, overrides),
 		})
 	}
 	return entries
@@ -598,6 +831,17 @@ func helpEventText(evt *sdk.Event) string {
 	return text.String()
 }
 
+func helpRenderOptions(data helpCardData) sdk.RenderOptions {
+	return sdk.RenderOptions{
+		Width:             700,
+		Height:            data.Height,
+		DeviceScaleFactor: 2,
+		WaitUntil:         sdk.WaitDocumentStable,
+		WaitSelector:      "#ready",
+		OmitBackground:    true,
+	}
+}
+
 func (p *helpPlugin) renderPages(ctx context.Context, c *sdk.Context, pages []helpCardData, fallback func(string) (sdk.Result, error)) (sdk.Result, error) {
 	if c.Render == nil {
 		return fallback("")
@@ -611,13 +855,7 @@ func (p *helpPlugin) renderPages(ctx context.Context, c *sdk.Context, pages []he
 		if err != nil {
 			return fallback(err.Error())
 		}
-		options := sdk.RenderOptions{
-			Width:             700,
-			Height:            data.Height,
-			DeviceScaleFactor: 2,
-			WaitUntil:         sdk.WaitDocumentStable,
-			WaitSelector:      "#ready",
-		}
+		options := helpRenderOptions(data)
 		key := helpImageKey(html, options)
 		if cached, ok := p.images.get(key); ok {
 			images = append(images, cached)
@@ -641,7 +879,7 @@ func (p *helpPlugin) renderPages(ctx context.Context, c *sdk.Context, pages []he
 		if err != nil {
 			return sdk.Stop, err
 		}
-		if result.MessageID > 0 {
+		if result.MessageID != 0 {
 			original, originalMIME := p.hero.original(pages[index].HeroURI)
 			storeCardOrigin(ctx, c, "help", result.MessageID, CardPoster{
 				URL: template.URL(pages[index].HeroURI), Original: original, OriginalMIME: originalMIME,
@@ -735,35 +973,48 @@ func helpCardPages(c *sdk.Context, catalog []HelpGroup, active HelpAvailability)
 		return []helpCardData{{
 			Title: helpTitle, Subtitle: helpSubtitle, Notice: helpNoticeText,
 			Footer: helpFooter, Version: HelpVersion, PageLabel: helpVersionLabel(1, 1),
-			EmptyText: helpEmptyText, Empty: true, Height: 620,
-			BrandCSS: template.CSS(pluginkit.BrandWatermarkCSS), BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+			EmptyText: helpEmptyText, Empty: true, Height: helpEmptyCardHeight,
+			FooterIndex: "LOGIER DIRECTORY · 鸢尾花索引",
+			Stats: []helpCardStat{
+				{Value: "0", Label: "当前分组"},
+				{Value: "0", Label: "可用指令"},
+				{Value: helpVersionLabel(1, 1), Label: "页码"},
+			},
 		}}
 	}
 	split := paginateHelpGroups(groups)
 	pages := make([]helpCardData, 0, len(split))
 	for index, groupPage := range split {
 		cardGroups := make([]helpCardGroup, 0, len(groupPage))
+		items := 0
 		for _, group := range groupPage {
-			items := make([]helpCardItem, 0, len(group.Items))
+			cardItems := make([]helpCardItem, 0, len(group.Items))
 			for _, item := range group.Items {
-				items = append(items, helpCardItem{
-					Title: truncateHelpRunes(item.Title, maxHelpTitleRunes),
-					Desc:  truncateHelpRunes(item.Desc, maxHelpDescRunes),
-					Icon:  item.Icon,
+				cardItems = append(cardItems, helpCardItem{
+					Title:    truncateHelpRunes(item.Title, maxHelpTitleRunes),
+					Desc:     truncateHelpRunes(item.Desc, maxHelpDescRunes),
+					Icon:     item.Icon,
+					PluginID: item.PluginID,
 				})
 			}
+			items += len(cardItems)
 			cardGroups = append(cardGroups, helpCardGroup{
 				Name:  truncateHelpRunes(group.Name, maxHelpGroupRunes),
-				Items: items,
+				Items: cardItems,
 			})
 		}
+		pageLabel := helpVersionLabel(index+1, len(split))
 		pages = append(pages, helpCardData{
 			Title: helpTitle, Subtitle: helpSubtitle, Notice: helpNoticeText,
 			Footer: helpFooter, Version: HelpVersion,
-			PageLabel: helpVersionLabel(index+1, len(split)),
+			PageLabel: pageLabel, FooterIndex: "LOGIER DIRECTORY · 鸢尾花索引",
 			EmptyText: helpEmptyText,
 			Groups:    cardGroups, Height: helpCardHeight(cardGroups),
-			BrandCSS: template.CSS(pluginkit.BrandWatermarkCSS), BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+			Stats: []helpCardStat{
+				{Value: strconv.Itoa(len(cardGroups)), Label: "当前分组"},
+				{Value: strconv.Itoa(items), Label: "可用指令"},
+				{Value: pageLabel, Label: "页码"},
+			},
 		})
 	}
 	return pages
@@ -795,7 +1046,7 @@ func paginateHelpGroups(groups []helpGroup) [][]helpGroup {
 			added += helpPanelMargin
 			if len(current)+1 > maxHelpPageGroups ||
 				rows+groupRows > maxHelpPageRows ||
-				helpCardFixedHeight+pageHeight+added > maxHelpCardHeight {
+				helpCardRenderFixedHeight+pageHeight+added > maxHelpCardHeight {
 				flush()
 				added = groupHeight
 			}
@@ -868,6 +1119,12 @@ func helpFullCardData(pages []helpCardData) helpCardData {
 	return all
 }
 
+// helpScopeIDs returns the runtime-preferred account/group pair used by both the
+// catalogue filter and the main-directory gating.
+func helpScopeIDs(c *sdk.Context) (int64, int64) {
+	return helpAccountID(c), helpGroupID(c)
+}
+
 // helpGroupID is the same precedence the visibility filter uses: the runtime
 // group when present, otherwise the raw event GroupID.
 func helpGroupID(c *sdk.Context) int64 {
@@ -903,18 +1160,7 @@ func helpAccountID(c *sdk.Context) int64 {
 // provider. It also caps the output so a future catalog cannot produce an
 // unbounded card or text reply.
 func filterHelpGroups(groups []helpGroup, c *sdk.Context, active HelpAvailability) []helpGroup {
-	accountID, groupID := int64(0), int64(0)
-	if c != nil && c.Event != nil {
-		accountID, groupID = c.Event.SelfID, c.Event.GroupID
-	}
-	if c != nil {
-		if c.Runtime.AccountID > 0 {
-			accountID = c.Runtime.AccountID
-		}
-		if c.Runtime.GroupID > 0 {
-			groupID = c.Runtime.GroupID
-		}
-	}
+	accountID, groupID := helpScopeIDs(c)
 	filtered := make([]helpGroup, 0, len(groups))
 	total := 0
 	for _, group := range groups {
@@ -992,74 +1238,38 @@ func helpText(data helpCardData, reason string) string {
 	return builder.String()
 }
 
-// helpTemplate combines the daily-wife card's midnight frame and left-aligned
-// hierarchy with a full-card illustration and an 8px white outer frame. Command
-// icons stay embedded; filtering and pagination budgets are unchanged.
+// helpTemplate is the shared glass-poster menu: a full-bleed illustration under
+// a 22 px rounded backdrop, a barely tinted container, a milkier header and stat
+// strip, one glass row per entry, a frosted usage strip and a footer that hosts
+// the #ready anchor. Command icons stay embedded; filtering and pagination
+// budgets are unchanged.
 const helpTemplate = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <style>
-{{.BrandCSS}}
-*{margin:0;padding:0;box-sizing:border-box}
-html{background:#1B1F3B}
-body{position:relative;width:700px;min-height:100vh;padding:24px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;background-color:#1B1F3B;background-image:linear-gradient(160deg,rgba(27,31,59,.74) 0%,rgba(38,43,82,.70) 55%,rgba(47,52,100,.68) 100%),{{.BackgroundCSS}};background-size:auto,cover;background-position:center,center;background-repeat:no-repeat;color:#EEF1FF}
-body::after{content:"";position:absolute;inset:0;z-index:20;pointer-events:none;box-shadow:inset 0 0 0 8px #FFFFFF}
-.container{position:relative;width:100%;min-height:calc(100vh - 48px);display:flex;flex-direction:column;border:1px solid rgba(184,179,251,.42);border-radius:22px;padding:24px;background:radial-gradient(circle at 82% 8%,rgba(235,185,219,.16),transparent 55%);box-shadow:0 18px 40px rgba(0,0,0,.35);overflow:hidden;
---brand-title:#E4E7FF;--brand-sub:rgba(228,231,255,.72);--brand-star-filter:brightness(1.12)}
-.container::after{content:"";position:absolute;right:-42px;top:-42px;width:150px;height:150px;border-radius:50%;border:1px solid rgba(235,185,219,.22);pointer-events:none}
-.panel{position:relative;z-index:1;flex:1;display:flex;flex-direction:column}
-.head-box{height:54px;min-height:54px;margin-bottom:14px;border-bottom:1px solid rgba(184,179,251,.18)}
-.head-box .title{font-size:26px;line-height:32px;font-weight:750;letter-spacing:.03em;color:#F6F7FF}
-.head-box .label{margin-top:3px;font-size:12px;line-height:17px;color:#B3B8DC;letter-spacing:.04em}
-.cont-box{margin-top:12px;flex:0 0 auto}
-.head-box + .cont-box{margin-top:0}
-.help-group{height:20px;margin-bottom:10px;overflow:hidden;color:#B9AFE0;font-size:13px;line-height:20px;font-weight:700;letter-spacing:.16em;white-space:nowrap;text-overflow:ellipsis}
-.help-table{display:grid;grid-template-columns:2px minmax(0,1fr);column-gap:14px}
-.group-rule{display:block;width:2px;height:100%;border-radius:2px;background:linear-gradient(180deg,rgba(235,185,219,.65),rgba(235,185,219,.05))}
-.group-items{min-width:0}
-.help-table .td{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;align-items:center;width:100%;height:52px;border-bottom:1px solid rgba(184,179,251,.14)}
-.help-table .td:last-child{border-bottom:0}
-.help-icon{width:32px;height:32px;display:block;border-radius:7px;background:{{.IconSpriteCSS}} 0 0 no-repeat;background-size:320px auto;box-shadow:0 1px 2px rgba(0,0,0,.24)}
-.plugin-icon{background:rgba(255,255,255,.92);object-fit:contain}
-.help-title{display:block;overflow:hidden;color:#F3E9FF;font-size:14px;line-height:18px;font-weight:700;white-space:nowrap;text-overflow:ellipsis}
-.help-desc{display:block;overflow:hidden;margin-top:1px;color:#B3B8DC;font-size:12px;line-height:16px;font-weight:400;white-space:nowrap;text-overflow:ellipsis}
-.main-section-title{height:20px;margin-bottom:10px;color:#B9AFE0;font-size:13px;line-height:20px;font-weight:700;letter-spacing:.16em}
-.main-entries{display:flex;flex-direction:column}
-.container.main .head-box{height:50px;min-height:50px;margin-bottom:10px}
-.container.main .brand-footer{height:37px;min-height:37px}
-.plugin-entry{display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;align-items:center;width:100%;height:50px;border-bottom:1px solid rgba(184,179,251,.14)}
-.plugin-entry:last-child{border-bottom:0}
-.plugin-copy{display:block;min-width:0}
-.plugin-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
-.plugin-bottom{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0;margin-top:2px}
-.plugin-name{color:#F3E9FF;font-size:14px;line-height:18px;font-weight:700;white-space:nowrap}
-.plugin-command{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:2px 8px;border-radius:999px;background:rgba(235,185,219,.14);border:1px solid rgba(235,185,219,.32);color:#FFE3F3;font-size:11px;line-height:16px;font-weight:700;white-space:nowrap}
-.plugin-desc{display:block;overflow:hidden;min-width:0;color:#B3B8DC;font-size:12px;line-height:16px;white-space:nowrap;text-overflow:ellipsis}
-.plugin-count{flex:0 0 auto;color:#9AA1C6;font-size:11px;line-height:16px;font-weight:600;white-space:nowrap;text-align:right}
-.back-hint{margin-left:auto;margin-right:14px;padding-bottom:3px;color:#9AA1C6;font-size:11px;line-height:16px;white-space:nowrap}
-.empty-box{height:205px;min-height:205px;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center}
-.empty-box .empty{font-size:16px;line-height:1.8;color:#B3B8DC}
-.notice{margin:14px 0 0;padding-top:13px;border-top:1px solid rgba(184,179,251,.18);color:#9AA1C6;font-size:11px;line-height:17px;text-align:left;word-break:break-all}
-.brand-footer{margin-top:auto;padding-top:8px;height:46px;min-height:46px;display:flex;align-items:flex-end;justify-content:space-between;position:relative;text-align:left}
-.brand-footer .brand-star{width:28px;height:28px;flex-basis:28px}
-.page-label{padding-bottom:3px;color:#9AA1C6;font-size:12px;line-height:18px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.08em}
+{{.PosterCSS}}
+.backdrop{background-image:linear-gradient(160deg,rgba(27,31,59,.24) 0%,rgba(38,43,82,.14) 55%,rgba(47,52,100,.08) 100%),{{.BackgroundCSS}}}
+.usage{margin-top:14px}
+.usage p{font-size:12px;line-height:22px;color:#DBE1F5;word-break:break-all}
+.usage p.back{color:#C9D0EC}
+.usage p.notice{color:#C3CBE6}
+.empty{margin-top:14px;padding:34px calc(var(--grid-pad) - 1px);border:1px solid var(--glass-edge);border-radius:12px;background:rgba(15,19,40,.15);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);text-align:center;font-size:15px;line-height:24px;color:#DBE1F5}
+.footer .index{display:inline-flex;align-items:center;gap:8px}
+.footer .index b{color:#E6EAFB;font-weight:700;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
-<div class="container{{if .Main}} main{{end}}{{if .Empty}} empty{{end}}" id="ready">
-<div class="panel">
-<div class="head-box">
+<div class="backdrop" aria-hidden="true"></div>
+<div class="container">
+<div class="header">
 <div class="title">{{.Title}}</div>
-<div class="label">{{.Subtitle}} · v{{.Version}}</div>
+<div class="subtitle">{{.Subtitle}} · v{{.Version}}</div>
 </div>
-{{if .Main}}<div class="main-section-title">插件入口</div><div class="main-entries">{{range .Entries}}<div class="plugin-entry"><img class="help-icon plugin-icon" src="{{.IconURI}}" alt=""><span class="plugin-copy"><span class="plugin-heading"><strong class="plugin-name">{{.Name}}</strong><span class="plugin-command">{{.Command}}</span></span><span class="plugin-bottom"><span class="plugin-desc">{{.Desc}}</span><span class="plugin-count">{{.CountLabel}}</span></span></span></div>{{end}}</div>{{else}}{{if .Empty}}<div class="empty-box"><div class="empty">{{.EmptyText}}</div></div>{{else}}{{range .Groups}}<div class="cont-box">
-<div class="help-group">{{.Name}}</div>
-<div class="help-table"><span class="group-rule"></span><div class="group-items">{{range .Items}}<div class="td"><span class="help-icon" style="background-position:-{{.IconX}}px -{{.IconY}}px"></span><span class="command-copy"><strong class="help-title">{{.Title}}</strong><span class="help-desc">{{.Desc}}</span></span></div>{{end}}</div></div>
-</div>{{end}}{{end}}{{end}}
-{{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
-<div class="brand-footer">{{.BrandFooter}}{{if .BackHint}}<span class="back-hint">{{.BackHint}}</span>{{end}}<span class="page-label">{{.PageLabel}}</span></div>
-</div>
+{{if .Stats}}<div class="stats">{{range .Stats}}<div class="stat"><b>{{.Value}}</b><span>{{.Label}}</span></div>{{end}}</div>{{end}}
+{{if .Main}}<div class="section-title">插件入口 · 发送命令查看明细</div><div class="rows">{{range .Entries}}<div class="row main-row">{{if .IconURI}}<img class="icon-img" src="{{.IconURI}}" alt="">{{else}}<span class="icon" style="background-image:{{$.IconSpriteCSS}};background-position:-{{.IconX}}px -{{.IconY}}px"></span>{{end}}<span class="copy"><span class="head"><strong class="name">{{.Name}}</strong><span class="pill">{{.Command}}</span><span class="meta">{{.CountLabel}}</span></span><span class="desc">{{.Desc}}</span></span></div>{{end}}</div>{{else}}{{if .Empty}}<div class="empty">{{.EmptyText}}</div>{{else}}{{range .Groups}}<div class="section-title">{{.Name}}</div><div class="rows">{{range .Items}}<div class="row command-row">{{if .IconURI}}<img class="icon-img" src="{{.IconURI}}" alt="">{{else}}<span class="icon" style="background-image:{{$.IconSpriteCSS}};background-position:-{{.IconX}}px -{{.IconY}}px"></span>{{end}}<span class="copy"><span class="name">{{.Title}}</span><span class="desc">{{.Desc}}</span></span></div>{{end}}</div>{{end}}{{end}}{{end}}
+<div class="usage">{{range .Usage}}<p>{{.}}</p>{{end}}{{if .BackHint}}<p class="back">{{.BackHint}}</p>{{end}}{{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}</div>
+<div class="footer" id="ready"><span>{{.Footer}}</span><span class="index">{{.FooterIndex}}<b>{{.PageLabel}}</b></span></div>
 </div>
 </body>
 </html>`

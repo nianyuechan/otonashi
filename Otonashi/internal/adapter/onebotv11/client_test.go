@@ -422,6 +422,26 @@ func TestSendMessageDecodesEchoResponseAndRetcode(t *testing.T) {
 	receiveAction(t, fake)
 }
 
+func TestSendMessageDecodesNegativeSnowLumaID(t *testing.T) {
+	fake := newFakeOneBotServer(t, "signed-response-token")
+	fake.nextMessageID.Store(-2)
+	client := newTestClient(t, fake.url(), "signed-response-token", noopDispatcher{})
+	runClient(t, client)
+	waitClientReady(t, fake, client, 1)
+
+	result, err := client.SendMessage(context.Background(), message.Outgoing{
+		MessageType: "group", GroupID: 2001,
+		Message: []message.Segment{message.Text("synthetic")},
+	})
+	if err != nil {
+		t.Fatalf("SendMessage() error = %v", err)
+	}
+	if result.MessageID != -1 {
+		t.Fatalf("message_id = %d, want -1", result.MessageID)
+	}
+	receiveAction(t, fake)
+}
+
 func TestSendForwardMessageAndSendPokeUseOneBotActions(t *testing.T) {
 	fake := newFakeOneBotServer(t, "forward-token")
 	client := newTestClient(t, fake.url(), "forward-token", noopDispatcher{})

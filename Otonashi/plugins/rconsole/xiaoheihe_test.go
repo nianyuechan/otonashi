@@ -273,7 +273,7 @@ func TestXHHCardTextOnlyHTMLHasNoCoverContainer(t *testing.T) {
 		t.Fatal("text-only card left a cover placeholder")
 	}
 	if !strings.Contains(html, "xhh-title") || !strings.Contains(html, `class="brand-mark"`) ||
-		!strings.Contains(html, "by Rukawa") || strings.Contains(html, "HEYBOX · RCONSOLE") {
+		!strings.Contains(html, "音无") || strings.Contains(html, "by Rukawa") || strings.Contains(html, "HEYBOX · RCONSOLE") {
 		t.Fatalf("text card lost required structure: %s", html)
 	}
 }
@@ -464,8 +464,8 @@ func TestXHHHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaoheiheMessage = %v, %v", result, err)
 	}
-	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v5:10001:197821301"); err != nil {
-		t.Fatalf("v5 card cache key missing: %v", err)
+	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v6:10001:197821301"); err != nil {
+		t.Fatalf("v6 card cache key missing: %v", err)
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {
@@ -548,6 +548,12 @@ func (r *liveGoRenderRenderer) Render(ctx context.Context, request sdk.RenderReq
 	}
 	if request.Options.WaitSelector != "" {
 		options["wait_selector"] = request.Options.WaitSelector
+	}
+	if request.Options.DeviceScaleFactor > 0 {
+		options["device_scale_factor"] = request.Options.DeviceScaleFactor
+	}
+	if request.Options.OmitBackground {
+		options["omit_background"] = true
 	}
 	if request.Options.Timeout > 0 {
 		options["timeout_ms"] = request.Options.Timeout.Milliseconds()

@@ -16,9 +16,9 @@ import (
 
 const (
 	liveScopeToken   = "live-scope-offline-token"
-	liveScopeAccount = int64(2081344177)
-	liveScopeUser    = int64(1486632609)
-	liveScopeGroup   = int64(975187093)
+	liveScopeAccount = int64(200001)
+	liveScopeUser    = int64(100001)
+	liveScopeGroup   = int64(900001)
 )
 
 // TestLiveScopeAdmission runs the ordinary default product assembly behind the
@@ -30,11 +30,12 @@ func TestLiveScopeAdmission(t *testing.T) {
 	defer cancel()
 
 	harness := newAssemblyHarness(t, ctx, liveScopeToken, assemblyRenderPNG(t))
-	configPath := writeLiveScopeConfig(t, harness, filepath.Join(t.TempDir(), "live-scope.sqlite"))
+	configPath := writeLiveScopeConfig(t, harness, filepath.Join(sqliteTempDir(t), "live-scope.sqlite"))
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemes(t, &cfg)
 	// No global allow lists: only the live scope can reject the out-of-scope
 	// events below, so this test does not pass because policy already blocked
 	// them.
@@ -79,12 +80,12 @@ func TestLiveScopeAdmission(t *testing.T) {
 	harness.step(t, application, assemblyGroupEvent(liveScopeAccount, liveScopeGroup+1, liveScopeUser, "#签到"), want)
 
 	// 4. Another user in the authorised group is rejected. A group check-in
-	for otherUser := range map[int64]struct{}{2447761484: {}, 1000000001: {}} {
+	for otherUser := range map[int64]struct{}{100002: {}, 1000000001: {}} {
 		harness.step(t, application, assemblyGroupEvent(liveScopeAccount, liveScopeGroup, otherUser, "#签到"), want)
 	}
 
 	// 5. Another user's private command is rejected.
-	harness.step(t, application, assemblyPrivateEvent(liveScopeAccount, 2447761484, "#签到"), want)
+	harness.step(t, application, assemblyPrivateEvent(liveScopeAccount, 100002, "#签到"), want)
 
 	// 6. Events from the wrong bot account are rejected in both contexts.
 	harness.step(t, application, assemblyPrivateEvent(liveScopeAccount+1, liveScopeUser, "#签到"), want)
@@ -92,7 +93,7 @@ func TestLiveScopeAdmission(t *testing.T) {
 
 	// 7. A rejected help command must not reach the renderer either: no reply
 	// and no render request proves the provider layer was never called.
-	harness.step(t, application, assemblyGroupEvent(liveScopeAccount, liveScopeGroup, 2447761484, "#鸢尾花帮助"), want)
+	harness.step(t, application, assemblyGroupEvent(liveScopeAccount, liveScopeGroup, 100002, "#鸢尾花帮助"), want)
 	if got := harness.renderCalls.Load(); got != renderAfterAllowed {
 		t.Fatalf("render calls after rejected help = %d, want unchanged at %d", got, renderAfterAllowed)
 	}
@@ -105,18 +106,18 @@ func TestLiveScopeAdmission(t *testing.T) {
 	// 9. Storage proves the rejected events left no plugin state. The allowed
 	// private check-in is the only sign write; all group boards, other-user
 	// records and wrong-account records must be absent.
-	checkKeyExists(t, application, "logier.sign", "sign:user:2081344177:1486632609")
-	checkKeyExists(t, application, "logier.sign", "sign:user:9999:1486632609", false)
+	checkKeyExists(t, application, "logier.sign", "sign:user:200001:100001")
+	checkKeyExists(t, application, "logier.sign", "sign:user:9999:100001", false)
 	for _, key := range []string{
-		"sign:group:2081344177:975187094",
-		"sign:group:2081344177:975187093",
-		"sign:group:9999:975187093",
-		"sign:user:2081344177:2447761484",
-		"sign:user:2081344177:1000000001",
+		"sign:group:200001:900002",
+		"sign:group:200001:900001",
+		"sign:group:9999:900001",
+		"sign:user:200001:100002",
+		"sign:user:200001:1000000001",
 	} {
 		checkKeyExists(t, application, "logier.sign", key, false)
 	}
-	checkKeyExists(t, application, "logier.welcome", "welcome:2081344177:975187093", false)
+	checkKeyExists(t, application, "logier.welcome", "welcome:200001:900001", false)
 
 	if calls, failures := harness.renderCalls.Load(), harness.renderFailures.Load(); calls != 1 || failures != 1 {
 		t.Fatalf("render attempts = %d (failures %d), want exactly the one allowed check-in render", calls, failures)

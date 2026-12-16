@@ -105,6 +105,7 @@ func newAccountE2EApplication(t *testing.T, document string) *app.App {
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
 	}
+	withOfflineMemes(t, &cfg)
 	application, err := app.New(cfg)
 	if err != nil {
 		t.Fatalf("app.New() error = %v", err)
@@ -229,7 +230,7 @@ func TestAccountLibrariesThroughOrdinaryConfigAndFakeOneBot(t *testing.T) {
           - command: '早上好'
             category: '猫图'`
 	application := newAccountE2EApplication(t, fixtures.configDocument(
-		harness, filepath.ToSlash(filepath.Join(t.TempDir(), "account-library.sqlite")), roots, settings))
+		harness, filepath.ToSlash(filepath.Join(tempStoreDir(t), "account-library.sqlite")), roots, settings))
 	defer application.Close()
 	harness.start(t, application)
 	defer harness.stop(t, cancel)
@@ -350,7 +351,7 @@ func TestAccountLibrariesThroughOrdinaryConfigAndFakeOneBot(t *testing.T) {
 	// carries the account copy.
 	failureHarness := newFakeOneBotHarness(t, ctx)
 	failureApplication := newAccountE2EApplication(t, fixtures.configDocument(
-		failureHarness, filepath.ToSlash(filepath.Join(t.TempDir(), "account-library-failure.sqlite")), roots, settings))
+		failureHarness, filepath.ToSlash(filepath.Join(tempStoreDir(t), "account-library-failure.sqlite")), roots, settings))
 	defer failureApplication.Close()
 	failureHarness.start(t, failureApplication)
 	defer failureHarness.stop(t, cancel)
@@ -478,7 +479,7 @@ func TestAccountLibrariesWithoutDefaultNeverBorrow(t *testing.T) {
           - command: '#猫图'
             category: '猫图'`
 	application := newAccountE2EApplication(t, fixtures.configDocument(
-		harness, filepath.ToSlash(filepath.Join(t.TempDir(), "account-no-default.sqlite")), roots, settings))
+		harness, filepath.ToSlash(filepath.Join(tempStoreDir(t), "account-no-default.sqlite")), roots, settings))
 	defer application.Close()
 	harness.start(t, application)
 	defer harness.stop(t, cancel)
@@ -528,7 +529,7 @@ func TestLegacySingleRootAndZeroConfigHelpStayUnchanged(t *testing.T) {
 		harness := newFakeOneBotHarness(t, ctx)
 		roots := fmt.Sprintf("  emoji_library_root: %q", filepath.ToSlash(fixtures.rootD))
 		application := newAccountE2EApplication(t, fixtures.configDocument(
-			harness, filepath.ToSlash(filepath.Join(t.TempDir(), "legacy-single-root.sqlite")), roots, ""))
+			harness, filepath.ToSlash(filepath.Join(tempStoreDir(t), "legacy-single-root.sqlite")), roots, ""))
 		defer application.Close()
 		harness.start(t, application)
 		defer harness.stop(t, cancel)
@@ -551,7 +552,7 @@ func TestLegacySingleRootAndZeroConfigHelpStayUnchanged(t *testing.T) {
 		harness := newFakeOneBotHarness(t, ctx)
 		roots := `  emoji_library_root: ""`
 		application := newAccountE2EApplication(t, fixtures.configDocument(
-			harness, filepath.ToSlash(filepath.Join(t.TempDir(), "legacy-zero-config.sqlite")), roots, ""))
+			harness, filepath.ToSlash(filepath.Join(tempStoreDir(t), "legacy-zero-config.sqlite")), roots, ""))
 		defer application.Close()
 		harness.start(t, application)
 		defer harness.stop(t, cancel)

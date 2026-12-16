@@ -593,6 +593,9 @@ func startPerfE2EApp(t *testing.T, probe *perfE2EProbe, cfg perfE2EAppConfig) *p
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
+	// Keep a built-in assembly's generator probe offline; the disabled-assembly
+	// scenarios ignore the extra settings anyway.
+	withOfflineMemesEnabled(t, &loaded)
 	options := Options{}
 	helpOptions := func(catalog []logier.HelpGroup, active logier.HelpAvailability) logier.HelpOptions {
 		return logier.HelpOptions{Catalog: catalog, Active: active}
@@ -713,7 +716,7 @@ func writePerfE2EConfig(t *testing.T, probe *perfE2EProbe, cfg perfE2EAppConfig)
 	document.WriteString("debug:\n  enabled: false\n  reply: \"[Otonashi] perf e2e\"\n")
 	fmt.Fprintf(&document, "dispatch:\n  max_concurrent: %d\n  queue_size: 256\n", cfg.dispatchMax)
 	document.WriteString("storage:\n  backend: sqlite\n")
-	fmt.Fprintf(&document, "  path: %s\n", quoted(filepath.Join(t.TempDir(), "state.sqlite")))
+	fmt.Fprintf(&document, "  path: %s\n", quoted(filepath.Join(sqliteTempDir(t), "state.sqlite")))
 	if len(cfg.menuGroups) > 0 {
 		document.WriteString("plugins:\n  settings:\n")
 		plugins := []string{logier.SignPluginID, logier.TarotPluginID, logier.MarryPluginID, logier.FortunePluginID}

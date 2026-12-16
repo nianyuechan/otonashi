@@ -774,7 +774,7 @@ func (p *signPlugin) replyCard(ctx context.Context, c *sdk.Context, data signCar
 		outboundBytes, format := signSegmentSize(segment)
 		sendStart := time.Now()
 		result, sendErr := c.Reply(ctx, cardSegments(c.Event, segment)...)
-		if sendErr == nil && result.MessageID > 0 {
+		if sendErr == nil && result.MessageID != 0 {
 			storeCardOrigin(ctx, c, "sign", result.MessageID, data.Poster)
 		}
 		p.logger.Info("sign card reply",

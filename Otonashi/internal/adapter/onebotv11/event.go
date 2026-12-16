@@ -39,6 +39,7 @@ type wireEvent struct {
 	Flag          string            `json:"flag"`
 	Comment       string            `json:"comment"`
 	Interval      int64             `json:"interval"`
+	Duration      int64             `json:"duration"`
 	Status        map[string]any    `json:"status"`
 }
 
@@ -69,6 +70,7 @@ func DecodeEvent(data []byte) (*event.Event, error) {
 		Flag:          wire.Flag,
 		Comment:       wire.Comment,
 		Interval:      wire.Interval,
+		Duration:      wire.Duration,
 		Status:        wire.Status,
 	}
 	if wire.PostType == "notice" {

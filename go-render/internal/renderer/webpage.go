@@ -90,6 +90,7 @@ type WebpageService struct {
 	rebuildMu         sync.Mutex
 	browser           WebpageExecutor
 	browserGeneration uint64
+	closeErr          error
 }
 
 func NewWebpageService(parent context.Context, config WebpageServiceConfig) *WebpageService {
@@ -269,6 +270,12 @@ func (s *WebpageService) closeBrowser() error {
 func (s *WebpageService) Done() <-chan struct{} { return s.ctx.Done() }
 
 func (s *WebpageService) Inspect(ctx context.Context, request api.WebpageRequest) (api.WebpageResponse, error) {
+	// A nil receiver happens when -allow-webpage is off: main passes a typed-nil
+	// *WebpageService into the httpapi.WebpageRenderer interface, so the handler's
+	// own nil check cannot see it. Report "disabled" instead of panicking on s.limits.
+	if s == nil {
+		return api.WebpageResponse{}, &api.Error{Code: api.CodeWebpageDisabled, Message: "webpage inspection is disabled; start go-render with -allow-webpage"}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -328,9 +335,13 @@ func (s *WebpageService) worker() {
 				continue
 			}
 			timeout := time.Duration(job.req.Options.TimeoutMS) * time.Millisecond
-			runCtx, cancel := context.WithTimeout(job.ctx, timeout)
+			jobCtx, cancelJob := context.WithCancel(job.ctx)
+			stopOnServiceClose := context.AfterFunc(s.ctx, cancelJob)
+			runCtx, cancel := context.WithTimeout(jobCtx, timeout)
 			response, err := browser.Inspect(runCtx, job.req)
 			cancel()
+			stopOnServiceClose()
+			cancelJob()
 			if done(browser.Done()) {
 				s.invalidateBrowser(generation)
 			}
@@ -347,16 +358,52 @@ func (s *WebpageService) worker() {
 	}
 }
 
-func (s *WebpageService) Close() error {
-	var closeErr error
+// CloseContext stops accepting work, cancels in-flight inspections and waits
+// for workers up to ctx. If workers do not finish before ctx expires it force
+// closes the browser and returns ctx.Err() instead of blocking forever
+// (ADR 0013 §3.3).
+func (s *WebpageService) CloseContext(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+	}
 	s.closeOnce.Do(func() {
 		s.closed.Store(true)
 		s.ready.Store(false)
 		s.cancel()
-		s.workers.Wait()
-		closeErr = s.closeBrowser()
+		workersDone := make(chan struct{})
+		go func() {
+			s.workers.Wait()
+			close(workersDone)
+		}()
+		select {
+		case <-workersDone:
+			s.closeErr = s.closeBrowser()
+		default:
+			select {
+			case <-workersDone:
+				s.closeErr = s.closeBrowser()
+			case <-ctx.Done():
+				_ = s.closeBrowser()
+				s.closeErr = ctx.Err()
+			}
+		}
 	})
-	return closeErr
+	return s.closeErr
+}
+
+// Close keeps the historical signature and applies a bounded 10 second budget.
+func (s *WebpageService) Close() error {
+	if s == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.CloseContext(ctx)
 }
 
 func webpageServiceError(err error) error {
@@ -407,10 +454,21 @@ func newChromedpWebpageBrowser(parent context.Context, config WebpageBrowserConf
 func (b *webpageBrowser) Done() <-chan struct{} { return b.ctx.Done() }
 
 func (b *webpageBrowser) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	err := chromedp.Cancel(ctx)
-	b.allocCancel()
+	if b == nil {
+		return nil
+	}
+	var err error
+	if b.ctx != nil && b.ctx.Err() == nil {
+		// Cancel must be driven from the browser's own context; a detached
+		// context cannot resolve the *chromedp.Context and always fails with
+		// chromedp.ErrInvalidContext (ADR 0013 §3.3).
+		ctx, cancel := context.WithTimeout(b.ctx, 5*time.Second)
+		err = chromedp.Cancel(ctx)
+		cancel()
+	}
+	if b.allocCancel != nil {
+		b.allocCancel()
+	}
 	if b.proxy != nil {
 		if proxyErr := b.proxy.Close(); err == nil {
 			err = proxyErr
@@ -630,6 +688,16 @@ func (p *webpageProbe) result(requestURL string) (int, string, []string) {
 }
 
 func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequest) (api.WebpageResponse, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if _, hasDeadline := parent.Deadline(); !hasDeadline && request.Options.TimeoutMS > 0 {
+		// Direct callers without a deadline still need a bounded total budget
+		// instead of relying on chromedp.WithPollingTimeout(0) alone.
+		var deadlineCancel context.CancelFunc
+		parent, deadlineCancel = context.WithTimeout(parent, time.Duration(request.Options.TimeoutMS)*time.Millisecond)
+		defer deadlineCancel()
+	}
 	if webpageDomainDenied(request.URL, request.Options.AllowedDomains, request.Options.BlockedDomains) {
 		return api.WebpageResponse{}, webpageDomainBlockedError()
 	}
@@ -641,6 +709,11 @@ func (b *webpageBrowser) Inspect(parent context.Context, request api.WebpageRequ
 	}
 	pageCtx, pageCancel := chromedp.NewContext(b.ctx, chromedp.WithNewBrowserContext())
 	defer pageCancel()
+	// Propagate caller timeout/cancel and service shutdown to pageCtx so every
+	// waiting CDP call, poll, screenshot wait and fetch goroutine is interrupted
+	// promptly (ADR 0013 §3.3).
+	stopCaller := context.AfterFunc(parent, pageCancel)
+	defer stopCaller()
 	startCtx, startCancel := context.WithTimeout(parent, 20*time.Second)
 	defer startCancel()
 	if err := initializeTarget(startCtx, pageCtx); err != nil {

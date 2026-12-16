@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/png"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"mime"
 	"net/http"
@@ -30,8 +32,15 @@ const (
 )
 
 type Request struct {
-	HTML    string        `json:"html"`
-	Options RenderOptions `json:"options"`
+	HTML string `json:"html"`
+	// FilePath optionally renders a local HTML file through the render
+	// service's file:// path (requires the service to be started with
+	// -render-file-root). Empty keeps the inline-HTML contract.
+	FilePath string `json:"file_path,omitempty"`
+	// FileRoot mirrors the server-side internal allowlist field. It is never
+	// serialized, so the wire contract stays identical to go-render's api.Request.
+	FileRoot string        `json:"-"`
+	Options  RenderOptions `json:"options"`
 }
 
 type RenderOptions struct {
@@ -42,12 +51,16 @@ type RenderOptions struct {
 	WaitUntil         string  `json:"wait_until,omitempty"`
 	WaitSelector      string  `json:"wait_selector,omitempty"`
 	OmitBackground    bool    `json:"omit_background,omitempty"`
+	CaptureSelector   string  `json:"capture_selector,omitempty"`
+	ImageFormat       string  `json:"image_format,omitempty"`
+	ImageQuality      int     `json:"image_quality,omitempty"`
 }
 
 type Image struct {
 	Data   []byte
 	Width  int
 	Height int
+	Format string
 }
 
 type Outcome struct {
@@ -174,7 +187,7 @@ func NewClient(opts Options) (*Client, error) {
 	}, nil
 }
 
-// Render 调用独立渲染服务，并返回已校验 PNG 头部信息的图像。
+// Render 调用独立渲染服务，并返回已校验格式与头部信息的图像。
 func (c *Client) Render(ctx context.Context, request Request) (Image, error) {
 	c.requestsTotal.Add(1)
 	image, err := c.render(ctx, request)
@@ -233,7 +246,13 @@ func (c *Client) RenderWithFallback(ctx context.Context, request Request) Outcom
 		case ErrorTimeout:
 			reason = "渲染超时，请稍后重试。"
 		case ErrorInvalidArgument:
+			// 413 is not a caller mistake: the card is larger than the render
+			// service accepts. Saying "invalid request" sends operators hunting
+			// for bad input while the real fix is the body limit or file://.
 			reason = "渲染请求无效，请检查输入。"
+			if renderErr.StatusCode == http.StatusRequestEntityTooLarge {
+				reason = "渲染内容超过渲染服务的大小上限，请联系管理员调大上限或改用本地文件渲染。"
+			}
 		case ErrorUnauthorized:
 			reason = "渲染服务鉴权失败，请检查 auth_token 配置。"
 		case ErrorInvalidImage:
@@ -251,7 +270,7 @@ func (c *Client) validateRequest(request *Request) *Error {
 	invalid := func(message string) *Error {
 		return &Error{Kind: ErrorInvalidArgument, Code: "invalid_argument", Message: message}
 	}
-	if strings.TrimSpace(request.HTML) == "" {
+	if request.FilePath == "" && strings.TrimSpace(request.HTML) == "" {
 		return invalid("html 不能为空")
 	}
 	if request.Options.Width < 0 || request.Options.Width > 8192 || request.Options.Height < 0 || request.Options.Height > 8192 {
@@ -276,6 +295,19 @@ func (c *Client) validateRequest(request *Request) *Error {
 	}
 	if len(request.Options.WaitSelector) > 2048 {
 		return invalid("wait_selector 不能超过 2048 字节")
+	}
+	if len(request.Options.CaptureSelector) > 2048 {
+		return invalid("capture_selector 不能超过 2048 字节")
+	}
+	switch strings.ToLower(strings.TrimSpace(request.Options.ImageFormat)) {
+	case "":
+	case "png", "jpeg":
+		request.Options.ImageFormat = strings.ToLower(strings.TrimSpace(request.Options.ImageFormat))
+	default:
+		return invalid("image_format 必须是 png 或 jpeg")
+	}
+	if request.Options.ImageQuality < 0 || request.Options.ImageQuality > 100 {
+		return invalid("image_quality 必须在 0 到 100 之间")
 	}
 	return nil
 }
@@ -307,8 +339,8 @@ func (c *Client) doAttempt(ctx context.Context, payload []byte, attempt int) (Im
 		return Image{}, responseError(response, attempt)
 	}
 	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if err != nil || mediaType != "image/png" {
-		return Image{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_content_type", Message: "渲染服务未返回 image/png", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
+	if err != nil || (mediaType != "image/png" && mediaType != "image/jpeg") {
+		return Image{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_content_type", Message: "渲染服务未返回 image/png 或 image/jpeg", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, c.maxResponseBytes+1))
 	if err != nil {
@@ -317,11 +349,11 @@ func (c *Client) doAttempt(ctx context.Context, payload []byte, attempt int) (Im
 	if int64(len(data)) > c.maxResponseBytes {
 		return Image{}, &Error{Kind: ErrorInvalidImage, Code: "image_too_large", Message: "渲染图片超过响应大小上限", StatusCode: response.StatusCode, Attempts: attempt}
 	}
-	config, err := png.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return Image{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_png", Message: "渲染服务返回了无法读取头部信息的 PNG", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || format != strings.TrimPrefix(mediaType, "image/") {
+		return Image{}, &Error{Kind: ErrorInvalidImage, Code: "invalid_image", Message: "渲染服务返回的图片与 Content-Type 不符或无法读取", StatusCode: response.StatusCode, Attempts: attempt, Err: err}
 	}
-	return Image{Data: data, Width: config.Width, Height: config.Height}, nil
+	return Image{Data: data, Width: config.Width, Height: config.Height, Format: format}, nil
 }
 
 type wireError struct {

@@ -218,7 +218,9 @@ func firstCase(t *testing.T, document map[string]any) map[string]any {
 	return item
 }
 
-func TestCLIOriginal37CasesAreStable(t *testing.T) {
+// TestCLIStableCaseMatrix pins the reviewed matrix the CLI aggregates: three
+// manifests, 52 cases (6 decoder + 16 core + 30 plugin), all PASS.
+func TestCLIStableCaseMatrix(t *testing.T) {
 	args := []string{
 		"-manifest", manifestPath("decoder-manifest.json"),
 		"-manifest", manifestPath("b1-core-manifest.json"),
@@ -233,13 +235,13 @@ func TestCLIOriginal37CasesAreStable(t *testing.T) {
 		t.Fatalf("two independent runs produced different stdout")
 	}
 	document := decodeReport(t, firstStdout)
-	if document.Summary.Total != 37 || document.Summary.Pass != 37 || document.Summary.Fail != 0 || document.Summary.NotRun != 0 || document.Summary.Error != 0 {
-		t.Fatalf("summary = %+v, want 37 PASS", document.Summary)
+	if document.Summary.Total != 52 || document.Summary.Pass != 52 || document.Summary.Fail != 0 || document.Summary.NotRun != 0 || document.Summary.Error != 0 {
+		t.Fatalf("summary = %+v, want 52 PASS", document.Summary)
 	}
 	if document.Suite != "otonashi-m0-contract-replay" {
 		t.Fatalf("suite = %q", document.Suite)
 	}
-	if !strings.Contains(firstStderr, "contract-replay: 37 cases, 37 PASS, 0 FAIL, 0 NOT_RUN, 0 ERROR") {
+	if !strings.Contains(firstStderr, "contract-replay: 52 cases, 52 PASS, 0 FAIL, 0 NOT_RUN, 0 ERROR") {
 		t.Fatalf("stderr summary missing:\n%s", firstStderr)
 	}
 	if strings.Contains(firstStdout, "contract-replay:") {

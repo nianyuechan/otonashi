@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestShortResolverFollowsBilibiliRedirect(t *testing.T) {
@@ -113,5 +114,31 @@ func TestShortResolverRejectsNoRedirect(t *testing.T) {
 	resolver := newShortResolver(server.Client())
 	if _, err := resolver.resolve(context.Background(), videoRef{URL: server.URL + "/short"}); err == nil {
 		t.Fatal("short link without redirect resolved")
+	}
+}
+
+// TestShortResolverBoundsWholeChain proves one hanging hop cannot spend the
+// dispatcher's handler budget: the redirect chain has its own deadline, so a
+// slow short link fails fast instead of stacking four 10s client timeouts.
+func TestShortResolverBoundsWholeChain(t *testing.T) {
+	release := make(chan struct{})
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		hits.Add(1)
+		<-release
+	}))
+	defer server.Close()
+	defer close(release)
+	resolver := newShortResolver(server.Client())
+	resolver.totalTimeout = 80 * time.Millisecond
+	started := time.Now()
+	if _, err := resolver.resolve(context.Background(), videoRef{URL: server.URL + "/short"}); err == nil {
+		t.Fatal("hanging short link resolved instead of timing out")
+	}
+	if hits.Load() == 0 {
+		t.Fatal("no request reached the server; a connection error would pass this test silently")
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("whole-chain budget not honoured: %v", elapsed)
 	}
 }

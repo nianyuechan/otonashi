@@ -119,10 +119,10 @@ func TestCardDesignCSSProvidesFrostedStatPanel(t *testing.T) {
 func TestBrandWatermarkIsSelfContainedAndKeepsCase(t *testing.T) {
 	css := CardDesignCSS(ThemeMediaLight)
 	markup := BrandWatermarkHTML()
-	if !strings.Contains(css, ".brand-mark") || !strings.Contains(markup, "by Rukawa") {
+	if !strings.Contains(css, ".brand-mark") || !strings.Contains(markup, "音无") {
 		t.Fatal("brand watermark CSS or copy is missing")
 	}
-	for _, want := range []string{`.brand-mark`, `class="brand-mark"`, `class="brand-star"`, `OTONASHI`, `by Rukawa`, `#b5bcf0`, `#EEF2FF`, `#ffffff`} {
+	for _, want := range []string{`.brand-mark`, `class="brand-mark"`, `class="brand-star"`, `OTONASHI`, `音无`, `#b5bcf0`, `#EEF2FF`, `#ffffff`} {
 		if !strings.Contains(css+markup, want) {
 			t.Fatalf("brand watermark declaration %q missing", want)
 		}
@@ -135,8 +135,10 @@ func TestBrandWatermarkIsSelfContainedAndKeepsCase(t *testing.T) {
 			t.Fatalf("brand watermark contains forbidden reference %q", forbidden)
 		}
 	}
-	if strings.Contains(markup, "OTONASHI By Rukawa") || strings.Contains(markup, "BY RUKAWA") {
-		t.Fatal("brand watermark changed by Rukawa casing")
+	for _, legacy := range []string{"by Rukawa", "OTONASHI By Rukawa", "BY RUKAWA", "Otonashi"} {
+		if strings.Contains(markup, legacy) {
+			t.Fatalf("brand watermark still contains unexpected text %q", legacy)
+		}
 	}
 	if got := strings.Count(markup, "<path "); got != 11 {
 		t.Fatalf("brand star path count = %d, want 8 facets + outline + 2 highlights", got)

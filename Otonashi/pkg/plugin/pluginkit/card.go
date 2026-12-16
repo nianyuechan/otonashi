@@ -31,6 +31,7 @@ type CardOptions struct {
 	Timeout           time.Duration
 	WaitUntil         string
 	WaitSelector      string
+	OmitBackground    bool
 	MaxBytes          int
 }
 
@@ -104,6 +105,7 @@ func NewCardRendererFromTemplate(renderer sdk.Renderer, template *sdk.HTMLTempla
 			Timeout:           options.Timeout,
 			WaitUntil:         options.WaitUntil,
 			WaitSelector:      options.WaitSelector,
+			OmitBackground:    options.OmitBackground,
 		},
 		maxBytes: options.MaxBytes,
 	}, nil

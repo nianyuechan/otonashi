@@ -164,9 +164,9 @@ func TestScopedRendererEnforcesCapabilityAvailabilityAndGeneration(t *testing.T)
 // 同一张渲染图的字节在交给插件前必须拷贝：插件改写结果不能污染后端，
 // 也不能影响下一次调用。
 func TestScopedRendererReturnsIsolatedImageCopies(t *testing.T) {
-	backend := &fakeRenderer{image: sdk.RenderImage{Data: []byte("original"), Width: 480, Height: 640}}
+	backend := &fakeRenderer{image: sdk.RenderImage{Data: []byte("original"), Width: 480, Height: 640, Format: "jpeg"}}
 	manager := renderTestManager(t, backend)
-	var first, second string
+	var first, second, format string
 	var width, height int
 	plugin := &fakePlugin{
 		descriptor: sdk.Descriptor{ID: "render-copy", Version: "1", Capabilities: []sdk.Capability{sdk.CapabilityRender}},
@@ -185,6 +185,7 @@ func TestScopedRendererReturnsIsolatedImageCopies(t *testing.T) {
 				}
 				second = string(image2.Data)
 				width, height = image2.Width, image2.Height
+				format = image2.Format
 				return sdk.Stop, nil
 			})
 		},
@@ -199,8 +200,8 @@ func TestScopedRendererReturnsIsolatedImageCopies(t *testing.T) {
 	if first != "original" || second != "original" {
 		t.Fatalf("image copies = first %q second %q", first, second)
 	}
-	if width != 480 || height != 640 {
-		t.Fatalf("image size = %dx%d", width, height)
+	if width != 480 || height != 640 || format != "jpeg" {
+		t.Fatalf("image metadata = %dx%d %q", width, height, format)
 	}
 	if string(backend.image.Data) != "original" {
 		t.Fatalf("backend image was mutated: %q", backend.image.Data)

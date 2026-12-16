@@ -1,7 +1,9 @@
-// The welcome plugin migrates the original group-increase notice into an
-// offline text notification. It deliberately does not fetch QQ avatars or any
-// other network resource, and its cooldown is a per-account/per-group KVStore
-// entry guarded by an in-process lock around read-check-write.
+// The welcome plugin migrates the original group-increase notice: At the
+// newcomer, their QQ avatar image, then one embedded welcome line. The avatar
+// is fetched from qlogo with a smaller-size fallback; any avatar failure
+// degrades the notice to the previous At+text form. The cooldown is a
+// per-account/per-group KVStore entry guarded by an in-process lock around
+// read-check-write.
 package logier
 
 import (
@@ -10,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"strconv"
 	"strings"
@@ -48,14 +51,22 @@ func loadWelcomeMessages() []string {
 	return messages
 }
 
-// WelcomeOptions injects randomness. A nil Random uses the concurrency-safe
-// math/rand global source.
+// WelcomeOptions injects randomness and the avatar edge. A nil Random uses the
+// concurrency-safe math/rand global source.
 type WelcomeOptions struct {
 	Random func(n int) int
+	// Avatar returns the newcomer's QQ avatar bytes (JPEG/PNG). Nil uses the
+	// default qlogo fetcher (640 px with a 100 px fallback). Any error degrades
+	// the notice to the original At+text form instead of blocking the welcome.
+	Avatar func(ctx context.Context, userID int64) ([]byte, error)
+	// Logger receives avatar-fetch diagnostics; nil uses slog.Default().
+	Logger *slog.Logger
 }
 
 type welcomePlugin struct {
 	random func(n int) int
+	avatar func(ctx context.Context, userID int64) ([]byte, error)
+	logger *slog.Logger
 	locks  welcomeLockSet
 }
 
@@ -103,7 +114,15 @@ func NewWelcome(opts WelcomeOptions) sdk.Plugin {
 	if random == nil {
 		random = rand.Intn
 	}
-	return &welcomePlugin{random: random}
+	avatar := opts.Avatar
+	if avatar == nil {
+		avatar = defaultWelcomeAvatar
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &welcomePlugin{random: random, avatar: avatar, logger: logger}
 }
 
 func (p *welcomePlugin) Descriptor() sdk.Descriptor {
@@ -156,7 +175,16 @@ func (p *welcomePlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result,
 
 	nickname := p.nickname(ctx, c)
 	text := p.message(nickname)
-	if _, err := c.Reply(ctx, sdk.At(evt.UserID), sdk.Text(text)); err != nil {
+	segments := []sdk.Segment{sdk.At(evt.UserID)}
+	if welcomeAvatarEnabled(c.Config) {
+		if data, err := p.avatar(ctx, evt.UserID); err == nil && len(data) > 0 {
+			segments = append(segments, sdk.ImageJPEG(data))
+		} else if err != nil {
+			p.logger.Warn("welcome avatar unavailable, using text fallback", "plugin", WelcomePluginID, "user_id", evt.UserID, "error", err)
+		}
+	}
+	segments = append(segments, sdk.Text(text))
+	if _, err := c.Reply(ctx, segments...); err != nil {
 		// The cooldown was already written before the send attempt. A send
 		// failure therefore consumes this group's 30-second window, matching
 		// the original "Redis set first, reply second" ordering.
@@ -165,9 +193,10 @@ func (p *welcomePlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result,
 	return sdk.Stop, nil
 }
 
-// claimCooldown holds the per-account/per-group lock across Get and Set, then
-// releases it before the caller resolves a nickname or sends. Only one process
-// is protected; this is not a cross-process atomic claim.
+// claimCooldown claims the per-account/per-group window with one conditional
+// write (SetNX), so a second process cannot slip between a read and a write.
+// The local lock only removes same-process contention; it is not the atomicity
+// source (AGENTS.md §2).
 func (p *welcomePlugin) claimCooldown(ctx context.Context, c *sdk.Context, key string) (bool, error) {
 	if c.Store == nil {
 		return false, fmt.Errorf("logier.welcome: cooldown unavailable: %w", sdk.ErrStoreUnavailable)
@@ -175,18 +204,15 @@ func (p *welcomePlugin) claimCooldown(ctx context.Context, c *sdk.Context, key s
 	unlock := p.locks.lock(key)
 	defer unlock()
 
-	_, err := c.Store.Get(ctx, key)
-	if err == nil {
-		return false, nil
-	}
-	if !errors.Is(err, sdk.ErrKeyNotFound) {
+	claimed, err := c.Store.SetNX(ctx, key, []byte("1"), welcomeCooldown)
+	if err != nil {
 		if errors.Is(err, sdk.ErrStoreUnavailable) {
 			return false, fmt.Errorf("logier.welcome: cooldown unavailable: %w", err)
 		}
-		return false, fmt.Errorf("logier.welcome: read cooldown: %w", err)
-	}
-	if err := c.Store.Set(ctx, key, []byte("1"), welcomeCooldown); err != nil {
 		return false, fmt.Errorf("logier.welcome: write cooldown: %w", err)
+	}
+	if !claimed {
+		return false, nil
 	}
 	return true, nil
 }
@@ -240,6 +266,24 @@ func welcomeEnabled(view sdk.ConfigView) bool {
 		return true
 	}
 	raw, ok := view.Get("enabled")
+	if !ok {
+		return true
+	}
+	var enabled bool
+	if err := json.Unmarshal(raw, &enabled); err != nil {
+		return true
+	}
+	return enabled
+}
+
+// welcomeAvatarEnabled mirrors welcomeEnabled for the avatar image. The default
+// is on: the newcomer avatar is part of the original welcome, and an explicit
+// avatar_enabled=false is the operator's way back to the text-only notice.
+func welcomeAvatarEnabled(view sdk.ConfigView) bool {
+	if view == nil {
+		return true
+	}
+	raw, ok := view.Get("avatar_enabled")
 	if !ok {
 		return true
 	}

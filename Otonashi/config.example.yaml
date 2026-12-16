@@ -55,7 +55,7 @@ debug:
   reply: "[Otonashi] M1 调试回复"
 storage:
   backend: sqlite
-  # 相对启动目录；在本项目 G 盘目录启动时，数据库也保存在 G 盘。
+  # 相对启动目录；数据库随启动目录定位，不写入源码仓库。
   path: "data/plugin-state.sqlite"
   redis:
     addr: "127.0.0.1:6379"
@@ -71,6 +71,15 @@ observability:
   # （127.0.0.0/8 或 ::1），如 "127.0.0.1:6061"。
   # 环境变量 OTONASHI_STATUS_ADDR 会覆盖本字段。
   status_addr: ""
+control:
+  # 内置 Web 控制面（ADR 0025）：默认关闭；未启用时不监听端口、不启动协程。
+  # 开启后 listen 必须是回环地址，token 必填（占位值，真实值不要提交）。
+  # 环境变量 OTONASHI_CONTROL_TOKEN 会覆盖 token。
+  enabled: false
+  listen: "127.0.0.1:6060"
+  token: ""
+  # 登录会话有效期，范围 1m–168h（7 天），默认 8h；修改 token 会让旧会话立即失效。
+  session_ttl: 8h
 plugins:
   # 按机器人账号配置主人用户 ID；默认不授予任何人主人权限。
   masters: {}

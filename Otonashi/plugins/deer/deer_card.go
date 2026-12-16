@@ -2,7 +2,9 @@ package deer
 
 import (
 	"context"
+	"html/template"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -16,55 +18,88 @@ const deerCalendarTemplate = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <style>
-{{.BrandCSS}}
-*{margin:0;padding:0;box-sizing:border-box}
-body{width:700px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
-background:#F4F5FF;color:#282E4A}
-.card{width:700px;padding:22px 24px;display:flex;flex-direction:column;
-height:{{.Height}}px;background:linear-gradient(165deg,#FCFCFF 0%,#F3F4FF 100%);
-border:1px solid #D9DDF5;box-shadow:0 10px 26px rgba(80,88,150,.14);
---brand-title:#7b82ae;--brand-sub:#949bc0;--brand-star-filter:none}
-.header{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;
-letter-spacing:.2em;color:#8F97B8}
-.title{margin-top:6px;font-size:26px;font-weight:700;color:#282E4A;letter-spacing:.02em}
-.name{margin-top:2px;font-size:16px;color:#5B6490;line-height:1.4;word-break:break-all;overflow-wrap:anywhere}
-.name.name-long{font-size:12px;line-height:1.3;max-height:34px;overflow:hidden}
-.status{display:inline-block;align-self:flex-start;margin-top:8px;padding:3px 11px;border-radius:999px;
-font-size:11px;background:#ECEAFF;color:#4F5EC7;border:1px solid #D5D1F5}
-.weekdays{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px;
-font-size:11px;letter-spacing:.14em;color:#9AA1C0;text-align:center}
-.weeks{flex:1;display:flex;flex-direction:column;gap:4px;margin-top:4px;min-height:0}
-.week{flex:1;display:grid;grid-template-columns:repeat(7,1fr);gap:4px;min-height:0}
-.cell{border:1px solid #E1E4F5;border-radius:8px;background:#FEFEFF;padding:4px 6px;
-display:flex;flex-direction:column;justify-content:space-between;min-width:0;overflow:hidden}
-.cell.empty{border-color:transparent;background:transparent}
-.cell.today{border-color:#7D8FF7;box-shadow:inset 0 0 0 1px #7D8FF7,0 0 10px rgba(125,143,247,.28)}
-.day{font-size:11px;color:#8A91B2}
-.count{align-self:flex-end;font-size:15px;font-weight:700;line-height:1.1;color:#4F5EC7;word-break:keep-all}
-.count.one{color:#8A7BD8;font-size:16px}
-.summary{display:flex;justify-content:space-between;align-items:baseline;margin-top:9px;
-font-size:12px;color:#6E779E}
-.footer{margin-top:5px;text-align:left;font-size:10px;letter-spacing:.14em;color:#9AA1C0}
+{{.PosterCSS}}
+.backdrop{background-image:linear-gradient(160deg,rgba(20,24,52,.52) 0%,rgba(29,34,66,.40) 55%,rgba(36,42,80,.32) 100%),{{.BackgroundCSS}}}
+.backdrop.fallback{background-color:#1B1F3B;background-image:linear-gradient(160deg,#1B1F3B 0%,#252A52 52%,#2F3464 100%)}
+.container{height:calc(100vh - 48px)}
+.name{margin-top:3px;font-size:14px;line-height:18px;color:#D5DAF2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.name.name-long{font-size:12px;line-height:16px;color:#C9C2E8}
+.status{display:inline-block;margin-top:6px;padding:1px 9px;border:1px solid rgba(235,185,219,.36);border-radius:999px;background:rgba(235,185,219,.14);color:#FFE3F3;font-size:11px;line-height:16px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.weekdays{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin:16px 0 8px;padding:0 2px;font-size:11px;line-height:18px;letter-spacing:.14em;color:#E3E7FA;text-align:center}
+.weeks{flex:1;display:flex;flex-direction:column;gap:5px;min-height:0}
+.week{flex:1;display:grid;grid-template-columns:repeat(7,1fr);gap:5px;min-height:0}
+.cell{border:1px solid var(--glass-edge);border-radius:10px;background:rgba(18,22,46,.22);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);padding:5px 6px;display:flex;flex-direction:column;justify-content:space-between;min-width:0;overflow:hidden}
+.cell.empty{border-color:transparent;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
+.cell.today{border-color:rgba(197,184,255,.72);background:rgba(168,151,226,.20);box-shadow:0 0 12px rgba(180,157,236,.30),inset 0 0 0 1px rgba(197,184,255,.20)}
+.day{font-size:11px;line-height:15px;color:#E8ECFA;font-variant-numeric:tabular-nums}
+.count{align-self:flex-end;padding:1px 6px;border:1px solid rgba(235,185,219,.30);border-radius:999px;background:rgba(235,185,219,.18);color:#FFE3F3;box-shadow:0 0 12px rgba(235,185,219,.26);font-size:13px;font-weight:700;line-height:17px;white-space:nowrap}
+.count.one{background:rgba(197,184,255,.20);border-color:rgba(197,184,255,.38);color:#E4DCFF;font-size:14px}
+.summary{margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px calc(var(--grid-pad) - 1px);border:1px solid var(--glass-edge);border-radius:12px;background:rgba(15,19,40,.15);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);font-size:12px;line-height:18px;color:#DBE1F5}
+.footer{margin-top:14px}
 </style>
 </head>
 <body>
-<div class="card" id="ready">
-<div class="header"><span>鹿 月 历</span><span>DEER</span></div>
+<div class="backdrop{{if not .BackgroundURI}} fallback{{end}}" aria-hidden="true"></div>
+<div class="container">
+<div class="header">
 <div class="title">{{.Title}}</div>
 <div class="name{{if .NameLong}} name-long{{end}}">{{.Name}}</div>
 <div class="status">{{.Status}}</div>
+</div>
+<div class="stats">
+<div class="stat"><b>{{.Total}}</b><span>本月次数</span></div>
+<div class="stat"><b>{{.Counted}}</b><span>有记录天数</span></div>
+<div class="stat"><b>{{.Month}}</b><span>鹿月历</span></div>
+</div>
 <div class="weekdays"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
 <div class="weeks">
 {{range .Weeks}}<div class="week">{{range .Cells}}{{if .Empty}}<div class="cell empty"></div>{{else}}<div class="cell{{if .Today}} today{{end}}"><div class="day">{{.Label}}</div>{{if .Counted}}<div class="count{{if eq .Display "✓"}} one{{end}}">{{.Display}}</div>{{end}}</div>{{end}}{{end}}</div>{{end}}
 </div>
 <div class="summary"><span>{{.Summary}}</span><span>{{.Month}}</span></div>
-<div class="footer">{{.BrandFooter}}</div>
+<div class="footer" id="ready"><span>OTONASHI · 音无</span><span>DEER CALENDAR</span></div>
 </div>
 </body>
 </html>`
 
+func (deerCalendarData) PosterCSS() template.CSS { return template.CSS(pluginkit.PosterGlassCSS) }
+
+func (data deerCalendarData) BackgroundCSS() template.CSS {
+	return deerBackgroundCSS(data.BackgroundURI)
+}
+
+func deerBackgroundCSS(uri string) template.CSS {
+	if uri == "" {
+		return "none"
+	}
+	return template.CSS(`url("` + uri + `")`)
+}
+
+// cardBackground resolves the optional shared illustration. A missing provider
+// or an empty result leaves the deep-indigo gradient in place.
+func (p *deerPlugin) cardBackground(ctx context.Context, c *sdk.Context) BackgroundImage {
+	if p.backgroundOrigin == nil || c == nil || c.Event == nil {
+		return BackgroundImage{}
+	}
+	accountID := c.Runtime.AccountID
+	if accountID == 0 {
+		accountID = c.Event.SelfID
+	}
+	groupID := c.Runtime.GroupID
+	if groupID == 0 {
+		groupID = c.Event.GroupID
+	}
+	return p.backgroundOrigin(ctx, BackgroundImageRequest{
+		AccountID: accountID, GroupID: groupID, UserID: c.Event.UserID, Store: c.Store,
+	})
+}
+
 func (p *deerPlugin) replyCalendar(ctx context.Context, c *sdk.Context, view deerView, status string) (sdk.Result, error) {
 	data := deerCalendarDataOf(view, status)
+	if c.Render == nil {
+		return p.replyText(ctx, c, deerCalendarText(data, ""))
+	}
+	background := p.cardBackground(ctx, c)
+	data.BackgroundURI = background.URI
 	html, err := sdk.RenderHTMLTemplate("deer.calendar.card", deerCalendarTemplate, data)
 	if err != nil {
 		return p.replyText(ctx, c, deerCalendarText(data, ""))
@@ -75,13 +110,18 @@ func (p *deerPlugin) replyCalendar(ctx context.Context, c *sdk.Context, view dee
 			Width:             700,
 			Height:            data.Height,
 			DeviceScaleFactor: 2,
-			WaitUntil:         "network_idle",
+			WaitUntil:         sdk.WaitDocumentStable,
 			WaitSelector:      "#ready",
+			OmitBackground:    true,
 		},
 	})
 	if outcome.Image != nil {
-		_, err := c.Reply(ctx, deerReplySegments(c.Event, sdk.ImagePNG(outcome.Image.Data))...)
-		return sdk.Stop, err
+		result, err := c.Reply(ctx, deerReplySegments(c.Event, sdk.ImagePNG(outcome.Image.Data))...)
+		if err != nil {
+			return sdk.Stop, err
+		}
+		pluginkit.StoreCardOrigin(ctx, c, PluginID, result.MessageID, background.Original, background.OriginalMIME, background.URI != "")
+		return sdk.Stop, nil
 	}
 	return p.replyText(ctx, c, deerCalendarText(data, outcome.Text))
 }

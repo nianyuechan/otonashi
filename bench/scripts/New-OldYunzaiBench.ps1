@@ -11,8 +11,8 @@
 #>
 [CmdletBinding()]
 param(
-    # 原始旧版安装目录
-    [string]$Source = 'G:\ALL WORK\音无\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai',
+    # 原始旧版安装目录（必填，需包含 app.js）
+    [string]$Source = '',
     # 基准副本目标目录
     [string]$Destination = ''
 )
@@ -21,6 +21,9 @@ $ErrorActionPreference = 'Stop'
 $benchRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Destination) {
     $Destination = Join-Path $benchRoot 'env\old-yunzai'
+}
+if (-not $Source) {
+    throw '必须用 -Source 指定 TRSS-Yunzai 安装目录（包含 app.js）。'
 }
 if (-not (Test-Path -LiteralPath (Join-Path $Source 'app.js'))) {
     throw "原始旧版目录无效：$Source"

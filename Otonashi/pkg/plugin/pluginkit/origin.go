@@ -17,8 +17,14 @@ import (
 )
 
 const (
+	// OriginCommandText stays the canonical, displayable form. Help cards and
+	// the arbiter keep quoting this literal even though the matcher below also
+	// accepts the bare form.
 	OriginCommandText = "#查看原图"
-	OriginPattern     = `^\s*#查看原图\s*$`
+	// OriginPattern accepts the bare "查看原图" as well. Only a quoted card with
+	// a stored receipt may answer the bare form; every silent path is enforced in
+	// HandleCardOriginCommand (ADR 0004 §3).
+	OriginPattern = `^\s*#?查看原图\s*$`
 
 	OriginNoReplyText = "请引用需要查看原图的卡片消息后再发送 #查看原图。"
 	OriginEmptyText   = "该卡片当时未加载背景插画，没有原图可发。"
@@ -57,7 +63,7 @@ func OriginImageKey(hash string) string { return "origin:img:" + hash }
 // StoreCardOrigin 在卡片发送成功后记录原图。original 必须由调用方完成格式和
 // 大小归一化；存储失败只丢回执，绝不影响已经成功的卡片回复。
 func StoreCardOrigin(ctx context.Context, c *sdk.Context, kind string, messageID int64, original []byte, mime string, hasBackground bool) {
-	if c == nil || c.Event == nil || c.Store == nil || messageID <= 0 {
+	if c == nil || c.Event == nil || c.Store == nil || messageID == 0 {
 		return
 	}
 	accountID := c.Runtime.AccountID
@@ -105,8 +111,8 @@ func LoadOrigin(ctx context.Context, c *sdk.Context) (OriginLookupState, []byte,
 	if accountID <= 0 {
 		return OriginMissing, nil, ""
 	}
-	targetID, ok := sdk.ReplyTargetID(c.Event)
-	if !ok || targetID <= 0 {
+	targetID, ok := sdk.ReplyTargetMessageID(c.Event)
+	if !ok {
 		return OriginMissing, nil, ""
 	}
 	encoded, err := c.Store.Get(ctx, OriginMessageKey(accountID, targetID))
@@ -168,10 +174,11 @@ func canYieldOrigin(c *sdk.Context) bool {
 }
 
 type originHandledKey struct {
-	AccountID int64
-	GroupID   int64
-	UserID    int64
-	MessageID int64
+	AccountID  int64
+	GroupID    int64
+	UserID     int64
+	MessageID  int64
+	DispatchID uint64
 }
 
 var originHandledCommands = struct {
@@ -204,10 +211,57 @@ func markOriginCommandHandled(c *sdk.Context) {
 	originHandledCommands.Lock()
 	originHandledCommands.expires[key] = time.Now().Add(originHandledTTL)
 	originHandledCommands.Unlock()
+	originPendingCommands.Lock()
+	delete(originPendingCommands.replies, key)
+	originPendingCommands.Unlock()
+}
+
+type pendingOriginMissing struct {
+	context *sdk.Context
+	expires time.Time
+}
+
+var originPendingCommands = struct {
+	sync.Mutex
+	replies map[originHandledKey]pendingOriginMissing
+}{replies: map[originHandledKey]pendingOriginMissing{}}
+
+// stageOriginMissing 记录最近一个启用插件的上下文。若后续插件都被禁用，
+// 注册链尾会用该上下文代最后一个启用插件发送唯一一条兜底回复。
+func stageOriginMissing(c *sdk.Context) {
+	key, ok := originHandledKeyFor(c)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	originPendingCommands.Lock()
+	defer originPendingCommands.Unlock()
+	for stale, pending := range originPendingCommands.replies {
+		if !pending.expires.After(now) {
+			delete(originPendingCommands.replies, stale)
+		}
+	}
+	originPendingCommands.replies[key] = pendingOriginMissing{context: c, expires: now.Add(originHandledTTL)}
+}
+
+func takeOriginMissing(c *sdk.Context) (*sdk.Context, bool) {
+	key, ok := originHandledKeyFor(c)
+	if !ok {
+		return nil, false
+	}
+	now := time.Now()
+	originPendingCommands.Lock()
+	defer originPendingCommands.Unlock()
+	pending, found := originPendingCommands.replies[key]
+	delete(originPendingCommands.replies, key)
+	if !found || !pending.expires.After(now) {
+		return nil, false
+	}
+	return pending.context, true
 }
 
 func originHandledKeyFor(c *sdk.Context) (originHandledKey, bool) {
-	if c == nil || c.Event == nil || c.Commands == nil || c.Event.MessageID <= 0 {
+	if c == nil || c.Event == nil || c.Commands == nil {
 		return originHandledKey{}, false
 	}
 	accountID := c.Runtime.AccountID
@@ -217,19 +271,71 @@ func originHandledKeyFor(c *sdk.Context) (originHandledKey, bool) {
 	if accountID <= 0 || c.Event.UserID <= 0 {
 		return originHandledKey{}, false
 	}
-	return originHandledKey{AccountID: accountID, GroupID: c.Event.GroupID, UserID: c.Event.UserID, MessageID: c.Event.MessageID}, true
+	key := originHandledKey{AccountID: accountID, GroupID: c.Event.GroupID, UserID: c.Event.UserID, MessageID: c.Event.MessageID}
+	if key.MessageID == 0 {
+		// A zero protocol id cannot identify a message. The manager's opaque
+		// dispatch sequence still distinguishes this event from the next one.
+		key.DispatchID = c.Runtime.DispatchID
+		if key.DispatchID == 0 {
+			return originHandledKey{}, false
+		}
+	}
+	return key, true
 }
 
-// HandleCardOriginCommand 沿插件优先级查找回执；未命中时让下一个插件继续，
-// 找到或到达链尾后只回答一次。
+// originEventHasExplicitHash reports whether the message typed the canonical
+// "#查看原图" command. Reply and at segments appear in different orders across
+// QQ clients, so the decision uses the concatenated text segments only: the
+// manager trims that same view before it matches any rule.
+func originEventHasExplicitHash(evt *sdk.Event) bool {
+	if evt == nil {
+		return false
+	}
+	var text strings.Builder
+	for _, segment := range evt.Message {
+		if segment.Type != "text" {
+			continue
+		}
+		if value, ok := segment.Data["text"].(string); ok {
+			text.WriteString(value)
+		}
+	}
+	return strings.HasPrefix(strings.TrimSpace(text.String()), "#")
+}
+
+// HandleCardOriginCommand 沿插件优先级查找回执；未命中时让下一个插件继续。
+// 最后一个启用插件回答未命中；注册链尾即使被禁用，也会代其完成这次回退。
+//
+// The bare "查看原图" form is a convenience, not a command the group agreed to:
+// it may only answer when the user quoted a card and this plugin holds its
+// receipt. Every other branch stays completely silent for it (ADR 0004 §3).
 func HandleCardOriginCommand(ctx context.Context, c *sdk.Context, enabled bool) (sdk.Result, error) {
-	if c == nil || c.Event == nil || !enabled {
+	if c == nil || c.Event == nil {
 		return sdk.Next, nil
 	}
 	if originCommandHandled(c) {
 		return sdk.Next, nil
 	}
-	if _, ok := sdk.ReplyTargetID(c.Event); !ok {
+	explicit := originEventHasExplicitHash(c.Event)
+	if !enabled {
+		if canYieldOrigin(c) {
+			return sdk.Next, nil
+		}
+		pending, ok := takeOriginMissing(c)
+		if !ok || !originEventHasExplicitHash(pending.Event) {
+			return sdk.Next, nil
+		}
+		_, err := replyOriginText(ctx, pending, OriginMissingText)
+		if err == nil {
+			markOriginCommandHandled(pending)
+		}
+		// 禁用链尾只完成待定发送，不把这次用户可见触发记到自己名下。
+		return sdk.Next, err
+	}
+	if _, ok := sdk.ReplyTargetMessageID(c.Event); !ok {
+		if !explicit {
+			return sdk.Next, nil
+		}
 		result, err := replyOriginText(ctx, c, OriginNoReplyText)
 		if err == nil {
 			markOriginCommandHandled(c)
@@ -252,6 +358,11 @@ func HandleCardOriginCommand(ctx context.Context, c *sdk.Context, enabled bool) 
 		return result, err
 	default:
 		if canYieldOrigin(c) {
+			stageOriginMissing(c)
+			return sdk.Next, nil
+		}
+		if !explicit {
+			// Quoting an ordinary photo to say "查看原图" must never draw a reply.
 			return sdk.Next, nil
 		}
 		result, err := replyOriginText(ctx, c, OriginMissingText)

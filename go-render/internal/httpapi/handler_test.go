@@ -67,6 +67,29 @@ func TestRenderReturnsPNGAndAppliesDefaults(t *testing.T) {
 	}
 }
 
+func TestRenderReturnsJPEGWithLegacyCaptureOptions(t *testing.T) {
+	handler := newTestHandler(t, rendererFunc(func(_ context.Context, req api.Request) ([]byte, error) {
+		if req.Options.CaptureSelector != "#container" || req.Options.ImageFormat != api.ImageFormatJPEG || req.Options.ImageQuality != 90 {
+			t.Fatalf("normalized legacy options = %+v", req.Options)
+		}
+		return []byte("jpeg-data"), nil
+	}))
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/v1/render", bytes.NewBufferString(`{"html":"<p>ok</p>","options":{"capture_selector":"#container","image_format":"jpeg"}}`))
+	request.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+	if contentType := recorder.Header().Get("Content-Type"); contentType != "image/jpeg" {
+		t.Fatalf("Content-Type = %q, want image/jpeg", contentType)
+	}
+	if !bytes.Equal(recorder.Body.Bytes(), []byte("jpeg-data")) {
+		t.Fatalf("body = %q, want jpeg-data", recorder.Body.Bytes())
+	}
+}
+
 func TestRenderRejectsInvalidJSONAndOptions(t *testing.T) {
 	tests := []struct {
 		name       string

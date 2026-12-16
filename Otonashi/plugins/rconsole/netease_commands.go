@@ -33,12 +33,17 @@ type neteaseSelection struct {
 }
 
 type neteaseCardData struct {
-	Query       string
-	Songs       []neteaseCardTrack
-	Cover       template.URL
-	ThemeClass  string
-	DesignCSS   template.CSS
-	BrandFooter template.HTML
+	Query      string
+	Songs      []neteaseCardTrack
+	Cover      template.URL
+	Background template.URL
+}
+
+func (data neteaseCardData) BackdropURI() template.URL {
+	if data.Background != "" {
+		return data.Background
+	}
+	return data.Cover
 }
 
 type neteaseCardTrack struct {
@@ -105,8 +110,12 @@ func (p *plugin) handleNeteasePick(ctx context.Context, c *sdk.Context) (sdk.Res
 		return sdk.Stop, nil
 	}
 
+	background := ""
+	if c.Render != nil && buildNeteaseCardData(query, tracks).Cover == "" {
+		background = p.helpBackground(ctx, c).URI
+	}
 	fallback := neteaseFallback(query, tracks)
-	result := p.renderNeteaseCard(ctx, c.Store, c.Render, account, query, tracks, fallback)
+	result := p.renderNeteaseCard(ctx, c.Store, c.Render, account, query, tracks, fallback, background)
 	if result.Image {
 		if _, err := c.Reply(ctx, result.Segment); err != nil {
 			return sdk.Stop, fmt.Errorf("rconsole: send netease card: %w", err)
@@ -335,11 +344,14 @@ func (p *plugin) sendNeteaseStream(ctx context.Context, c *sdk.Context, track ne
 	return sdk.Stop, nil
 }
 
-func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, query string, tracks []neteaseTrack, fallback string) pluginkit.CardResult {
+func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, renderer sdk.Renderer, account int64, query string, tracks []neteaseTrack, fallback, background string) pluginkit.CardResult {
 	if renderer == nil {
 		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}
 	}
 	data := buildNeteaseCardData(query, tracks)
+	if data.Cover == "" {
+		data.Background = template.URL(background)
+	}
 	if store != nil {
 		p.bindCardCache(store)
 	}
@@ -347,6 +359,9 @@ func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, rende
 		p.bindCardCache(nil)
 	}
 	cacheKey := neteaseCardCacheKey(account, query)
+	if data.Background != "" {
+		cacheKey += ":" + neteaseQueryHash(background)
+	}
 	coverFailed := false
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		if data.Cover != "" {
@@ -360,7 +375,7 @@ func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, rende
 				if p.netease != nil {
 					coverClient = p.netease.cloneWithMediaRedirects()
 				}
-				uri, coverErr := pluginkit.CoverDataURI(coverCtx, coverClient, safe.String(), 96)
+				uri, coverErr := pluginkit.CoverDataURI(coverCtx, coverClient, safe.String(), 320)
 				coverCancel()
 				if coverErr != nil {
 					coverFailed = true
@@ -403,8 +418,9 @@ func (p *plugin) neteaseCardRenderer(renderer sdk.Renderer, height int) (*plugin
 		height = neteaseMaxCardHeight
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.neteaseTemplate, pluginkit.CardOptions{
-		Width: pluginkit.DefaultCardWidth, Height: height,
-		Timeout: 12 * time.Second, WaitUntil: "dom_content_loaded",
+		Width: pluginkit.DefaultCardWidth, Height: height, DeviceScaleFactor: 2,
+		Timeout: 12 * time.Second, WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready",
+		OmitBackground: true,
 	})
 }
 
@@ -430,23 +446,18 @@ func buildNeteaseCardData(query string, tracks []neteaseTrack) neteaseCardData {
 	if len(tracks) > neteaseMaxCandidates {
 		tracks = tracks[:neteaseMaxCandidates]
 	}
-	keyword := cleanNeteaseText(query)
+	keyword := normalizeNeteaseQuery(query)
 	if keyword == "" {
 		keyword = "网易云音乐"
 	}
 	if runes := []rune(keyword); len(runes) > 40 {
 		keyword = string(runes[:40]) + "…"
 	}
-	data := neteaseCardData{
-		Query:       keyword,
-		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeFreshLight),
-		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeFreshLight)),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
+	data := neteaseCardData{Query: keyword}
+	if len(tracks) > 0 && tracks[0].CoverURL != "" {
+		data.Cover = template.URL(tracks[0].CoverURL)
 	}
 	for index, track := range tracks {
-		if data.Cover == "" && track.CoverURL != "" {
-			data.Cover = template.URL(track.CoverURL)
-		}
 		data.Songs = append(data.Songs, neteaseCardTrack{
 			Index: fmt.Sprintf("%02d", index+1), Name: track.Name,
 			Subtitle: neteaseSubtitle(track.Artists, track.Album), Duration: track.Duration,
@@ -470,7 +481,7 @@ func neteaseFallback(query string, tracks []neteaseTrack) string {
 		tracks = tracks[:neteaseMaxCandidates]
 	}
 	var builder strings.Builder
-	fmt.Fprintf(&builder, "【网易云点歌】关键词：%s\n", cleanNeteaseText(query))
+	fmt.Fprintf(&builder, "【网易云点歌】关键词：%s\n", normalizeNeteaseQuery(query))
 	for index, track := range tracks {
 		details := make([]string, 0, 2)
 		if subtitle := neteaseSubtitle(track.Artists, track.Album); subtitle != "" {
@@ -509,7 +520,7 @@ func neteaseSearchCacheKey(account int64, query string) string {
 }
 
 func neteaseCardCacheKey(account int64, query string) string {
-	return fmt.Sprintf("rconsole:netease:card:v4:%d:%s", account, neteaseQueryHash(query))
+	return fmt.Sprintf("rconsole:netease:card:v5:%d:%s", account, neteaseQueryHash(query))
 }
 
 func neteaseSelectionKey(account int64, scope string) string {

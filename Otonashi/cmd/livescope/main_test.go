@@ -17,17 +17,36 @@ import (
 	"github.com/coder/websocket"
 )
 
-const harnessToken = "livescope-test-token"
+const (
+	harnessToken  = "livescope-test-token"
+	testAccountID = int64(200001)
+	testUserID    = int64(100001)
+	testGroupID   = int64(900001)
+	otherUserID   = int64(100002)
+)
 
-func TestPrepareRequiresExplicitEnableAndConfig(t *testing.T) {
+func scopeArgs(configPath string) []string {
+	return []string{
+		"-enable-live-scope", "-config", configPath,
+		"-account", fmt.Sprintf("%d", testAccountID),
+		"-user", fmt.Sprintf("%d", testUserID),
+		"-group", fmt.Sprintf("%d", testGroupID),
+	}
+}
+
+func TestPrepareRequiresExplicitEnableScopeAndConfig(t *testing.T) {
 	cases := []struct {
 		name string
 		args []string
 	}{
-		{"missing enable", []string{"-config", "config.yaml"}},
-		{"missing config", []string{"-enable-live-scope"}},
-		{"blank config", []string{"-enable-live-scope", "-config", "  "}},
-		{"positional argument", []string{"-enable-live-scope", "-config", "config.yaml", "extra"}},
+		{"missing enable", []string{"-config", "config.yaml", "-account", "200001", "-user", "100001", "-group", "900001"}},
+		{"missing config", []string{"-enable-live-scope", "-account", "200001", "-user", "100001", "-group", "900001"}},
+		{"blank config", []string{"-enable-live-scope", "-config", "  ", "-account", "200001", "-user", "100001", "-group", "900001"}},
+		{"positional argument", append(scopeArgs("config.yaml"), "extra")},
+		{"missing account", []string{"-enable-live-scope", "-config", "config.yaml", "-user", "100001", "-group", "900001"}},
+		{"zero account", []string{"-enable-live-scope", "-config", "config.yaml", "-account", "0", "-user", "100001", "-group", "900001"}},
+		{"negative user", []string{"-enable-live-scope", "-config", "config.yaml", "-account", "200001", "-user", "-1", "-group", "900001"}},
+		{"missing group", []string{"-enable-live-scope", "-config", "config.yaml", "-account", "200001", "-user", "100001"}},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -38,18 +57,17 @@ func TestPrepareRequiresExplicitEnableAndConfig(t *testing.T) {
 	}
 }
 
-func TestPrepareReturnsTheFixedScope(t *testing.T) {
-	options, err := prepare([]string{"-enable-live-scope", "-config", "config.yaml"})
+func TestPrepareReturnsTheExplicitScope(t *testing.T) {
+	options, err := prepare(scopeArgs("config.yaml"))
 	if err != nil {
 		t.Fatalf("prepare rejected the explicit invocation: %v", err)
 	}
 	if options.configPath != "config.yaml" {
 		t.Fatalf("config path = %q, want config.yaml", options.configPath)
 	}
-	want := (struct{ account, user, group int64 }{2081344177, 1486632609, 975187093})
-	if options.scope.AccountID != want.account || options.scope.UserID != want.user || options.scope.GroupID != want.group {
+	if options.scope.AccountID != testAccountID || options.scope.UserID != testUserID || options.scope.GroupID != testGroupID {
 		t.Fatalf("scope = %+v, want account/user/group %d/%d/%d",
-			options.scope, want.account, want.user, want.group)
+			options.scope, testAccountID, testUserID, testGroupID)
 	}
 }
 
@@ -202,7 +220,7 @@ func TestRunRestrictedScopeEndToEnd(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	finished := make(chan int, 1)
 	go func() {
-		finished <- run(ctx, []string{"-enable-live-scope", "-config", configPath}, &stdout, &stderr)
+		finished <- run(ctx, scopeArgs(configPath), &stdout, &stderr)
 	}()
 	select {
 	case <-harness.connected:
@@ -211,16 +229,16 @@ func TestRunRestrictedScopeEndToEnd(t *testing.T) {
 	}
 
 	// Allowed private check-in: one reply to the authorised user.
-	harness.send(t, privateEvent(2081344177, 1486632609, "#签到"))
+	harness.send(t, privateEvent(testAccountID, testUserID, "#签到"))
 	sends := harness.waitSends(t, 1)
-	if sends[0].Params.MessageType != "private" || sends[0].Params.UserID != 1486632609 {
+	if sends[0].Params.MessageType != "private" || sends[0].Params.UserID != testUserID {
 		t.Fatalf("allowed private reply target = %+v", sends[0])
 	}
 
 	// Allowed group greeting: one reply to the authorised group.
-	harness.send(t, groupEvent(2081344177, 975187093, 1486632609, "早上好"))
+	harness.send(t, groupEvent(testAccountID, testGroupID, testUserID, "早上好"))
 	sends = harness.waitSends(t, 2)
-	if sends[1].Params.MessageType != "group" || sends[1].Params.GroupID != 975187093 {
+	if sends[1].Params.MessageType != "group" || sends[1].Params.GroupID != testGroupID {
 		t.Fatalf("allowed group reply target = %+v", sends[1])
 	}
 
@@ -228,10 +246,10 @@ func TestRunRestrictedScopeEndToEnd(t *testing.T) {
 	// group partition: the dispatcher's FIFO barrier means the greeting reply
 	// can only arrive after the rejected event has been fully handled. A total
 	// of three sends therefore proves the other user's check-in produced none.
-	harness.send(t, groupEvent(2081344177, 975187093, 2447761484, "#签到"))
-	harness.send(t, groupEvent(2081344177, 975187093, 1486632609, "早上好"))
+	harness.send(t, groupEvent(testAccountID, testGroupID, otherUserID, "#签到"))
+	harness.send(t, groupEvent(testAccountID, testGroupID, testUserID, "早上好"))
 	sends = harness.waitSends(t, 3)
-	if sends[2].Params.MessageType != "group" || sends[2].Params.GroupID != 975187093 {
+	if sends[2].Params.MessageType != "group" || sends[2].Params.GroupID != testGroupID {
 		t.Fatalf("second allowed group reply target = %+v", sends[2])
 	}
 
@@ -244,8 +262,8 @@ func TestRunRestrictedScopeEndToEnd(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("livescope did not stop after context cancellation")
 	}
-	if !strings.Contains(stdout.String(), "私聊 1486632609") || !strings.Contains(stdout.String(), "群 975187093") {
-		t.Fatalf("startup line does not describe the fixed scope:\n%s", stdout.String())
+	if !strings.Contains(stdout.String(), fmt.Sprintf("私聊 %d", testUserID)) || !strings.Contains(stdout.String(), fmt.Sprintf("群 %d", testGroupID)) {
+		t.Fatalf("startup line does not describe the explicit scope:\n%s", stdout.String())
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -193,6 +194,74 @@ func TestQQAvatarFetcherFallsBackToSmallSize(t *testing.T) {
 	}
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("fallback requests = %d, want 2", got)
+	}
+}
+
+// TestGroupAvatarUsesItsOwnCacheNamespace is the regression for the key
+// collision: a group id equal to a user id must never share a KV record.
+func TestGroupAvatarUsesItsOwnCacheNamespace(t *testing.T) {
+	const id = int64(12345)
+	payload := avatarPNG(t, 64, 64)
+	var groupHits, userHits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasPrefix(request.URL.Path, "/gh/") {
+			groupHits.Add(1)
+		} else {
+			userHits.Add(1)
+		}
+		writer.Header().Set("Content-Type", "image/png")
+		_, _ = writer.Write(payload)
+	}))
+	t.Cleanup(server.Close)
+
+	store := newAvatarTestStore()
+	group := NewGroupAvatarFetcher(store)
+	group.Client = server.Client()
+	group.Endpoint = func(groupID int64, size int) string {
+		return fmt.Sprintf("%s/gh/%d/%d/%d", server.URL, groupID, groupID, size)
+	}
+	user := NewAvatarFetcher(store)
+	user.Client = server.Client()
+	user.Endpoint = func(userID int64, size int) string {
+		return fmt.Sprintf("%s/g?b=qq&nk=%d&s=%d", server.URL, userID, size)
+	}
+
+	groupURI, err := group.Fetch(context.Background(), id)
+	if err != nil {
+		t.Fatalf("group fetch: %v", err)
+	}
+	userURI, err := user.Fetch(context.Background(), id)
+	if err != nil {
+		t.Fatalf("user fetch: %v", err)
+	}
+	if !strings.HasPrefix(groupURI, "data:image/jpeg;base64,") || !strings.HasPrefix(userURI, "data:image/jpeg;base64,") {
+		t.Fatal("a fetch did not return a JPEG data URI")
+	}
+	if groupHits.Load() != 1 || userHits.Load() != 1 {
+		t.Fatalf("hits group=%d user=%d, want one each", groupHits.Load(), userHits.Load())
+	}
+	// Both namespaces hold their own record for the same numeric id.
+	store.mu.Lock()
+	_, hasGroup := store.data[GroupAvatarCachePrefix+"12345"]
+	_, hasUser := store.data["avatar:qq:v1:12345"]
+	groupCount := len(store.data)
+	store.mu.Unlock()
+	if !hasGroup || !hasUser {
+		t.Fatalf("keys group=%v user=%v (total %d)", hasGroup, hasUser, groupCount)
+	}
+	if got := GroupAvatarEndpoint(777, 640); got != "https://p.qlogo.cn/gh/777/777/640" {
+		t.Fatalf("GroupAvatarEndpoint = %q", got)
+	}
+	// The persisted group record answers a fresh fetcher without a new request.
+	cached, err := NewGroupAvatarFetcher(store).Fetch(context.Background(), id)
+	if err != nil || cached == "" {
+		t.Fatalf("cached group fetch = %q,%v", cached, err)
+	}
+	if groupHits.Load() != 1 {
+		t.Fatalf("group hits = %d, want the KV cache to answer", groupHits.Load())
+	}
+	if _, err := NewGroupAvatarFetcher(store).Fetch(context.Background(), 0); err == nil {
+		t.Fatal("a zero group id reached the network")
 	}
 }
 

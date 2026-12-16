@@ -114,13 +114,13 @@
 ## 7. 复现步骤
 
 ```powershell
-# 1) 构建两个基准入口（Go 工具链在 G:\ALL WORK\音无\tools\go）
-& G:\ALL WORK\音无\音无\scripts\Test-Go.ps1   # 四个验证目标 fmt/test/build/vet（go-yunzai、go-render、bench、bench/tools/sqlite-diag）；提交前可加 -Level Fast
+# 1) 构建两个基准入口（Go 工具链在 [workspace]\音无\tools\go）
+& [workspace]\音无\音无\scripts\Test-Go.ps1   # 四个验证目标 fmt/test/build/vet（go-yunzai、go-render、bench、bench/tools/sqlite-diag）；提交前可加 -Level Fast
 
 # 2) 旧版基准副本（首次）：junction node_modules/renderers、复制 lib/config、
 #    注入 bench 插件，然后修复 node_modules 解析
 powershell -File bench\scripts\New-OldYunzaiBench.ps1
-node bench\scripts\repair-node-modules.mjs "G:\ALL WORK\音无\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai" "G:\ALL WORK\音无\音无\bench\env\old-yunzai"
+node bench\scripts\repair-node-modules.mjs "[workspace]\音无\音无\mysy2\mysy2\home\SERVER2\TRSS_AllBot\TRSS-Yunzai" "[workspace]\音无\音无\bench\env\old-yunzai"
 
 # 3) 单场景（自动冷启动被测机器人 + 资源采样 + 结果 JSON）
 powershell -File bench\scripts\Invoke-BenchScenario.ps1 -Variant go   -Workload reply -Scenario steady -Rate 20 -DurationSec 60
@@ -188,7 +188,7 @@ powershell -File bench\scripts\Invoke-BenchScenario.ps1 -Variant old  -Workload 
 
 ### 9.4 Z3：固定页面真实 Chromium/EdgeCore 渲染（PASS）
 
-EdgeCore 157：`C:\Program Files (x86)\Microsoft\EdgeCore\157.0.4341.46\msedge.exe`；go-render 监听 127.0.0.1:18080；bot 用 `cmd/yunzai` 构建（SHA256 `dd7978d7…ed597`，`yunzai-bench` 入口硬编码 `DisableBuiltinDebug=true` 不注册 `#render`，详见 §9.7）；配置由仓库模板 `bench/configs/config-render.yaml` 复制。
+EdgeCore 157：`[program-files] (x86)\Microsoft\EdgeCore\157.0.4341.46\msedge.exe`；go-render 监听 127.0.0.1:18080；bot 用 `cmd/yunzai` 构建（SHA256 `dd7978d7…ed597`，`yunzai-bench` 入口硬编码 `DisableBuiltinDebug=true` 不注册 `#render`，详见 §9.7）；配置由仓库模板 `bench/configs/config-render.yaml` 复制。
 
 | 阶段 | go-render 参数 | 注入 | 结果 | 证据 |
 |---|---|---|---|---|

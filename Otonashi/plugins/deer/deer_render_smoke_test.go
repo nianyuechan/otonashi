@@ -1,6 +1,8 @@
 package deer_test
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,11 +13,25 @@ import (
 
 	renderclient "github.com/nianyuechan/otonashi/Otonashi/internal/render"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/deer"
 )
 
 type deerRenderSmokeCase struct {
 	Name    string               `json:"name"`
 	Request renderclient.Request `json:"request"`
+}
+
+func deerSmokeBackground(t *testing.T, _ context.Context, _ deer.BackgroundImageRequest) deer.BackgroundImage {
+	t.Helper()
+	original, err := os.ReadFile(filepath.Join("..", "logier", "assets", "sign-illustration.jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return deer.BackgroundImage{
+		URI:          "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(original),
+		Original:     original,
+		OriginalMIME: "image/jpeg",
+	}
 }
 
 // TestCaptureDeerRenderRequests exports the exact HTML produced by the real
@@ -32,7 +48,12 @@ func TestCaptureDeerRenderRequests(t *testing.T) {
 		if strings.TrimSpace(request.HTML) == "" {
 			t.Fatalf("%s produced empty HTML", name)
 		}
-		if request.Options.WaitSelector != "#ready" || !strings.Contains(request.HTML, `id="ready"`) {
+		if request.Options.Width != 700 || request.Options.DeviceScaleFactor != 2 ||
+			request.Options.WaitUntil != sdk.WaitDocumentStable || request.Options.WaitSelector != "#ready" ||
+			!request.Options.OmitBackground {
+			t.Fatalf("%s render options = %+v", name, request.Options)
+		}
+		if !strings.Contains(request.HTML, `id="ready"`) {
 			t.Fatalf("%s wait selector %q has no matching ready node", name, request.Options.WaitSelector)
 		}
 		if strings.Contains(request.HTML, "http://") || strings.Contains(request.HTML, "https://") {
@@ -52,30 +73,42 @@ func TestCaptureDeerRenderRequests(t *testing.T) {
 					TimeoutMS:         int(request.Options.Timeout / time.Millisecond),
 					WaitUntil:         request.Options.WaitUntil,
 					WaitSelector:      request.Options.WaitSelector,
+					OmitBackground:    request.Options.OmitBackground,
 				},
 			},
 		})
 	}
 
-	// Ordinary November calendar: Sunday-start month, six rows, a zero day, a
-	// single day, a multi-count day.
+	// Ordinary November calendar with an inline illustration: Sunday-start month,
+	// six rows, a zero day, a single day and a multi-count day.
 	{
 		renderer := &deerFakeRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
 		clock := newDeerClock(time.Date(2026, 11, 16, 10, 0, 0, 0, time.Local))
-		harness := newDeerHarness(t, clock, renderer, nil, nil, nil)
+		harness := newDeerHarnessWithOptions(t, deer.Options{Now: clock.Now, BackgroundImageWithOrigin: func(ctx context.Context, request deer.BackgroundImageRequest) deer.BackgroundImage {
+			return deerSmokeBackground(t, ctx, request)
+		}}, renderer, nil)
 		harness.seedMonth(10, "2026-11", `{"version":1,"month":"2026-11","users":{"20":{"days":{"1":0,"2":1,"16":2}}}}`)
 		harness.send(deerGroupEvent(10, 100, 20, "看鹿"))
-		appendCase("deer-calendar-normal", renderer.last())
+		request := renderer.last()
+		if !strings.Contains(request.HTML, `url("data:image/jpeg;base64,`) || strings.Contains(request.HTML, `class="backdrop fallback"`) {
+			t.Fatal("illustrated calendar did not use its inline backdrop")
+		}
+		appendCase("deer-calendar-normal", request)
 	}
 
-	// A four-row February: 2021-02 starts on Monday and has 28 days.
+	// A four-row empty February: the user has a real month record with zero
+	// counts, so 看鹿 renders the empty card instead of the no-record text reply.
 	{
 		renderer := &deerFakeRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
 		clock := newDeerClock(time.Date(2021, 2, 15, 10, 0, 0, 0, time.Local))
 		harness := newDeerHarness(t, clock, renderer, nil, nil, nil)
-		harness.seedMonth(10, "2021-02", `{"version":1,"month":"2021-02","users":{"20":{"days":{"1":1,"14":2}}}}`)
+		harness.seedMonth(10, "2021-02", `{"version":1,"month":"2021-02","users":{"20":{"days":{}}}}`)
 		harness.send(deerGroupEvent(10, 100, 20, "看鹿"))
-		appendCase("deer-calendar-four-week", renderer.last())
+		request := renderer.last()
+		if strings.Contains(request.HTML, `<div class="count`) || !strings.Contains(request.HTML, `class="backdrop fallback"`) {
+			t.Fatal("empty calendar did not preserve the zero-count gradient card")
+		}
+		appendCase("deer-calendar-four-week", request)
 	}
 
 	// Leap-year February: five rows because 29 days cannot fit four rows.
@@ -98,7 +131,7 @@ func TestCaptureDeerRenderRequests(t *testing.T) {
 		appendCase("deer-calendar-six-week", renderer.last())
 	}
 
-	// A long group card must wrap into the compact style without pushing the
+	// A long group card must use the compact truncated style without pushing the
 	// footer out of the 700 CSS px card.
 	{
 		renderer := &deerFakeRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
@@ -228,6 +261,9 @@ func TestCaptureDeerRenderRequests(t *testing.T) {
 		appendCase("deer-help-long-name", renderer.last())
 	}
 
+	if len(cases) != 12 {
+		t.Fatalf("captured %d deer fixtures, want the stable 12-case set", len(cases))
+	}
 	payload, err := json.MarshalIndent(cases, "", "  ")
 	if err != nil {
 		t.Fatal(err)
