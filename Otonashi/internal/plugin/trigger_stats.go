@@ -262,21 +262,29 @@ func (s *TriggerStats) incrementLocked(key, entry string) {
 }
 
 // Seed loads the persisted global total once so /status and the cards share one
-// cumulative baseline. A missing key is not an error.
+// cumulative baseline. A missing key is not an error. seeded is only latched
+// after the backend read actually succeeded (found, absent, or merged), so a
+// transient IO failure or a decode error can be retried by the next caller.
 func (s *TriggerStats) Seed(ctx context.Context) error {
 	if s == nil || s.kvs == nil {
 		return nil
 	}
+	// flushMu serializes Seed with Flush (and concurrent Seeds): a second
+	// caller either sees seeded=true or waits for the first read to finish.
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
 	s.mu.Lock()
 	if s.seeded {
 		s.mu.Unlock()
 		return nil
 	}
-	s.seeded = true
 	s.mu.Unlock()
 	key := globalBucketKey(TriggerWindowTotal, s.now())
 	raw, err := s.kvs.Get(ctx, key)
 	if errors.Is(err, sdk.ErrKeyNotFound) {
+		s.mu.Lock()
+		s.seeded = true
+		s.mu.Unlock()
 		return nil
 	}
 	if err != nil {
@@ -303,6 +311,7 @@ func (s *TriggerStats) Seed(ctx context.Context) error {
 	for pluginID, count := range plugins {
 		s.summary.Plugins[pluginID] += count
 	}
+	s.seeded = true
 	s.mu.Unlock()
 	return nil
 }

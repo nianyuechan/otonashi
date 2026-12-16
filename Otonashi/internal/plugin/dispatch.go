@@ -3,6 +3,8 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -75,7 +77,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 				session := c.Session.(scopedSession)
 				if continuation := p.run.sessions.take(session.key); continuation != nil {
 					started := time.Now()
-					result, err := callHandler(continuation, ctx, c)
+					result, err := callHandler(m.logger, p.plugin.descriptor.ID, "session", continuation, ctx, c)
 					m.observeStage(evt, p.plugin.descriptor.ID, "session", started)
 					record(p, "session", err)
 					m.recordTrigger(evt, p.plugin.descriptor.ID, p.plugin.descriptor.ID+".session", err, result == sdk.Stop)
@@ -94,7 +96,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 		decision := sdk.AcceptNextPlugin
 		m.withPlugin(ctx, run, p, evt, permissions, settings, dispatchID, func(ctx context.Context, c *sdk.Context) {
 			started := time.Now()
-			result, err := callAccept(p.plugin.accept, ctx, c)
+			result, err := callAccept(m.logger, p.plugin.descriptor.ID, p.plugin.accept, ctx, c)
 			m.observeStage(evt, p.plugin.descriptor.ID, "accept", started)
 			record(p, "accept", err)
 			if err == nil && ctx.Err() == nil {
@@ -144,7 +146,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 					continue
 				}
 				started := time.Now()
-				result, err := callHandler(rule.handle, ctx, c)
+				result, err := callHandler(m.logger, p.plugin.descriptor.ID, "rule "+rule.rule.ID, rule.handle, ctx, c)
 				m.observeStage(evt, p.plugin.descriptor.ID, "rule "+rule.rule.ID, started)
 				record(p, "rule "+rule.rule.ID, err)
 				m.recordTrigger(evt, p.plugin.descriptor.ID, rule.rule.ID, err, result == sdk.Stop)
@@ -270,18 +272,20 @@ func descriptorMatches(d sdk.Descriptor, evt *event.Event) bool {
 	return false
 }
 
-func callHandler(fn sdk.HandlerFunc, ctx context.Context, c *sdk.Context) (result sdk.Result, err error) {
+func callHandler(logger *slog.Logger, pluginID, stage string, fn sdk.HandlerFunc, ctx context.Context, c *sdk.Context) (result sdk.Result, err error) {
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			logger.Error("plugin handler panicked", "plugin", pluginID, "stage", stage, "panic", r, "stack", string(debug.Stack()))
 			err = fmt.Errorf("plugin handler panicked")
 		}
 	}()
 	return fn(ctx, c)
 }
 
-func callAccept(fn sdk.AcceptFunc, ctx context.Context, c *sdk.Context) (result sdk.AcceptDecision, err error) {
+func callAccept(logger *slog.Logger, pluginID string, fn sdk.AcceptFunc, ctx context.Context, c *sdk.Context) (result sdk.AcceptDecision, err error) {
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			logger.Error("plugin accept panicked", "plugin", pluginID, "stage", "accept", "panic", r, "stack", string(debug.Stack()))
 			err = fmt.Errorf("plugin accept panicked")
 		}
 	}()

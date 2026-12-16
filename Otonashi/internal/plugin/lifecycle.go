@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +56,10 @@ type pluginRun struct {
 	// warningArmed is protected by Manager.mu. It prevents a Manager.Stop drain
 	// warning and a later per-plugin Stop warning from logging twice.
 	warningArmed bool
+	// stopWarning is the AfterFunc registration of the stop timeout warning,
+	// protected by Manager.mu. Cleanup releases it as soon as the plugin run
+	// reaches stopPhaseDone so a long-lived stop context keeps no callback.
+	stopWarning func() bool
 }
 
 func (pr *pluginRun) beginExecution() {
@@ -99,7 +105,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Unlock()
 	for _, p := range plugins {
 		p.run.beginExecution()
-		err := callLifecycle(p.plugin.Start, p.run.ctx)
+		err := callLifecycle(m.logger, p.descriptor.ID, "start", p.plugin.Start, p.run.ctx)
 		p.run.endExecution()
 		m.mu.Lock()
 		p.run.started = err == nil
@@ -157,7 +163,7 @@ func (m *Manager) Load(ctx context.Context, plugin sdk.Plugin) error {
 	m.mu.Unlock()
 	stopCaller := context.AfterFunc(ctx, p.run.cancel)
 	p.run.beginExecution()
-	err = callLifecycle(p.plugin.Start, p.run.ctx)
+	err = callLifecycle(m.logger, p.descriptor.ID, "start", p.plugin.Start, p.run.ctx)
 	p.run.endExecution()
 	detached := stopCaller()
 	m.mu.Lock()
@@ -290,7 +296,7 @@ func (m *Manager) beginPluginStop(p *registeredPlugin, ctx context.Context, remo
 			// still uses Store/Render is visible in active_executions and in the
 			// timeout warning, while the manager lock stays free.
 			pr.beginExecution()
-			if stopErr := callLifecycle(p.plugin.Stop, ctx); stopErr != nil {
+			if stopErr := callLifecycle(m.logger, p.descriptor.ID, "stop", p.plugin.Stop, ctx); stopErr != nil {
 				err = fmt.Errorf("stop plugin %q: %w", p.descriptor.ID, stopErr)
 			}
 			pr.endExecution()
@@ -302,8 +308,16 @@ func (m *Manager) beginPluginStop(p *registeredPlugin, ctx context.Context, remo
 		if pr.remove {
 			m.removePlugin(p)
 		}
+		stopWarning := pr.stopWarning
+		pr.stopWarning = nil
 		close(pr.done)
 		m.mu.Unlock()
+		if stopWarning != nil {
+			// Release the AfterFunc registration outside the lock: the callback
+			// itself never takes m.mu, but unbinding here keeps a long-lived
+			// stop context from keeping a finished plugin's callback alive.
+			stopWarning()
+		}
 		if err != nil {
 			m.logger.Error("plugin cleanup failed", "plugin", p.descriptor.ID, "error", err)
 		}
@@ -320,7 +334,7 @@ func (m *Manager) armPluginStopWarning(p *registeredPlugin, ctx context.Context)
 	// The warning runs outside Manager.mu and only reads immutable plugin
 	// metadata plus atomics. A stuck handler, task or Stop hook therefore never
 	// holds the lifecycle lock while the caller waits for its own deadline.
-	context.AfterFunc(ctx, func() {
+	pr.stopWarning = context.AfterFunc(ctx, func() {
 		if pr.phase.Load() == stopPhaseDone {
 			return
 		}
@@ -448,9 +462,10 @@ func waitDone(ctx context.Context, done <-chan struct{}) error {
 	}
 }
 
-func callLifecycle(fn func(context.Context) error, ctx context.Context) (err error) {
+func callLifecycle(logger *slog.Logger, pluginID, stage string, fn func(context.Context) error, ctx context.Context) (err error) {
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			logger.Error("plugin lifecycle panicked", "plugin", pluginID, "stage", stage, "panic", r, "stack", string(debug.Stack()))
 			err = fmt.Errorf("plugin lifecycle panicked")
 		}
 	}()
@@ -474,7 +489,7 @@ func (m *Manager) runTask(run *pluginRun, plugin *registeredPlugin, task registe
 		if declaresStorage(plugin.descriptor.Capabilities) {
 			taskCtx.Store = m.storeFor(plugin.descriptor.ID, run)
 		}
-		if err := callTask(task.handle, run.ctx, taskCtx); err != nil && run.ctx.Err() == nil {
+		if err := callTask(m.logger, plugin.descriptor.ID, task.task.ID, task.handle, run.ctx, taskCtx); err != nil && run.ctx.Err() == nil {
 			m.logger.Error("plugin task failed", "plugin", plugin.descriptor.ID, "task", task.task.ID, "error", err)
 		}
 	}
@@ -494,9 +509,10 @@ func (m *Manager) runTask(run *pluginRun, plugin *registeredPlugin, task registe
 	}
 }
 
-func callTask(fn sdk.TaskFunc, ctx context.Context, taskCtx *sdk.TaskContext) (err error) {
+func callTask(logger *slog.Logger, pluginID, taskID string, fn sdk.TaskFunc, ctx context.Context, taskCtx *sdk.TaskContext) (err error) {
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			logger.Error("plugin task panicked", "plugin", pluginID, "task", taskID, "panic", r, "stack", string(debug.Stack()))
 			err = fmt.Errorf("plugin task panicked")
 		}
 	}()

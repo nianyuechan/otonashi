@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -158,8 +159,10 @@ func (m *Manager) Register(p sdk.Plugin) error {
 // prepare is serialized by lifecycleMu. Plugin callbacks run without mu so
 // existing event dispatch is unaffected by a slow registration callback.
 func (m *Manager) prepare(p sdk.Plugin) (registered *registeredPlugin, err error) {
+	pluginID := ""
 	defer func() {
-		if recover() != nil {
+		if r := recover(); r != nil {
+			m.logger.Error("plugin registration panicked", "plugin", pluginID, "panic", r, "stack", string(debug.Stack()))
 			registered, err = nil, fmt.Errorf("plugin registration panicked")
 		}
 	}()
@@ -167,6 +170,7 @@ func (m *Manager) prepare(p sdk.Plugin) (registered *registeredPlugin, err error
 		return nil, fmt.Errorf("plugin is nil")
 	}
 	descriptor := p.Descriptor()
+	pluginID = descriptor.ID
 	if strings.TrimSpace(descriptor.ID) == "" {
 		return nil, fmt.Errorf("plugin id is required")
 	}
@@ -593,6 +597,33 @@ func matchesPattern(pattern *regexp.Regexp, evt *sdk.Event) bool {
 	return pattern.MatchString(strings.TrimSpace(text.String()))
 }
 
+// bindRunContext derives a context that also ends when the plugin generation
+// (run) ends. A plugin that passes context.Background() to Sender or Query
+// must still have its in-flight adapter calls canceled by Unload/Stop, not
+// only rejected at admission. The returned cleanup releases the AfterFunc
+// registration and the derived cancel func.
+func bindRunContext(ctx context.Context, run *pluginRun) (context.Context, func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if run == nil || run.ctx.Err() != nil {
+		return nil, nil, sdk.ErrNotRunning
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	bound, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(run.ctx, cancel)
+	if run.ctx.Err() != nil {
+		cancel()
+	}
+	cleanup := func() {
+		stop()
+		cancel()
+	}
+	return bound, cleanup, nil
+}
+
 // scopedSender 把适配器 Sender 绑定到某个插件的一次运行代次：
 //   - 插件停止、卸载或管理器关闭后，run.ctx 已取消，任何调用返回
 //     sdk.ErrNotRunning（与 Handler/Task 的代次校验同一判据）；
@@ -617,6 +648,11 @@ func (s scopedSender) SendMessage(ctx context.Context, outgoing sdk.Outgoing) (s
 	if s.sender == nil {
 		return sdk.SendResult{}, fmt.Errorf("message sender is unavailable")
 	}
+	bound, cleanup, err := bindRunContext(ctx, s.run)
+	if err != nil {
+		return sdk.SendResult{}, err
+	}
+	defer cleanup()
 	accountID := outgoing.AccountID
 	if accountID == 0 {
 		accountID = s.accountID
@@ -633,11 +669,10 @@ func (s scopedSender) SendMessage(ctx context.Context, outgoing sdk.Outgoing) (s
 		AccountID:   accountID,
 	}
 	var result message.Result
-	var err error
 	if router, ok := s.sender.(message.AccountSender); ok {
-		result, err = router.SendMessageForAccount(ctx, accountID, wire)
+		result, err = router.SendMessageForAccount(bound, accountID, wire)
 	} else {
-		result, err = s.sender.SendMessage(ctx, wire)
+		result, err = s.sender.SendMessage(bound, wire)
 	}
 	if err != nil {
 		return sdk.SendResult{}, err
@@ -656,10 +691,15 @@ func (s scopedSender) DeleteMessage(ctx context.Context, messageID int64) error 
 	if s.sender == nil {
 		return fmt.Errorf("message sender is unavailable")
 	}
-	if router, ok := s.sender.(message.AccountSender); ok {
-		return router.DeleteMessageForAccount(ctx, s.accountID, messageID)
+	bound, cleanup, err := bindRunContext(ctx, s.run)
+	if err != nil {
+		return err
 	}
-	return s.sender.DeleteMessage(ctx, messageID)
+	defer cleanup()
+	if router, ok := s.sender.(message.AccountSender); ok {
+		return router.DeleteMessageForAccount(bound, s.accountID, messageID)
+	}
+	return s.sender.DeleteMessage(bound, messageID)
 }
 
 func (s scopedSender) SendForwardMessage(ctx context.Context, outgoing sdk.Outgoing) (sdk.SendResult, error) {
@@ -669,6 +709,11 @@ func (s scopedSender) SendForwardMessage(ctx context.Context, outgoing sdk.Outgo
 	if s.sender == nil {
 		return sdk.SendResult{}, fmt.Errorf("message sender is unavailable")
 	}
+	bound, cleanup, err := bindRunContext(ctx, s.run)
+	if err != nil {
+		return sdk.SendResult{}, err
+	}
+	defer cleanup()
 	accountID := outgoing.AccountID
 	if accountID == 0 {
 		accountID = s.accountID
@@ -681,11 +726,10 @@ func (s scopedSender) SendForwardMessage(ctx context.Context, outgoing sdk.Outgo
 		AccountID:   accountID,
 	}
 	var result message.Result
-	var err error
 	if router, ok := s.sender.(message.AccountForwardSender); ok {
-		result, err = router.SendForwardMessageForAccount(ctx, accountID, wire)
+		result, err = router.SendForwardMessageForAccount(bound, accountID, wire)
 	} else if forward, ok := s.sender.(message.ForwardSender); ok {
-		result, err = forward.SendForwardMessage(ctx, wire)
+		result, err = forward.SendForwardMessage(bound, wire)
 	} else {
 		return sdk.SendResult{}, fmt.Errorf("%w: forward messages", sdk.ErrCapabilityRequired)
 	}
@@ -705,16 +749,21 @@ func (s scopedSender) SendPoke(ctx context.Context, poke sdk.Poke) error {
 	if poke.UserID <= 0 {
 		return fmt.Errorf("poke requires a positive user id")
 	}
+	bound, cleanup, err := bindRunContext(ctx, s.run)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	accountID := poke.AccountID
 	if accountID == 0 {
 		accountID = s.accountID
 	}
 	target := message.Poke{UserID: poke.UserID, GroupID: poke.GroupID}
 	if router, ok := s.sender.(message.AccountPokeSender); ok {
-		return router.SendPokeForAccount(ctx, accountID, target)
+		return router.SendPokeForAccount(bound, accountID, target)
 	}
 	if poker, ok := s.sender.(message.PokeSender); ok {
-		return poker.SendPoke(ctx, target)
+		return poker.SendPoke(bound, target)
 	}
 	return fmt.Errorf("%w: poke", sdk.ErrCapabilityRequired)
 }
@@ -792,10 +841,15 @@ func (q scopedQuerier) GetLoginInfo(ctx context.Context) (sdk.LoginInfo, error) 
 	if err := q.prepare(); err != nil {
 		return sdk.LoginInfo{}, err
 	}
-	if backend, ok := q.backend.(AccountQuerier); ok {
-		return backend.GetLoginInfoForAccount(ctx, q.accountID)
+	bound, cleanup, err := bindRunContext(ctx, q.run)
+	if err != nil {
+		return sdk.LoginInfo{}, err
 	}
-	return q.backend.GetLoginInfo(ctx)
+	defer cleanup()
+	if backend, ok := q.backend.(AccountQuerier); ok {
+		return backend.GetLoginInfoForAccount(bound, q.accountID)
+	}
+	return q.backend.GetLoginInfo(bound)
 }
 
 func (q scopedQuerier) GetMessage(ctx context.Context, messageID int64) (sdk.MessageRecord, error) {
@@ -805,12 +859,16 @@ func (q scopedQuerier) GetMessage(ctx context.Context, messageID int64) (sdk.Mes
 	if messageID == 0 {
 		return sdk.MessageRecord{}, fmt.Errorf("get_msg requires a non-zero message_id")
 	}
+	bound, cleanup, err := bindRunContext(ctx, q.run)
+	if err != nil {
+		return sdk.MessageRecord{}, err
+	}
+	defer cleanup()
 	var record sdk.MessageRecord
-	var err error
 	if backend, ok := q.backend.(AccountQuerier); ok {
-		record, err = backend.GetMessageForAccount(ctx, q.accountID, messageID)
+		record, err = backend.GetMessageForAccount(bound, q.accountID, messageID)
 	} else {
-		record, err = q.backend.GetMessage(ctx, messageID)
+		record, err = q.backend.GetMessage(bound, messageID)
 	}
 	if err != nil {
 		return sdk.MessageRecord{}, err
@@ -826,10 +884,15 @@ func (q scopedQuerier) GetGroupMemberInfo(ctx context.Context, groupID, userID i
 	if groupID <= 0 || userID <= 0 {
 		return sdk.GroupMemberInfo{}, fmt.Errorf("get_group_member_info requires positive group_id and user_id")
 	}
-	if backend, ok := q.backend.(AccountQuerier); ok {
-		return backend.GetGroupMemberInfoForAccount(ctx, q.accountID, groupID, userID)
+	bound, cleanup, err := bindRunContext(ctx, q.run)
+	if err != nil {
+		return sdk.GroupMemberInfo{}, err
 	}
-	return q.backend.GetGroupMemberInfo(ctx, groupID, userID)
+	defer cleanup()
+	if backend, ok := q.backend.(AccountQuerier); ok {
+		return backend.GetGroupMemberInfoForAccount(bound, q.accountID, groupID, userID)
+	}
+	return q.backend.GetGroupMemberInfo(bound, groupID, userID)
 }
 
 // GetGroupMemberList serves the optional GroupMemberLister extension. The
@@ -844,18 +907,24 @@ func (q scopedQuerier) GetGroupMemberList(ctx context.Context, groupID int64) ([
 	if groupID <= 0 {
 		return nil, fmt.Errorf("get_group_member_list requires a positive group_id")
 	}
-	if backend, ok := q.backend.(AccountGroupMemberLister); ok {
-		members, err := backend.GetGroupMemberListForAccount(ctx, q.accountID, groupID)
+	accountBackend, hasAccount := q.backend.(AccountGroupMemberLister)
+	lister, hasLister := q.backend.(sdk.GroupMemberLister)
+	if !hasAccount && !hasLister {
+		return nil, sdk.ErrQueryUnavailable
+	}
+	bound, cleanup, err := bindRunContext(ctx, q.run)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	if hasAccount {
+		members, err := accountBackend.GetGroupMemberListForAccount(bound, q.accountID, groupID)
 		if err != nil {
 			return nil, err
 		}
 		return cloneGroupMemberList(members), nil
 	}
-	lister, ok := q.backend.(sdk.GroupMemberLister)
-	if !ok {
-		return nil, sdk.ErrQueryUnavailable
-	}
-	members, err := lister.GetGroupMemberList(ctx, groupID)
+	members, err := lister.GetGroupMemberList(bound, groupID)
 	if err != nil {
 		return nil, err
 	}
@@ -872,14 +941,20 @@ func (q scopedQuerier) GetGroupInfo(ctx context.Context, groupID int64) (sdk.Gro
 	if groupID <= 0 {
 		return sdk.GroupInfo{}, fmt.Errorf("get_group_info requires a positive group_id")
 	}
-	if backend, ok := q.backend.(AccountGroupInfoQuerier); ok {
-		return backend.GetGroupInfoForAccount(ctx, q.accountID, groupID)
-	}
-	querier, ok := q.backend.(sdk.GroupInfoQuerier)
-	if !ok {
+	accountBackend, hasAccount := q.backend.(AccountGroupInfoQuerier)
+	querier, hasQuerier := q.backend.(sdk.GroupInfoQuerier)
+	if !hasAccount && !hasQuerier {
 		return sdk.GroupInfo{}, sdk.ErrQueryUnavailable
 	}
-	return querier.GetGroupInfo(ctx, groupID)
+	bound, cleanup, err := bindRunContext(ctx, q.run)
+	if err != nil {
+		return sdk.GroupInfo{}, err
+	}
+	defer cleanup()
+	if hasAccount {
+		return accountBackend.GetGroupInfoForAccount(bound, q.accountID, groupID)
+	}
+	return querier.GetGroupInfo(bound, groupID)
 }
 
 func (q scopedQuerier) prepare() error {
