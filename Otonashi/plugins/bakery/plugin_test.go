@@ -113,6 +113,94 @@ func TestConcurrentUsersIsolatedBags(t *testing.T) {
 		}
 	}
 }
+
+type conflictBoardStore struct {
+	sdk.KVStore
+	mu        sync.Mutex
+	remaining int
+	calls     int
+}
+
+func (s *conflictBoardStore) CompareAndSwap(ctx context.Context, key string, expectedOld, newValue []byte, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+	s.calls++
+	if s.remaining > 0 {
+		s.remaining--
+		s.mu.Unlock()
+		return false, nil
+	}
+	s.mu.Unlock()
+	return s.KVStore.CompareAndSwap(ctx, key, expectedOld, newValue, ttl)
+}
+
+func TestSyncBoardRetriesCASConflicts(t *testing.T) {
+	base := storage.NewMemory().Scope(PluginID)
+	wrapped := &conflictBoardStore{KVStore: base, remaining: 16}
+	if err := syncBoard(t.Context(), wrapped, "board:1:9", 42, 7); err != nil {
+		t.Fatalf("syncBoard after conflicts: %v", err)
+	}
+	raw, err := base.Get(t.Context(), "board:1:9")
+	var b board
+	if err != nil || json.Unmarshal(raw, &b) != nil {
+		t.Fatalf("read board: err=%v raw=%q", err, raw)
+	}
+	if b[42] != 7 {
+		t.Fatalf("board[42] = %d, want 7 (board=%v)", b[42], b)
+	}
+	if wrapped.calls != 17 {
+		t.Fatalf("CAS calls = %d, want 17", wrapped.calls)
+	}
+}
+
+func TestSyncBoardSurfacesPersistentCASConflicts(t *testing.T) {
+	base := storage.NewMemory().Scope(PluginID)
+	wrapped := &conflictBoardStore{KVStore: base, remaining: 1 << 30}
+	err := syncBoard(t.Context(), wrapped, "board:1:10", 43, 9)
+	if err == nil {
+		t.Fatal("syncBoard returned nil after exhausting CAS retries")
+	}
+	wrapped.mu.Lock()
+	calls := wrapped.calls
+	wrapped.mu.Unlock()
+	if calls != boardAttempts {
+		t.Fatalf("CAS calls = %d, want %d", calls, boardAttempts)
+	}
+	if raw, getErr := base.Get(t.Context(), "board:1:10"); getErr == nil && len(raw) != 0 {
+		t.Fatalf("board persisted despite all CAS conflicts: %q", raw)
+	}
+}
+
+func TestConcurrentBoardSyncKeepsEveryMember(t *testing.T) {
+	store := storage.NewMemory().Scope(PluginID)
+	const users = 32
+	var wg sync.WaitGroup
+	for i := 1; i <= users; i++ {
+		wg.Go(func() {
+			user := int64(500 + i)
+			if err := syncBoard(t.Context(), store, "board:1:7", user, i); err != nil {
+				t.Errorf("syncBoard user %d: %v", user, err)
+			}
+		})
+	}
+	wg.Wait()
+	raw, err := store.Get(t.Context(), "board:1:7")
+	if err != nil {
+		t.Fatalf("read board: %v", err)
+	}
+	var b board
+	if err := json.Unmarshal(raw, &b); err != nil {
+		t.Fatalf("decode board: %v", err)
+	}
+	if len(b) != users {
+		t.Fatalf("board members = %d, want %d", len(b), users)
+	}
+	for i := 1; i <= users; i++ {
+		if got := b[int64(500+i)]; got != i {
+			t.Fatalf("board[%d] = %d, want %d", 500+i, got, i)
+		}
+	}
+}
+
 func TestDisabledSwitch(t *testing.T) {
 	store := storage.NewMemory().Scope(PluginID)
 	p := plugin{now: func() time.Time { return time.Unix(400, 0) }}

@@ -23,7 +23,7 @@ const help = "【面包商店】\n#买面包 随机获得 1–10 个，30 秒后
 const (
 	boardLimit        = 1024
 	bagAttempts       = 8
-	boardAttempts     = 8
+	boardAttempts     = 64
 	bagTTL            = 30 * 24 * time.Hour
 	boardTTL          = 30 * 24 * time.Hour
 	buyCooldownSecond = 30
@@ -184,11 +184,39 @@ func loadBoard(ctx context.Context, store sdk.KVStore, key string) ([]byte, boar
 	return raw, b, nil
 }
 
-// syncBoard updates one user's entry in the bounded group board. Conflicts
-// retry at most boardAttempts times; the caller's bag write already succeeded,
-// so a transient board failure never fails the purchase itself.
+func boardRetryDelay(attempt int) time.Duration {
+	const (
+		minDelay   = 50 * time.Microsecond
+		maxCeiling = time.Millisecond
+	)
+	ceiling := time.Duration(attempt+1) * 100 * time.Microsecond
+	if ceiling > maxCeiling {
+		ceiling = maxCeiling
+	}
+	if ceiling < minDelay {
+		ceiling = minDelay
+	}
+	return minDelay + time.Duration(rand.Int64N(int64(ceiling)))
+}
+
+func waitBoardRetry(ctx context.Context, attempt int) error {
+	timer := time.NewTimer(boardRetryDelay(attempt))
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// syncBoard updates one user's entry in the bounded group board. CAS conflicts
+// retry with a little jitter up to boardAttempts times so concurrent buyers do
+// not silently drop a member; exhaustion is returned as an explicit error. The
+// caller's bag write already succeeded, so the purchase reply itself does not
+// fail on a transient board contention.
 func syncBoard(ctx context.Context, store sdk.KVStore, key string, user int64, owned int) error {
-	for range boardAttempts {
+	for attempt := range boardAttempts {
 		raw, b, err := loadBoard(ctx, store, key)
 		if err != nil {
 			return err
@@ -212,8 +240,14 @@ func syncBoard(ctx context.Context, store sdk.KVStore, key string, user int64, o
 		if ok {
 			return nil
 		}
+		if attempt == boardAttempts-1 {
+			break
+		}
+		if err := waitBoardRetry(ctx, attempt); err != nil {
+			return err
+		}
 	}
-	return nil
+	return fmt.Errorf("bakery: board update conflicted after %d attempts", boardAttempts)
 }
 
 // sanitizeName filters control, format and bidi runes, collapses whitespace
