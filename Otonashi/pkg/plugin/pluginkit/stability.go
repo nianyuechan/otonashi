@@ -76,6 +76,10 @@ var stabilityIndex = map[string]Stability{
 	"NewCardPNGCache": sdk.StabilityStable,
 	"CardPNGKey":      sdk.StabilityStable,
 
+	// Time-slot single-flight cache.
+	"SlotCache":    sdk.StabilityExperimental,
+	"NewSlotCache": sdk.StabilityExperimental,
+
 	// Shared card themes and CSS fragments.
 	"CardTheme":          sdk.StabilityStable,
 	"ThemeMediaLight":    sdk.StabilityStable,

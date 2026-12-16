@@ -51,8 +51,11 @@
 | `origin.go` | `OriginCommandText`、`OriginPattern`、`OriginNoReplyText`、`OriginEmptyText`、`OriginMissingText`、`OriginMessageTTL`、`OriginImageTTL`、`OriginMessageRecord`、`OriginLookupState`、`OriginMissing`、`OriginFound`、`OriginEmpty`、`OriginMessageKey`、`OriginImageKey`、`StoreCardOrigin`、`LoadOrigin`、`HandleCardOriginCommand` | `stable` |
 | `stability.go` | `Stability`（`sdk.Stability` 的别名）、`StabilityOf` | `stable` |
 | `command.go` | `CommandText`、`ReplyText`（2026-12-15 新增） | `experimental` |
+| `slot_cache.go` | `SlotCache`、`NewSlotCache`（2026-12-17 新增） | `experimental` |
 
 `CommandText(event *sdk.Event) string` 只拼接 `text` 消息段的文本并 `TrimSpace`，绝不复用或解析 CQ 码；`event == nil` 返回空串。`ReplyText(ctx, c, text)` 补全当前规则并返回 `sdk.Stop`；`c == nil` 返回 `pluginkit: nil context` 错误而不是 panic。两者在 `stability.go` 登记为 `experimental`，待多包长期验证后再评估是否升为 `stable`；nil 安全属于其当前契约，测试锚点为 `pkg/plugin/pluginkit/command_test.go`。
+
+`SlotCache[T]` 与 `NewSlotCache` 是进程内有界时间槽单飞缓存（默认 `30 * time.Minute`、4 条；`now == nil` 用 `time.Now`）；`Get` 按 `(key, slot)` 合并并发加载并响应等待者 `ctx.Done()`，失败或 panic 时撤销条目并唤醒等待者，`Clear` 清空全部条目。两者在 `stability.go` 登记为 `experimental`，测试锚点为 `pkg/plugin/pluginkit/slot_cache_test.go`。
 
 `Stability` 直接复用 `sdk.Stability` 的三个等级，不另造一套枚举；`StabilityOf(name)` 返回该工具包的声明等级与是否存在。新增导出符号必须先登记，删除符号必须同步清表，否则 `stability_test.go` 失败。迁入时旧 `Otonashi/internal/pluginkit` 已整体移除，不保留转发别名。
 
@@ -87,14 +90,14 @@
 | 等级 | 含义 | 当前适用 |
 |---|---|---|
 | `stable` | 契约：删除、改名、改类型、改语义都算不兼容，必须 ADR + 迁移说明 | `sdk` 与 `pluginkit` 里绝大多数符号 |
-| `experimental` | 可以变、可以消失，插件不得当成定稿 | 目前为空（没有真正处于试验期的导出符号） |
+| `experimental` | 可以变、可以消失，插件不得当成定稿 | `pluginkit.{CommandText,ReplyText}`、`pluginkit.{SlotCache,NewSlotCache}` |
 | `reserved` | 占位，不得依赖，没有行为保证 | `Clock` |
 
 **没有 `internal` 等级**：两个公开包里导出的东西按定义就是插件能碰到的，标成 `internal` 是一句编译器无法兑现的承诺；实现细节放在 `internal/*` 包，由 Go 的编译期规则挡住。
 
 分级不是"写在注释里就算"：两个包各自的 `stability_test.go` 用 `go/ast` 扫描本包所有非测试文件，要求**每个导出顶层符号都被登记**，同时**登记表里不能有已经不存在的符号**。新增一个导出类型却忘了分级，测试直接失败——这样表不会和代码漂移。
 
-`experimental` 目前仅包含 2026-12-15 新增的 `pluginkit.{CommandText,ReplyText}`（Yunzai 首批扩展插件共用的纯文本命令 helpers，nil 安全契约见 §1.1）；其余导出符号都已稳定，等级本身保留，等真正需要试错的接口再用。
+`experimental` 目前包含 2026-12-15 新增的 `pluginkit.{CommandText,ReplyText}`（Yunzai 首批扩展插件共用的纯文本命令 helpers，nil 安全契约见 §1.1）与 2026-12-17 新增的 `pluginkit.{SlotCache,NewSlotCache}`（通用时间槽单飞缓存，契约见 §1.1）；其余导出符号都已稳定，等级本身保留，等真正需要试错的接口再用。
 
 ## 6. 插件 import 边界门禁（2026-11-28）
 

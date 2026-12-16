@@ -11,7 +11,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
@@ -82,97 +81,28 @@ type AssistantOptions struct {
 	HTTPClient *http.Client
 }
 
-type helpHeroEntry struct {
-	slot  int64
-	image BackgroundImage
-	ready chan struct{}
-}
-
 type helpHeroCache struct {
-	mu      sync.Mutex
-	entries map[string]*helpHeroEntry
-	now     func() time.Time
-	slot    time.Duration
-	limit   int
+	*pluginkit.SlotCache[BackgroundImage]
 }
 
 func newHelpHeroCache(now func() time.Time) *helpHeroCache {
-	if now == nil {
-		now = time.Now
-	}
 	return &helpHeroCache{
-		entries: map[string]*helpHeroEntry{},
-		now:     now,
-		slot:    helpHeroSlot,
-		limit:   helpHeroEntries,
+		SlotCache: pluginkit.NewSlotCache[BackgroundImage](helpHeroSlot, helpHeroEntries, now),
 	}
 }
 
 func (c *helpHeroCache) get(ctx context.Context, key string, load func(context.Context) (BackgroundImage, bool)) BackgroundImage {
-	slot := c.now().UnixNano() / int64(c.slot)
-	c.mu.Lock()
-	entry, ok := c.entries[key]
-	if ok && entry.slot == slot {
-		c.mu.Unlock()
-		return waitHelpHero(ctx, entry)
-	}
-	entry = &helpHeroEntry{slot: slot, ready: make(chan struct{})}
-	c.entries[key] = entry
-	c.evictLocked(key)
-	c.mu.Unlock()
-
-	image, loaded := load(ctx)
-	if !loaded {
-		c.mu.Lock()
-		if c.entries[key] == entry {
-			delete(c.entries, key)
-		}
-		c.mu.Unlock()
-		close(entry.ready)
+	if c == nil {
 		return BackgroundImage{}
 	}
-	c.mu.Lock()
-	entry.image = image
-	c.mu.Unlock()
-	close(entry.ready)
-	return image
-}
-
-func waitHelpHero(ctx context.Context, entry *helpHeroEntry) BackgroundImage {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	select {
-	case <-entry.ready:
-		return entry.image
-	case <-ctx.Done():
-		return BackgroundImage{}
-	}
-}
-
-func (c *helpHeroCache) evictLocked(keep string) {
-	for len(c.entries) > c.limit {
-		victim := ""
-		var oldest int64
-		for key, entry := range c.entries {
-			if key == keep {
-				continue
-			}
-			if victim == "" || entry.slot < oldest {
-				victim, oldest = key, entry.slot
-			}
-		}
-		if victim == "" {
-			return
-		}
-		delete(c.entries, victim)
-	}
+	return c.SlotCache.Get(ctx, key, load)
 }
 
 func (c *helpHeroCache) clear() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.entries = map[string]*helpHeroEntry{}
+	if c == nil {
+		return
+	}
+	c.SlotCache.Clear()
 }
 
 // httpClient returns the injected avatar client or the shared pooled client.
