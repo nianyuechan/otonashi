@@ -1211,7 +1211,7 @@ func TestRegisterRulesAndProductionPolicy(t *testing.T) {
 	if descriptor.ID != PluginID || descriptor.Priority != pluginPriority || len(descriptor.Events) != 1 || descriptor.Events[0] != "message" {
 		t.Fatalf("descriptor = %+v", descriptor)
 	}
-	if len(descriptor.Capabilities) != 1 || descriptor.Capabilities[0] != sdk.CapabilityMessages {
+	if len(descriptor.Capabilities) != 2 || descriptor.Capabilities[0] != sdk.CapabilityMessages || descriptor.Capabilities[1] != sdk.CapabilityRender {
 		t.Fatalf("capabilities = %v", descriptor.Capabilities)
 	}
 	router := &captureRouter{}
@@ -1221,6 +1221,7 @@ func TestRegisterRulesAndProductionPolicy(t *testing.T) {
 	wantIDs := []string{
 		"xianxin.cos_detail", "xianxin.acgn_detail", "xianxin.cos_list", "xianxin.cos_search",
 		"xianxin.acgn_list", "xianxin.acgn_search", "xianxin.hot", "xianxin.wiki", "xianxin.strategy",
+		"xianxin.map",
 	}
 	if len(router.rules) != len(wantIDs) {
 		t.Fatalf("rules = %d, want %d", len(router.rules), len(wantIDs))

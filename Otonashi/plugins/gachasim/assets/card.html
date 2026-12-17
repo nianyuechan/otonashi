@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=760, initial-scale=1">
+<title>GACHA SIM · 抽卡模拟</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{margin:0;padding:0;background:transparent}
+body{width:760px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;color:#1b244d;-webkit-font-smoothing:antialiased}
+.card{position:relative;width:760px;padding:24px;background:transparent}
+.glass{position:relative;overflow:hidden;border-radius:28px;border:1px solid rgba(255,255,255,.96);padding:24px 28px 20px;
+background:linear-gradient(158deg,#fcfdff 0%,#f1f6ff 52%,#e6eeff 100%);
+box-shadow:inset 0 0 0 1px rgba(106,133,230,.20),0 18px 46px rgba(48,58,120,.12)}
+.wash{position:absolute;inset:0;pointer-events:none;border-radius:28px;
+background:radial-gradient(circle at 88% 8%,rgba(169,196,255,.36) 0%,rgba(169,196,255,0) 46%),
+radial-gradient(circle at 8% 92%,rgba(135,160,242,.22) 0%,rgba(135,160,242,0) 48%),
+linear-gradient(180deg,rgba(255,255,255,.72) 0%,rgba(246,250,255,.84) 100%)}
+.motif{position:absolute;right:18px;bottom:44px;width:126px;height:126px;opacity:.085;pointer-events:none}
+.glass>*:not(.wash):not(.motif){position:relative;z-index:1}
+.head{height:98px}
+.kicker-row{display:flex;align-items:center;gap:8px;height:24px}
+.kicker{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 12px;border-radius:999px;
+background:rgba(255,255,255,.82);border:1px solid rgba(255,255,255,.96);box-shadow:0 4px 12px rgba(86,96,170,.08);
+font-size:11px;line-height:24px;font-weight:700;letter-spacing:.14em;color:#4f5e9c;white-space:nowrap}
+.kicker .dot{width:6px;height:6px;border-radius:50%;background:#6a85e6;box-shadow:0 0 0 3px rgba(106,133,230,.14)}
+.mode-pill{display:inline-flex;align-items:center;height:24px;padding:0 11px;border-radius:999px;
+background:rgba(106,133,230,.10);border:1px solid rgba(106,133,230,.22);
+font-size:11px;line-height:24px;font-weight:700;letter-spacing:.06em;color:#3f4f8c;white-space:nowrap}
+.title{margin-top:8px;height:38px;line-height:38px;font-size:28px;font-weight:800;letter-spacing:-.01em;color:#1b244d;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subtitle{margin-top:8px;height:20px;line-height:20px;font-size:12px;color:#6f7fab;letter-spacing:.03em;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.results{margin-top:16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.result{position:relative;height:84px;padding:9px 12px 9px 20px;border-radius:16px;overflow:hidden;
+background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(244,248,255,.78) 100%);
+border:1px solid rgba(118,145,232,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.94),0 6px 16px rgba(31,40,82,.04)}
+.element-bar{position:absolute;left:0;top:0;bottom:0;width:6px;
+background:linear-gradient(180deg,var(--accent,#6a85e6) 0%,rgba(255,255,255,.30) 100%)}
+.accent-0{--accent:#f73f50}
+.accent-1{--accent:#1d9b34}
+.accent-2{--accent:#207cda}
+.accent-3{--accent:#20beda}
+.accent-4{--accent:#a820da}
+.accent-5{--accent:#da9b20}
+.accent-6{--accent:#389078}
+.result-top{display:flex;align-items:center;justify-content:space-between;gap:6px;height:16px;line-height:16px;font-size:10.5px;color:#6f7fab}
+.result-kind{font-weight:700;color:#5b6796;white-space:nowrap}
+.result-tags{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.result-badge{display:inline-flex;align-items:center;height:16px;padding:0 6px;border-radius:999px;
+background:rgba(106,133,230,.12);border:1px solid rgba(106,133,230,.28);color:#3f4f8c;
+font-size:9.5px;font-weight:700;white-space:nowrap}
+.result-pity{white-space:nowrap}
+.result-name{margin-top:3px;height:24px;line-height:24px;font-size:16px;font-weight:800;color:#1b244d;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.result-stars{margin-top:2px;height:14px;display:flex;align-items:center;gap:2px}
+.star{display:block;width:12px;height:12px;fill:currentColor}
+.rarity-5 .star{fill:#d79a22}
+.rarity-4 .star{fill:#7b63d6}
+.rarity-3 .star{fill:#6a85e6}
+
+.results--single{grid-template-columns:1fr}
+.results--single .result{height:170px;padding:20px 24px 20px 30px}
+.results--single .element-bar{width:10px}
+.results--single .result-top{height:20px;line-height:20px;font-size:12px}
+.results--single .result-badge{height:20px;padding:0 9px;font-size:11px}
+.results--single .result-name{margin-top:14px;height:44px;line-height:44px;font-size:32px}
+.results--single .result-stars{margin-top:10px;height:22px;gap:4px}
+.results--single .star{width:20px;height:20px}
+
+.progress-card{margin-top:14px;height:140px;padding:11px 16px;border-radius:16px;overflow:hidden;
+background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(244,248,255,.78) 100%);
+border:1px solid rgba(118,145,232,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.94),0 6px 16px rgba(31,40,82,.04)}
+.progress-head{display:flex;align-items:center;justify-content:space-between;gap:10px;height:20px;line-height:20px;color:#2b386b}
+.progress-head strong{min-width:0;font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.progress-meta{flex:0 1 auto;min-width:0;font-size:11px;color:#6f7fab;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar-row{display:flex;align-items:center;gap:10px;height:22px;margin-top:4px}
+.bar-label{flex:0 0 168px;width:168px;font-size:11.5px;color:#4f5f91;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{display:block;flex:0 0 200px;width:200px;height:8px}
+.bar-track{fill:rgba(106,133,230,.12)}
+.bar-fill-5{fill:#6a85e6}
+.bar-fill-4{fill:#87a0f2}
+.summary-line{height:18px;line-height:18px;margin-top:4px;font-size:11px;color:#4f5f91;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.pool-list{margin-top:16px;display:flex;flex-direction:column;gap:10px}
+.pool-card{height:112px;padding:11px 16px;border-radius:16px;overflow:hidden;
+background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(244,248,255,.78) 100%);
+border:1px solid rgba(118,145,232,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.94),0 6px 16px rgba(31,40,82,.04)}
+.pool-head{display:flex;align-items:center;justify-content:space-between;gap:10px;height:18px;line-height:18px}
+.pool-name{min-width:0;font-size:12.5px;font-weight:800;color:#2b386b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pool-guarantee{flex:0 0 auto;font-size:10.5px;color:#6f7fab;white-space:nowrap}
+.pool-up{height:16px;line-height:16px;margin-top:4px;font-size:11px;color:#5b6490;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pool-card .bar-row{height:20px;margin-top:4px}
+.pool-card .bar-label{flex:0 0 128px;width:128px;font-size:10.5px}
+.pool-card .bar{flex:0 0 200px;width:200px;height:7px}
+
+.summary-card{margin-top:14px;height:118px;padding:12px 16px;border-radius:16px;overflow:hidden;
+background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(244,248,255,.78) 100%);
+border:1px solid rgba(118,145,232,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.94),0 6px 16px rgba(31,40,82,.04)}
+.summary-row{display:flex;align-items:center;gap:10px;height:26px;line-height:26px;font-size:11.5px;color:#4f5f91}
+.summary-row + .summary-row{margin-top:2px}
+.summary-key{flex:0 0 64px;color:#6f7fab;font-weight:700;white-space:nowrap}
+.summary-val{min-width:0;color:#394062;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.footer{margin-top:14px;height:16px;line-height:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+font-size:11px;font-weight:600;color:#6f7fab;letter-spacing:.11em}
+.footer-brand{display:inline-flex;align-items:center;gap:6px;color:#4f5f91}
+.footer-brand svg{display:block;width:14px;height:14px;color:#6a85e6}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="glass">
+    <div class="wash"></div>
+    <svg class="motif" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+      <path d="M60 12 C69 34, 86 51, 108 60 C86 69, 69 86, 60 108 C51 86, 34 69, 12 60 C34 51, 51 34, 60 12 Z" stroke="#6a85e6" stroke-width="3" fill="rgba(106,133,230,0.16)" />
+      <circle cx="60" cy="60" r="8" fill="#6a85e6" />
+      <path d="M98 18 L101 25 L108 28 L101 31 L98 38 L95 31 L88 28 L95 25 Z" fill="#6a85e6" />
+    </svg>
+    <header class="head">
+      <div class="kicker-row">
+        <span class="kicker"><span class="dot"></span>GACHA SIM</span>
+        <span class="mode-pill">{{.ModeLabel}}</span>
+      </div>
+      <h1 class="title">{{.Title}}</h1>
+      <div class="subtitle">{{.Subtitle}}</div>
+    </header>
+
+    {{if eq .Mode "status"}}
+    <section class="pool-list">
+      {{range .Pools}}
+      <article class="pool-card">
+        <div class="pool-head">
+          <span class="pool-name">{{.Name}}</span>
+          <span class="pool-guarantee">{{.Guarantee}}</span>
+        </div>
+        <div class="pool-up">{{.Up}}</div>
+        <div class="bar-row">
+          <span class="bar-label">{{.Pity5Label}}</span>
+          <svg class="bar" viewBox="0 0 200 8" aria-hidden="true"><rect class="bar-track" x="0" y="0" width="200" height="8" rx="4"/><rect class="bar-fill-5" x="0" y="0" width="{{.Bar5}}" height="8" rx="4"/></svg>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">{{.Pity4Label}}</span>
+          <svg class="bar" viewBox="0 0 200 8" aria-hidden="true"><rect class="bar-track" x="0" y="0" width="200" height="8" rx="4"/><rect class="bar-fill-4" x="0" y="0" width="{{.Bar4}}" height="8" rx="4"/></svg>
+        </div>
+      </article>
+      {{end}}
+    </section>
+    <section class="summary-card">
+      <div class="summary-row"><span class="summary-key">今日</span><span class="summary-val">{{.TodayLine}}</span></div>
+      <div class="summary-row"><span class="summary-key">本周</span><span class="summary-val">{{.WeekLine}}</span></div>
+      <div class="summary-row"><span class="summary-key">蓝粉球</span><span class="summary-val">{{.WalletLine}}</span></div>
+    </section>
+    {{else}}
+    <section class="results{{if eq .Mode "single"}} results--single{{end}}">
+      {{range .Results}}
+      <article class="result rarity-{{.Rarity}} accent-{{.Accent}}">
+        <span class="element-bar"></span>
+        <div class="result-top">
+          <span class="result-kind">{{.KindLabel}}</span>
+          <span class="result-tags">
+            {{if .Badge}}<span class="result-badge">{{.Badge}}</span>{{end}}
+            {{if .PityLabel}}<span class="result-pity">{{.PityLabel}}</span>{{end}}
+          </span>
+        </div>
+        <div class="result-name">{{.Name}}</div>
+        <div class="result-stars">
+          {{range .Stars}}<svg class="star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.7 1.1 6.6L12 17.7 6.2 20.8l1.1-6.6L2.5 9.5l6.6-.9z"/></svg>{{end}}
+        </div>
+      </article>
+      {{end}}
+    </section>
+    <section class="progress-card">
+      <div class="progress-head">
+        <strong>{{.PoolLabel}}</strong>
+        <span class="progress-meta">{{.Guarantee}}{{if .FateLabel}} · {{.FateLabel}}{{end}}</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-label">{{.Pity5Label}}</span>
+        <svg class="bar" viewBox="0 0 200 8" aria-hidden="true"><rect class="bar-track" x="0" y="0" width="200" height="8" rx="4"/><rect class="bar-fill-5" x="0" y="0" width="{{.Bar5}}" height="8" rx="4"/></svg>
+      </div>
+      <div class="bar-row">
+        <span class="bar-label">{{.Pity4Label}}</span>
+        <svg class="bar" viewBox="0 0 200 8" aria-hidden="true"><rect class="bar-track" x="0" y="0" width="200" height="8" rx="4"/><rect class="bar-fill-4" x="0" y="0" width="{{.Bar4}}" height="8" rx="4"/></svg>
+      </div>
+      <div class="summary-line">{{.TodayLine}}</div>
+      <div class="summary-line">{{.WeekLine}} · {{.WalletLine}}</div>
+    </section>
+    {{end}}
+
+    <footer class="footer" id="ready">
+      <span class="footer-brand">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2.5 C14.2 7.2, 16.8 9.8, 21.5 12 C16.8 14.2, 14.2 16.8, 12 21.5 C9.8 16.8, 7.2 14.2, 2.5 12 C7.2 9.8, 9.8 7.2, 12 2.5 Z" stroke="currentColor" stroke-width="1.8" fill="rgba(106,133,230,0.16)" />
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+        </svg>
+        <span>{{.FooterLeft}}</span>
+      </span>
+      <span>{{.FooterRight}}</span>
+    </footer>
+  </div>
+</main>
+</body>
+</html>

@@ -18,6 +18,7 @@ const (
 	hotPattern        = `(?i)^#?热门话题\s*(\d+)?$`
 	wikiPattern       = `(?i)^#?wiki(?:\s+(\S.*?))?\s*$`
 	strategyPattern   = `(?i)^#?攻略(?:\s+(\S.*?))?\s*$`
+	mapPattern        = `(?i)^#?大地图(?:\s+(\S.*?))?\s*$`
 )
 
 var (
@@ -30,6 +31,7 @@ var (
 	hotRe        = regexp.MustCompile(hotPattern)
 	wikiRe       = regexp.MustCompile(wikiPattern)
 	strategyRe   = regexp.MustCompile(strategyPattern)
+	mapRe        = regexp.MustCompile(mapPattern)
 )
 
 const (
@@ -42,6 +44,7 @@ const (
 	commandHot        = "hot"
 	commandWiki       = "wiki"
 	commandStrategy   = "strategy"
+	commandMap        = "map"
 )
 
 type parsedCommand struct {
@@ -95,6 +98,9 @@ func parseCommand(text string) (parsedCommand, bool) {
 	}
 	if m := strategyRe.FindStringSubmatch(text); m != nil {
 		return parsedCommand{kind: commandStrategy, keyword: strings.TrimSpace(m[1])}, true
+	}
+	if m := mapRe.FindStringSubmatch(text); m != nil {
+		return parsedCommand{kind: commandMap, keyword: strings.TrimSpace(m[1])}, true
 	}
 	return parsedCommand{}, false
 }

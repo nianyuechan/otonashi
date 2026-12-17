@@ -1,6 +1,7 @@
-// Package xianxin implements the first-phase Miyoushe (米游社) community
-// commands migrated from xianxin-plugin: cos/同人 image posts, hot topics,
-// text post details and wiki/guide text search.
+// Package xianxin implements the Miyoushe (米游社) community commands migrated
+// from xianxin-plugin: cos/同人 image posts, hot topics, text post details,
+// wiki/guide detail queries with optional crystal-glass cards and the official
+// interactive map lookup.
 package xianxin
 
 import (
@@ -28,18 +29,26 @@ const (
 	pluginVersion  = "0.1.0"
 	pluginPriority = 4600
 
-	defaultAPIBase       = "https://bbs-api.miyoushe.com"
-	defaultTakumiBase    = "https://api-takumi.mihoyo.com"
-	maxSearchAttempts    = 5
-	cooldownMapSoftLimit = 1024
+	defaultAPIBase          = "https://bbs-api.miyoushe.com"
+	defaultTakumiBase       = "https://api-takumi.mihoyo.com"
+	defaultPostAPIBase      = "https://bbs-api.mihoyo.com"
+	defaultStaticAPIBase    = "https://api-static.mihoyo.com"
+	defaultBBSStaticAPIBase = "https://bbs-api-static.mihoyo.com"
+	defaultMapAPIBase       = "https://waf-api-takumi.mihoyo.com"
+	maxSearchAttempts       = 5
+	cooldownMapSoftLimit    = 1024
 )
 
 // Options injects test seams. Zero values use the production Miyoushe bases,
 // the pluginkit public-IP HTTP pool, the OS clock and math/rand/v2.
 type Options struct {
-	APIBase       string
-	TakumiAPIBase string
-	HTTPClient    *http.Client
+	APIBase          string
+	TakumiAPIBase    string
+	PostAPIBase      string
+	StaticAPIBase    string
+	BBSStaticAPIBase string
+	MapAPIBase       string
+	HTTPClient       *http.Client
 	// ImageFetcher overrides the allowlisted image download path. Production
 	// leaves it nil so DownloadMiyousheImage enforces host and size limits.
 	ImageFetcher func(context.Context, string) ([]byte, error)
@@ -50,14 +59,20 @@ type Options struct {
 }
 
 type plugin struct {
-	options    Options
-	logger     *slog.Logger
-	http       *http.Client
-	apiBase    *url.URL
-	takumiBase *url.URL
-	testMode   bool
-	now        func() time.Time
-	sleep      func(context.Context, time.Duration) error
+	options       Options
+	logger        *slog.Logger
+	http          *http.Client
+	apiBase       *url.URL
+	takumiBase    *url.URL
+	postBase      *url.URL
+	staticBase    *url.URL
+	bbsStaticBase *url.URL
+	mapBase       *url.URL
+	testMode      bool
+	now           func() time.Time
+	sleep         func(context.Context, time.Duration) error
+	emoticons     *emoticonCache
+	mapTree       *mapTreeCache
 
 	randMu sync.Mutex
 	rand   func(n int) int
@@ -95,6 +110,8 @@ func New(options Options) sdk.Plugin {
 		sleep:     options.Sleep,
 		rand:      options.Rand,
 		cooldowns: make(map[string]time.Time),
+		emoticons: newEmoticonCache(),
+		mapTree:   newMapTreeCache(),
 	}
 	if instance.rand == nil {
 		instance.rand = rand.IntN
@@ -130,6 +147,27 @@ func New(options Options) sdk.Plugin {
 	}
 	instance.apiBase = apiBase
 	instance.takumiBase = takumiBase
+	explicitAPIBase := strings.TrimSpace(options.APIBase) != ""
+	resolveBase := func(explicit, fallback string) string {
+		if raw := strings.TrimSpace(explicit); raw != "" {
+			return raw
+		}
+		if instance.testMode && explicitAPIBase {
+			return apiBaseRaw
+		}
+		return fallback
+	}
+	parseInto := func(field **url.URL, raw string) {
+		parsed, parseErr := parseMiyousheBase(raw, instance.testMode)
+		if parseErr != nil && instance.setupErr == nil {
+			instance.setupErr = parseErr
+		}
+		*field = parsed
+	}
+	parseInto(&instance.postBase, resolveBase(options.PostAPIBase, defaultPostAPIBase))
+	parseInto(&instance.staticBase, resolveBase(options.StaticAPIBase, defaultStaticAPIBase))
+	parseInto(&instance.bbsStaticBase, resolveBase(options.BBSStaticAPIBase, defaultBBSStaticAPIBase))
+	parseInto(&instance.mapBase, resolveBase(options.MapAPIBase, defaultMapAPIBase))
 	return instance
 }
 
@@ -158,9 +196,9 @@ func (*plugin) Descriptor() sdk.Descriptor {
 		ID:           PluginID,
 		Version:      pluginVersion,
 		Priority:     pluginPriority,
-		Description:  "米游社图片帖（cos/同人）、热门话题、帖子详情与 wiki/攻略文本查询",
+		Description:  "米游社图片帖（cos/同人）、热门话题、帖子详情、wiki/攻略玻璃卡与大地图查询",
 		Events:       []string{"message"},
-		Capabilities: []sdk.Capability{sdk.CapabilityMessages},
+		Capabilities: []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityRender},
 	}
 }
 
@@ -173,6 +211,10 @@ func (*plugin) ConfigSchema() sdk.ConfigSchema {
 			{
 				Key: "enabled", Kind: sdk.ConfigFieldBool, Default: true, Title: "启用",
 				Description: "关闭后该插件不再响应；可在 groups 分层中按群覆盖实现群开关",
+			},
+			{
+				Key: "use_picture", Kind: sdk.ConfigFieldBool, Default: true, Title: "wiki/攻略图片卡片",
+				Description: "开启时 wiki/攻略详情优先渲染 760px 晶透浅色玻璃卡；关闭、渲染不可用或内容超限时自动回退纯文本列表/摘要",
 			},
 			{
 				Key: "cooldown_seconds", Kind: sdk.ConfigFieldInt, Default: defaultCooldownSeconds,
@@ -208,7 +250,8 @@ func (p *plugin) Register(router sdk.Router) error {
 	if p.setupErr != nil {
 		return p.setupErr
 	}
-	if p.apiBase == nil || p.takumiBase == nil || p.http == nil {
+	if p.apiBase == nil || p.takumiBase == nil || p.postBase == nil || p.staticBase == nil ||
+		p.bbsStaticBase == nil || p.mapBase == nil || p.http == nil {
 		return errors.New("xianxin: plugin is not initialized")
 	}
 	rules := []sdk.Rule{
@@ -242,11 +285,15 @@ func (p *plugin) Register(router sdk.Router) error {
 		},
 		{
 			ID: "xianxin.wiki", Event: "message", Pattern: wikiPattern,
-			Permission: sdk.PermissionAll, Description: "搜索米游社 wiki 文字列表（#wiki 关键词）",
+			Permission: sdk.PermissionAll, Description: "搜索并查询米游社 wiki 详情（#wiki 关键词）",
 		},
 		{
 			ID: "xianxin.strategy", Event: "message", Pattern: strategyPattern,
-			Permission: sdk.PermissionAll, Description: "搜索米游社攻略文字列表（#攻略 关键词）",
+			Permission: sdk.PermissionAll, Description: "搜索并查询米游社攻略详情（#攻略 关键词）",
+		},
+		{
+			ID: "xianxin.map", Event: "message", Pattern: mapPattern,
+			Permission: sdk.PermissionAll, Description: "查询原神官方互动地图分类与入口（#大地图 [关键词]）",
 		},
 	}
 	for _, rule := range rules {
@@ -304,6 +351,8 @@ func (p *plugin) handleCommand(ctx context.Context, c *sdk.Context) (sdk.Result,
 		return p.handleWikiSearch(ctx, c, commandWiki, command, config)
 	case commandStrategy:
 		return p.handleWikiSearch(ctx, c, commandStrategy, command, config)
+	case commandMap:
+		return p.handleMap(ctx, c, command)
 	default:
 		return sdk.Next, nil
 	}
@@ -470,39 +519,48 @@ func (p *plugin) handleWikiSearch(ctx context.Context, c *sdk.Context, kind stri
 	if len(entries) == 0 {
 		return pluginkit.ReplyText(ctx, c, "没有找到相关内容，换个关键词试试吧～")
 	}
-	if config.IsExactMatch && len(entries) > 1 {
-		entries = entries[:1]
-	}
-	messages := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		title := entry.Title
-		if title == "" {
-			title = "未命名条目"
+	if !config.IsExactMatch && len(entries) > 1 {
+		messages := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			messages = append(messages, entryText(entry))
 		}
-		messages = append(messages, fmt.Sprintf("标题：%s\n标签：%s\n链接：%s", title, strings.Join(entry.Tags, "，"), entry.URL))
-	}
-	if len(messages) == 1 {
-		return pluginkit.ReplyText(ctx, c, messages[0])
-	}
-	nodeName := "米游社百科"
-	if kind == commandStrategy {
-		nodeName = "米游社攻略"
-	}
-	nodes := make([]sdk.ForwardNode, 0, len(messages))
-	for _, message := range messages {
-		nodes = append(nodes, sdk.ForwardNode{
-			Name: nodeName, UserID: p.selfID(c), Time: p.now().Unix(),
-			Content: []sdk.Segment{sdk.Text(message)},
-		})
-	}
-	if _, err := c.SendForward(ctx, nodes...); err != nil {
+		nodeName := "米游社百科"
+		if kind == commandStrategy {
+			nodeName = "米游社攻略"
+		}
+		nodes := make([]sdk.ForwardNode, 0, len(messages))
 		for _, message := range messages {
-			if _, replyErr := c.Reply(ctx, sdk.Text(message)); replyErr != nil {
-				return sdk.Stop, replyErr
+			nodes = append(nodes, sdk.ForwardNode{
+				Name: nodeName, UserID: p.selfID(c), Time: p.now().Unix(),
+				Content: []sdk.Segment{sdk.Text(message)},
+			})
+		}
+		if _, err := c.SendForward(ctx, nodes...); err != nil {
+			for _, message := range messages {
+				if _, replyErr := c.Reply(ctx, sdk.Text(message)); replyErr != nil {
+					return sdk.Stop, replyErr
+				}
 			}
 		}
+		return sdk.Stop, nil
 	}
-	return sdk.Stop, nil
+	entry := entries[0]
+	fallback := entryText(entry)
+	detailCtx, cancel := context.WithTimeout(ctx, detailRequestBudget)
+	defer cancel()
+	detail, err := p.fetchDetail(detailCtx, kind, entry)
+	if err != nil {
+		if p.logger != nil {
+			p.logger.Debug("xianxin detail unavailable, falling back to text", "stage", "detail", "error", err)
+		}
+		return pluginkit.ReplyText(ctx, c, fallback)
+	}
+	fallback = detailFallbackText(entry, detail)
+	if detail.OverLimit || !config.UsePicture || c.Render == nil {
+		return pluginkit.ReplyText(ctx, c, fallback)
+	}
+	p.attachDetailImages(detailCtx, detail)
+	return p.replyDetailCard(ctx, c, kind, detail, fallback)
 }
 
 func (p *plugin) replyAPIError(ctx context.Context, c *sdk.Context, err error) (sdk.Result, error) {

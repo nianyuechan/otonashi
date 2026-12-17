@@ -10,6 +10,7 @@ func TestExtensionPluginsContract(t *testing.T) {
 	want := map[string]bool{
 		"gomoku": true, "texttools": true, "reminder": true, "idiom": true,
 		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true, "p520": true, "whoatme": true,
+		"gachasim": true, "textplay": true,
 	}
 	plugins := extensionPlugins()
 	if len(plugins) != len(want) {
@@ -25,8 +26,14 @@ func TestExtensionPluginsContract(t *testing.T) {
 			t.Fatalf("duplicate extension plugin %q", descriptor.ID)
 		}
 		seen[descriptor.ID] = true
-		if descriptor.Priority < 40 || descriptor.Priority > 49 {
-			t.Fatalf("%s priority = %d, want 40..49", descriptor.ID, descriptor.Priority)
+		bandMax := 49
+		if descriptor.ID == "gachasim" {
+			// gachasim intentionally uses the post-extension slot 52; keep the
+			// rest of the extension list in the 40–49 band.
+			bandMax = 52
+		}
+		if descriptor.Priority < 40 || descriptor.Priority > bandMax {
+			t.Fatalf("%s priority = %d, want 40..%d", descriptor.ID, descriptor.Priority, bandMax)
 		}
 		if len(descriptor.Capabilities) == 0 {
 			t.Fatalf("%s declares no capabilities", descriptor.ID)

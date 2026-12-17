@@ -19,6 +19,7 @@ const (
 // groups.<id>.enabled=false disables the plugin for that group only.
 type settings struct {
 	Enabled         bool
+	UsePicture      bool
 	CooldownSeconds int
 	IsReplyMulti    bool
 	IsExactMatch    bool
@@ -29,6 +30,7 @@ type settings struct {
 func defaultSettings() settings {
 	return settings{
 		Enabled:         true,
+		UsePicture:      true,
 		CooldownSeconds: defaultCooldownSeconds,
 		IsReplyMulti:    false,
 		IsExactMatch:    true,
@@ -46,6 +48,12 @@ func readSettings(view sdk.ConfigView) settings {
 		var enabled bool
 		if err := json.Unmarshal(raw, &enabled); err == nil {
 			config.Enabled = enabled
+		}
+	}
+	if raw, ok := view.Get("use_picture"); ok {
+		var usePicture bool
+		if err := json.Unmarshal(raw, &usePicture); err == nil {
+			config.UsePicture = usePicture
 		}
 	}
 	if raw, ok := view.Get("is_reply_multi"); ok {

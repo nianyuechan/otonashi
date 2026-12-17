@@ -22,6 +22,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/anime"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/bakery"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/gachasim"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/gomoku"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/idiom"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
@@ -32,6 +33,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/reminder"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rhythmsign"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/speech"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/textplay"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/texttools"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/whoatme"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/yenai"
@@ -147,18 +149,20 @@ func resolveConfigPath(flagValue string, explicit bool, stat func(string) (os.Fi
 
 // extensionPlugins lists the built-in extension plugins with zero-dependency
 // defaults. It stays the canonical list for tests and offline callers; run()
-// mounts the same twelve plugins once through extensionPluginsWith so anime,
+// mounts the same fourteen plugins once through extensionPluginsWith so anime,
 // party, rhythmsign, bakery and minigames can receive the shared illustration
 // provider.
 func extensionPlugins() []sdk.Plugin {
 	return extensionPluginsWith(app.ExtraPluginDeps{})
 }
 
-// extensionPluginsWith mounts the same twelve extension plugins once, wiring
+// extensionPluginsWith mounts the same fourteen extension plugins once, wiring
 // anime, party, rhythmsign, bakery and minigames' optional shared illustration
 // providers when the built-in assembly supplied one. Each plugin reads its own plugins.settings.<id> switches and
-// declares a control-plane ConfigSchema; they share the extension priority band
-// 40–49, and the plugins with a help entry are grouped in #游艺帮助 / #工具帮助.
+// declares a control-plane ConfigSchema; most share the extension priority band
+// 40–49, while gachasim uses the post-extension slot 52 so its explicit wish
+// commands sit after the established extensions, and the plugins with a help
+// entry are grouped in #游艺帮助 / #工具帮助.
 func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 	var animeOptions anime.Options
 	var partyOptions party.Options
@@ -185,6 +189,7 @@ func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 	return []sdk.Plugin{
 		gomoku.New(),
 		texttools.New(),
+		textplay.New(),
 		reminder.New(),
 		idiom.New(),
 		minigames.NewWithOptions(minigamesOptions),
@@ -195,6 +200,7 @@ func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 		party.NewWithOptions(partyOptions),
 		p520.New(),
 		whoatme.New(),
+		gachasim.New(),
 	}
 }
 

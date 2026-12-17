@@ -68,21 +68,37 @@ type hotPost struct {
 }
 
 type wikiEntry struct {
-	Title string
-	URL   string
-	Tags  []string
+	Title     string
+	URL       string
+	Tags      []string
+	ContentID string
+	PostID    string
+	Icon      string
+	Summary   string
 }
 
-// getJSON performs one bounded Miyoushe API GET: official-host base was
-// validated in New, DS/browser headers come from pluginkit, the body is capped
-// at 2 MiB and a non-zero retcode is an error.
+// getJSON performs one bounded Miyoushe API GET through getJSONWithOptions
+// using the API signature headers and the shared 2 MiB response limit.
 func (p *plugin) getJSON(ctx context.Context, base *url.URL, endpoint string, query url.Values) (map[string]any, error) {
+	return p.getJSONWithOptions(ctx, base, endpoint, query, true, "")
+}
+
+// getJSONWithOptions is the single bounded GET path for every Miyoushe detail
+// endpoint. The caller's base was validated by parseMiyousheBase against the
+// official host whitelist; redirects stay guarded by the shared HTTP client.
+// api controls the DS/identity headers, referer overrides the default Referer
+// only for endpoints that require a specific official page.
+func (p *plugin) getJSONWithOptions(ctx context.Context, base *url.URL, endpoint string, query url.Values, api bool, referer string) (map[string]any, error) {
 	if base == nil {
 		return nil, errors.New("xianxin: API base is unavailable")
 	}
 	target := *base
 	target.Path = strings.TrimRight(base.Path, "/") + endpoint
-	target.RawQuery = query.Encode()
+	if query != nil {
+		target.RawQuery = query.Encode()
+	} else {
+		target.RawQuery = ""
+	}
 	target.Fragment = ""
 	requestCtx, cancel := context.WithTimeout(ctx, pluginkit.MiyousheAPITimeout)
 	defer cancel()
@@ -90,8 +106,11 @@ func (p *plugin) getJSON(ctx context.Context, base *url.URL, endpoint string, qu
 	if err != nil {
 		return nil, errors.New("xianxin: build Miyoushe request")
 	}
-	if err := pluginkit.SetMiyousheHeaders(request, "application/json", true, p.now()); err != nil {
+	if err := pluginkit.SetMiyousheHeaders(request, "application/json", api, p.now()); err != nil {
 		return nil, err
+	}
+	if referer != "" {
+		request.Header.Set("Referer", referer)
 	}
 	response, err := p.http.Do(request)
 	if err != nil {
@@ -220,7 +239,17 @@ func (p *plugin) searchWikiContent(ctx context.Context, kind, keyword string) ([
 		if title == "" && href == "" {
 			continue
 		}
-		entry := wikiEntry{Title: title, URL: href}
+		entry := wikiEntry{
+			Title:     title,
+			URL:       href,
+			ContentID: anyString(item["content_id"]),
+			PostID:    anyString(item["post_id"]),
+			Icon:      anyString(item["icon"]),
+			Summary:   pluginkit.CleanMiyousheText(anyString(item["summary"])),
+		}
+		if entry.ContentID == "" {
+			entry.ContentID = anyString(item["id"])
+		}
 		for _, channel := range anyMapList(item["channels"]) {
 			if name := pluginkit.CleanMiyousheText(anyString(channel["name"])); name != "" {
 				entry.Tags = append(entry.Tags, name)

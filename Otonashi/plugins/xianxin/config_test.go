@@ -27,7 +27,7 @@ func (f fakeConfigView) Get(key string) (json.RawMessage, bool) {
 
 func TestReadSettingsDefaults(t *testing.T) {
 	config := readSettings(nil)
-	if !config.Enabled || config.CooldownSeconds != 5 || config.IsReplyMulti || !config.IsExactMatch ||
+	if !config.Enabled || !config.UsePicture || config.CooldownSeconds != 5 || config.IsReplyMulti || !config.IsExactMatch ||
 		config.CosRandomMax != 100 || config.CosDbyRandomMax != 40 {
 		t.Fatalf("defaults = %+v", config)
 	}
@@ -75,13 +75,14 @@ func TestRandomMaxPriorityBugFixed(t *testing.T) {
 func TestReadSettingsValidationAndToggles(t *testing.T) {
 	config := readSettings(fakeConfigView{values: map[string]any{
 		"enabled":            false,
+		"use_picture":        false,
 		"cooldown_seconds":   0,
 		"is_reply_multi":     true,
 		"is_exact_match":     false,
 		"cos_random_max":     0,
 		"cos_dby_random_max": 5000,
 	}})
-	if config.Enabled || config.CooldownSeconds != 0 || !config.IsReplyMulti || config.IsExactMatch {
+	if config.Enabled || config.UsePicture || config.CooldownSeconds != 0 || !config.IsReplyMulti || config.IsExactMatch {
 		t.Fatalf("toggles = %+v", config)
 	}
 	if config.CosRandomMax != 100 || config.CosDbyRandomMax != 40 {

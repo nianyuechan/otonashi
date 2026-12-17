@@ -38,6 +38,10 @@ func TestParseCommand(t *testing.T) {
 		{text: "wiki", wantOK: true, wantKind: commandWiki},
 		{text: "#攻略 深渊 12 层", wantOK: true, wantKind: commandStrategy, wantKey: "深渊 12 层"},
 		{text: "攻略", wantOK: true, wantKind: commandStrategy},
+		{text: "#大地图", wantOK: true, wantKind: commandMap},
+		{text: "大地图 神瞳", wantOK: true, wantKind: commandMap, wantKey: "神瞳"},
+		{text: "#大地图 宝箱 位置", wantOK: true, wantKind: commandMap, wantKey: "宝箱 位置"},
+		{text: "#大地图x", wantOK: false},
 		{text: "#cos999999999999999999999999", wantOK: true, wantKind: commandCosList, wantVar: "ys", wantHas: true, wantValid: false},
 		{text: "#cosx", wantOK: false},
 		{text: "hello", wantOK: false},
@@ -73,6 +77,7 @@ func TestRulePatternsMatchParsedCommands(t *testing.T) {
 		{hotPattern, []string{"#热门话题", "热门话题 2"}},
 		{wikiPattern, []string{"#wiki 雷电将军", "wiki"}},
 		{strategyPattern, []string{"#攻略 深渊", "攻略"}},
+		{mapPattern, []string{"#大地图", "#大地图 神瞳", "大地图 宝箱"}},
 	}
 	compiled := map[string]bool{}
 	for _, rule := range rules {
