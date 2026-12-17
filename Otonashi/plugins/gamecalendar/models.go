@@ -107,7 +107,8 @@ type annListResponse struct {
 	Retcode int    `json:"retcode"`
 	Message string `json:"message"`
 	Data    struct {
-		List []annCategory `json:"list"`
+		List    []annCategory     `json:"list"`
+		PicList []annPictureGroup `json:"pic_list"`
 	} `json:"data"`
 }
 
@@ -115,6 +116,20 @@ type annCategory struct {
 	TypeID    int       `json:"type_id"`
 	TypeLabel string    `json:"type_label"`
 	List      []annItem `json:"list"`
+}
+
+// annPictureGroup and annPictureTypeGroup mirror data.pic_list. Star Rail
+// publishes its current character/light-cone warp banners and limited events
+// in these featured picture groups rather than in data.list.
+type annPictureGroup struct {
+	TypeID    int                   `json:"type_id"`
+	TypeLabel string                `json:"type_label"`
+	TypeList  []annPictureTypeGroup `json:"type_list"`
+}
+
+type annPictureTypeGroup struct {
+	PicType int       `json:"pic_type"`
+	List    []annItem `json:"list"`
 }
 
 type annItem struct {
@@ -125,6 +140,7 @@ type annItem struct {
 	EndTime   string `json:"end_time"`
 	TypeLabel string `json:"type_label"`
 	TagLabel  string `json:"tag_label"`
+	PicType   int    `json:"pic_type"`
 }
 
 // CalendarEvent is a classified, time-evaluated announcement entry.

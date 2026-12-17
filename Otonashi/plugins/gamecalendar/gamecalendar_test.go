@@ -222,6 +222,236 @@ func TestClassifyFilterSortAndProgress(t *testing.T) {
 	}
 }
 
+func TestLongTermPlaceholderAnnouncementsFiltered(t *testing.T) {
+	cfg := Config{Enabled: true, CacheMinutes: 30, ShowUpcoming: true, MaxItemsPerGame: 10}
+	raw := []annItemWithCategory{
+		{
+			categoryLabel: "活动公告",
+			item: annItem{
+				AnnID: 401, Title: "「往期」限定角色活动跃迁", TagLabel: "跃迁",
+				StartTime: "2026-12-05 12:00:00", EndTime: "2036-12-05 12:00:00",
+			},
+		},
+		{
+			categoryLabel: "活动公告",
+			item: annItem{
+				AnnID: 402, Title: "「长期」常驻占位说明", TagLabel: "活动",
+				StartTime: "2026-11-02 12:00:00", EndTime: "2027-07-14 07:00:00",
+			},
+		},
+		{
+			categoryLabel: "活动公告",
+			item: annItem{
+				AnnID: 403, Title: "「跨年」长时间活动", TagLabel: "活动",
+				StartTime: "2026-01-01 00:00:00", EndTime: "2026-12-31 00:00:00",
+			},
+		},
+		{
+			categoryLabel: "活动公告",
+			item: annItem{
+				AnnID: 404, Title: "「当期」角色活动祈愿", TagLabel: "祈愿",
+				StartTime: "2026-12-10 12:00:00", EndTime: "2026-12-30 12:00:00",
+			},
+		},
+		{
+			categoryLabel: "活动公告",
+			item: annItem{
+				AnnID: 405, Title: "「当期」限时活动", TagLabel: "活动",
+				StartTime: "2026-12-15 12:00:00", EndTime: "2026-12-25 12:00:00",
+			},
+		},
+	}
+	cal := buildGameCalendar(GameStarRail, raw, fixedNow(), cfg)
+	if cal.BannerCount != 1 || cal.Banners[0].ID != 404 {
+		t.Fatalf("banners after long-term filtering = %+v", cal.Banners)
+	}
+	if cal.EventCount != 1 || cal.Events[0].ID != 405 {
+		t.Fatalf("events after long-term filtering = %+v", cal.Events)
+	}
+}
+
+func TestNonLimitedBannerExclusions(t *testing.T) {
+	excludedTitles := []string{
+		"「奔行世间」常驻祈愿说明",
+		"「巡历雪境」活动：新手自选邀请「奔行世间」常驻祈愿5星角色",
+		"跃迁记录统计上线！前往小程序，查看专属跃迁档案",
+		"Fate[UBW] 联动跃迁说明",
+	}
+	for _, title := range excludedTitles {
+		if isBannerAnnouncement(title, "活动公告", "活动") {
+			t.Fatalf("non-limited announcement misclassified as banner: %q", title)
+		}
+		if !isNoiseAnnouncement(title, "活动公告", "活动") {
+			t.Fatalf("non-limited announcement not excluded as noise: %q", title)
+		}
+	}
+	raw := []annItemWithCategory{
+		{
+			categoryLabel: "活动公告",
+			item: annItem{
+				AnnID: 501, Title: "「奔行世间」常驻祈愿说明", TagLabel: "祈愿",
+				StartTime: "2026-12-01 12:00:00", EndTime: "2026-12-31 12:00:00",
+			},
+		},
+		{
+			categoryLabel: "活动公告",
+			item: annItem{
+				AnnID: 502, Title: "新手自选角色活动说明", TagLabel: "活动",
+				StartTime: "2026-12-01 12:00:00", EndTime: "2026-12-31 12:00:00",
+			},
+		},
+		{
+			categoryLabel: "活动公告",
+			item: annItem{
+				AnnID: 503, Title: "「极夜初晓时」祈愿：「霜冕昭苏·安娜丝塔夏(冰)」概率UP！", TagLabel: "扭蛋",
+				StartTime: "2026-12-14 12:00:00", EndTime: "2027-01-05 17:59:00",
+			},
+		},
+	}
+	cal := buildGameCalendar(GameGenshin, raw, fixedNow(), Config{Enabled: true, CacheMinutes: 30, ShowUpcoming: true, MaxItemsPerGame: 10})
+	if cal.BannerCount != 1 || cal.Banners[0].ID != 503 {
+		t.Fatalf("banners = %+v, want only limited banner 503", cal.Banners)
+	}
+	if cal.EventCount != 0 {
+		t.Fatalf("excluded non-limited items leaked into events: %+v", cal.Events)
+	}
+}
+
+func TestStarRailMultiGroupAnnouncements(t *testing.T) {
+	var resp annListResponse
+	resp.Retcode = 0
+	resp.Data.List = []annCategory{{
+		TypeID: 4, TypeLabel: "公告",
+		List: []annItem{
+			{
+				AnnID: 1454, Title: "「异器盈界」活动：隧洞遗器限时双倍掉落", TagLabel: "重要", TypeLabel: "公告",
+				StartTime: "2026-12-10 12:00:00", EndTime: "2026-12-23 03:59:00",
+			},
+			{
+				AnnID: 1411, Title: "跃迁记录统计上线！前往小程序，查看专属跃迁档案", TagLabel: "重要", TypeLabel: "公告",
+				StartTime: "2026-08-26 14:00:00", EndTime: "2036-08-26 14:00:00",
+			},
+			{
+				AnnID: 1471, Title: "4.7版本「无名勋礼」更新", TagLabel: "重要", TypeLabel: "公告",
+				StartTime: "2026-11-07 12:00:00", EndTime: "2026-12-21 03:59:00",
+			},
+			{
+				AnnID: 1474, Title: "4.7版本「此刻，将群星付之一笑」版本更新说明", TagLabel: "修复/更新", TypeLabel: "公告",
+				StartTime: "2026-11-11 07:00:00", EndTime: "2026-12-23 07:00:00",
+			},
+		},
+	}}
+	resp.Data.PicList = []annPictureGroup{{
+		TypeID: 5, TypeLabel: "资讯",
+		TypeList: []annPictureTypeGroup{
+			{
+				PicType: 2,
+				List: []annItem{
+					{
+						AnnID: 1406, Title: "4.7版本活动跃迁（其二）", TypeLabel: "资讯", PicType: 2,
+						StartTime: "2026-12-01 12:00:00", EndTime: "2026-12-22 15:00:00",
+					},
+					{
+						AnnID: 1402, Title: "「剧场版绒绒号：欢闹厨房」：经营甜品店、完成漫画稿，获取自塑尘脂等奖励！", TypeLabel: "资讯", PicType: 2,
+						StartTime: "2026-11-10 14:00:00", EndTime: "2026-12-23 03:59:00",
+					},
+					{
+						AnnID: 1405, Title: "「货币战争•入画奇航」全新赛季来袭！", TypeLabel: "资讯", PicType: 2,
+						StartTime: "2026-11-01 12:00:00", EndTime: "2036-12-23 03:59:00",
+					},
+					{
+						AnnID: 1437, Title: "4.8版本商店上新", TypeLabel: "资讯", PicType: 2,
+						StartTime: "2026-12-11 19:50:00", EndTime: "2027-02-01 03:59:00",
+					},
+					{
+						AnnID: 1444, Title: "4.8版本「来自胶卷的旅客」专题展示页现已上线", TypeLabel: "资讯", PicType: 2,
+						StartTime: "2026-12-11 20:20:00", EndTime: "2026-12-30 04:00:00",
+					},
+				},
+			},
+			{
+				PicType: 1,
+				List: []annItem{{
+					AnnID: 1436, Title: "", TypeLabel: "资讯", PicType: 1,
+					StartTime: "2026-11-11 07:00:00", EndTime: "2026-12-23 07:00:00",
+				}},
+			},
+		},
+	}}
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded annListResponse
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	cal := buildGameCalendar(GameStarRail, flattenAnnouncements(decoded), fixedNow(), Config{
+		Enabled: true, CacheMinutes: 30, ShowUpcoming: true, MaxItemsPerGame: 10,
+	})
+	if cal.BannerCount != 1 || cal.Banners[0].Title != "4.7版本活动跃迁（其二）" {
+		t.Fatalf("starrail banners = %+v", cal.Banners)
+	}
+	if cal.EventCount != 2 {
+		t.Fatalf("starrail events = %+v, want two current limited events", cal.Events)
+	}
+	titles := map[string]bool{}
+	for _, event := range cal.Events {
+		titles[event.Title] = true
+	}
+	for _, want := range []string{
+		"「异器盈界」活动：隧洞遗器限时双倍掉落",
+		"「剧场版绒绒号：欢闹厨房」：经营甜品店、完成漫画稿，获取自塑尘脂等奖励！",
+	} {
+		if !titles[want] {
+			t.Fatalf("starrail events missing %q: %+v", want, cal.Events)
+		}
+	}
+	for _, unwanted := range []string{
+		"跃迁记录统计上线！前往小程序，查看专属跃迁档案",
+		"4.7版本「无名勋礼」更新",
+		"4.7版本「此刻，将群星付之一笑」版本更新说明",
+		"4.8版本商店上新",
+		"4.8版本「来自胶卷的旅客」专题展示页现已上线",
+		"「货币战争•入画奇航」全新赛季来袭！",
+	} {
+		if titles[unwanted] {
+			t.Fatalf("starrail events kept noise/long-term item %q: %+v", unwanted, cal.Events)
+		}
+		for _, banner := range cal.Banners {
+			if banner.Title == unwanted {
+				t.Fatalf("starrail banners kept noise/long-term item %q", unwanted)
+			}
+		}
+	}
+}
+
+func TestNoiseFiltersStoreBundleBattlePassAndCommunity(t *testing.T) {
+	cases := []struct {
+		title    string
+		category string
+		tag      string
+		noise    bool
+	}{
+		{"「冒险助力礼包」第54期限时上架", "活动公告", "活动", true},
+		{"「留馈纪行」活动说明", "活动公告", "活动", true},
+		{"3.4版本「丽都城募」说明", "游戏公告", "活动公告", true},
+		{"4.7版本「无名勋礼」更新", "公告", "重要", true},
+		{"「千星创作赛·汇星季」活动正式开启！", "千星奇域", "活动", true},
+		{"7.3版本「她所眷爱的世界」创作者激励计划现已开启", "游戏公告", "活动", true},
+		{"3.4版本「商城」上新说明", "游戏公告", "活动公告", true},
+		{"4.8版本商店上新", "资讯", "", true},
+		{"米游社原神区「每日签到」有奖活动开启", "游戏公告", "活动", true},
+		{"4.7版本活动跃迁（其二）", "资讯", "", false},
+		{"「异器盈界」活动：隧洞遗器限时双倍掉落", "公告", "重要", false},
+	}
+	for _, tc := range cases {
+		if got := isNoiseAnnouncement(tc.title, tc.category, tc.tag); got != tc.noise {
+			t.Fatalf("isNoiseAnnouncement(%q, %q, %q) = %v, want %v", tc.title, tc.category, tc.tag, got, tc.noise)
+		}
+	}
+}
+
 func TestAggregatePartialDegradation(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

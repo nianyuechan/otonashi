@@ -9,7 +9,10 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 )
 
-const endingSoonThreshold = 48 * time.Hour
+const (
+	endingSoonThreshold   = 48 * time.Hour
+	maxAnnouncementWindow = 180 * 24 * time.Hour
+)
 
 // shanghaiZone uses a fixed UTC+8 zone so parsing never depends on OS tzdata.
 var shanghaiZone = time.FixedZone("Asia/Shanghai", 8*3600)
@@ -44,6 +47,31 @@ var noiseKeywords = []string{
 	"公平运营",
 	"概率公示",
 	"更新说明",
+	"更新公告",
+	"优化说明",
+	"礼包",
+	"商城",
+	"商店",
+	"纪行",
+	"无名勋礼",
+	"城募",
+	"创作赛",
+	"创作者",
+	"激励计划",
+	"展示页",
+	"纪念站",
+	"米游社",
+	"周边",
+	"新品情报",
+}
+
+// excludedBannerKeywords name informational or permanent announcements that
+// contain words like "跃迁"/"祈愿" but are not current limited banners.
+var excludedBannerKeywords = []string{
+	"常驻祈愿",
+	"新手自选",
+	"跃迁记录统计",
+	"联动跃迁说明",
 }
 
 var bannerKeywords = []string{
@@ -75,6 +103,20 @@ var eventCategoryKeywords = []string{
 	"限定",
 	"限时",
 	"卡池",
+}
+
+var eventTitleKeywords = []string{
+	"活动",
+	"限时",
+	"双倍",
+	"奖励",
+	"祈愿",
+	"跃迁",
+	"频段",
+	"扭蛋",
+	"调频",
+	"卡池",
+	"赛季",
 }
 
 var noiseCategoryKeywords = []string{
@@ -121,8 +163,13 @@ func isNoiseAnnouncement(title, categoryLabel, tagLabel string) bool {
 			return true
 		}
 	}
+	for _, kw := range excludedBannerKeywords {
+		if strings.Contains(combined, kw) {
+			return true
+		}
+	}
 	for _, kw := range noiseCategoryKeywords {
-		if strings.Contains(categoryLabel, kw) {
+		if strings.Contains(categoryLabel, kw) || strings.Contains(tagLabel, kw) {
 			return true
 		}
 	}
@@ -130,6 +177,11 @@ func isNoiseAnnouncement(title, categoryLabel, tagLabel string) bool {
 }
 
 func isBannerAnnouncement(title, categoryLabel, tagLabel string) bool {
+	for _, kw := range excludedBannerKeywords {
+		if strings.Contains(title, kw) || strings.Contains(tagLabel, kw) {
+			return false
+		}
+	}
 	for _, kw := range bannerKeywords {
 		if strings.Contains(title, kw) || strings.Contains(tagLabel, kw) {
 			return true
@@ -153,6 +205,23 @@ func isEventCategory(categoryLabel, tagLabel string) bool {
 		}
 	}
 	return false
+}
+
+// isEventAnnouncement accepts normal event categories, event-like titles in
+// generic announcement buckets (Star Rail's "公告"/"重要"), and featured
+// picture-list entries (data.pic_list[].type_list[] with pic_type=2) after
+// noise/duration filtering. Featured entries include some event announcements
+// whose titles do not contain the literal word "活动".
+func isEventAnnouncement(title, categoryLabel, tagLabel string, featured bool) bool {
+	if isEventCategory(categoryLabel, tagLabel) {
+		return true
+	}
+	for _, kw := range eventTitleKeywords {
+		if strings.Contains(title, kw) {
+			return true
+		}
+	}
+	return featured
 }
 
 func evaluateStatus(start, end, now time.Time) EventStatus {
@@ -303,13 +372,20 @@ func buildGameCalendar(game Game, raw []annItemWithCategory, now time.Time, cfg 
 		}
 
 		isBanner := isBannerAnnouncement(title, catLabel, tagLabel)
-		if !isBanner && !isEventCategory(catLabel, tagLabel) {
+		if !isBanner && !isEventAnnouncement(title, catLabel, tagLabel, entry.featured) {
 			continue
 		}
 
 		start, okStart := parseShanghaiTime(item.StartTime)
 		end, okEnd := parseShanghaiTime(item.EndTime)
 		if !okStart || !okEnd || !end.After(start) {
+			continue
+		}
+		// Drop long-running permanent/placeholder notices such as 10-year
+		// "跃迁记录统计" notes, permanent newbie-select banners, and evergreen
+		// season notices. Real limited banners/events normally run <= 180 days
+		// in total and leave <= 180 days remaining at any point.
+		if end.Sub(start) > maxAnnouncementWindow || end.Sub(now) > maxAnnouncementWindow {
 			continue
 		}
 
@@ -396,6 +472,7 @@ func buildGameCalendar(game Game, raw []annItemWithCategory, now time.Time, cfg 
 type annItemWithCategory struct {
 	categoryLabel string
 	item          annItem
+	featured      bool
 }
 
 func flattenAnnouncements(resp annListResponse) []annItemWithCategory {
@@ -406,6 +483,20 @@ func flattenAnnouncements(resp annListResponse) []annItemWithCategory {
 				categoryLabel: cat.TypeLabel,
 				item:          item,
 			})
+		}
+	}
+	for _, group := range resp.Data.PicList {
+		for _, subgroup := range group.TypeList {
+			for _, item := range subgroup.List {
+				if strings.TrimSpace(item.Title) == "" {
+					continue
+				}
+				out = append(out, annItemWithCategory{
+					categoryLabel: group.TypeLabel,
+					item:          item,
+					featured:      subgroup.PicType == 2 || item.PicType == 2,
+				})
+			}
 		}
 	}
 	return out
