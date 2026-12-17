@@ -283,12 +283,23 @@ func (p *plugin) accept(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision
 	// argument and the two-person template would lose its first text.
 	parts := strings.Fields(text)
 	targetID := c.Event.UserID
+	numericTarget := false
 	if extra != "" {
 		if parsed, err := strconv.ParseInt(extra, 10, 64); err == nil && parsed > 0 {
 			targetID = parsed
+			numericTarget = true
 		}
-	} else if at := memeFirstAt(c.Event, memeSelfID(c)); at > 0 {
-		targetID = at
+	} else if len(parts) == 2 && !memeKeyTakesArgument(entry.Key) {
+		// "prpr 123456" form: a whitespace-separated positive integer target.
+		if parsed, err := strconv.ParseInt(parts[1], 10, 64); err == nil && parsed > 0 {
+			targetID = parsed
+			numericTarget = true
+		}
+	}
+	if !numericTarget {
+		if at := memeFirstAt(c.Event, memeSelfID(c)); at > 0 {
+			targetID = at
+		}
 	}
 
 	// The generator's own parameters win over the bundled bq.json: the official
@@ -385,12 +396,24 @@ func (p *plugin) collectImages(ctx context.Context, c *sdk.Context, entry *memeE
 		}
 	}
 	var data []byte
-	if quoted := p.quotedImageURL(ctx, c); quoted != "" {
-		data, _ = p.client.fetchImage(ctx, quoted)
+	quoted, quotedErr := p.quotedImageURL(ctx, c)
+	if quotedErr != nil {
+		p.logQuotedLookupFailure(entry.Key, quotedErr)
+	}
+	if quoted != "" {
+		if fetched, err := p.client.fetchImageWithLimit(ctx, quoted, memeMessageImageMaxBytes); err != nil {
+			p.logImageInputFailure(entry.Key, "quoted_image", err)
+		} else {
+			data = fetched
+		}
 	}
 	if data == nil {
 		if inline := memeFirstImageURL(c.Event); inline != "" {
-			data, _ = p.client.fetchImage(ctx, inline)
+			if fetched, err := p.client.fetchImageWithLimit(ctx, inline, memeMessageImageMaxBytes); err != nil {
+				p.logImageInputFailure(entry.Key, "inline_image", err)
+			} else {
+				data = fetched
+			}
 		}
 	}
 	if data == nil {
@@ -408,32 +431,124 @@ func (p *plugin) collectImages(ctx context.Context, c *sdk.Context, entry *memeE
 	return images
 }
 
+var (
+	errMemeQuotedIDUnavailable    = errors.New("memes: quoted message id unavailable")
+	errMemeQuotedQueryUnavailable = errors.New("memes: quoted message query unavailable")
+	errMemeQuotedQueryFailed      = errors.New("memes: quoted message query failed")
+	errMemeQuotedNoImage          = errors.New("memes: quoted message has no usable image")
+)
+
 // quotedImageURL resolves a reply segment to the quoted message's first image.
-func (p *plugin) quotedImageURL(ctx context.Context, c *sdk.Context) string {
-	if c.Query == nil {
-		return ""
+// A message without a reply segment returns ("", nil); a reply that cannot be
+// resolved returns a categorized, URL-free error for sanitized logging.
+func (p *plugin) quotedImageURL(ctx context.Context, c *sdk.Context) (string, error) {
+	if c == nil || c.Event == nil {
+		return "", nil
 	}
+	hasReply := false
 	for _, segment := range c.Event.Message {
-		if segment.Type != "reply" {
-			continue
+		if segment.Type == "reply" {
+			hasReply = true
+			break
 		}
-		messageID, ok := sdk.ReplyTargetMessageID(c.Event)
-		if !ok {
-			continue
+	}
+	if !hasReply {
+		return "", nil
+	}
+	if c.Query == nil {
+		return "", errMemeQuotedQueryUnavailable
+	}
+	messageID, ok := sdk.ReplyTargetMessageID(c.Event)
+	if !ok {
+		return "", errMemeQuotedIDUnavailable
+	}
+	record, err := c.Query.GetMessage(ctx, messageID)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return "", err
 		}
-		record, err := c.Query.GetMessage(ctx, messageID)
-		if err != nil {
-			return ""
-		}
-		for _, quoted := range record.Message {
-			if quoted.Type == "image" || quoted.Type == "file" {
-				if url, ok := quoted.Data["url"].(string); ok {
-					return url
-				}
+		return "", errMemeQuotedQueryFailed
+	}
+	for _, quoted := range record.Message {
+		if quoted.Type == "image" || quoted.Type == "file" {
+			if rawURL, ok := quoted.Data["url"].(string); ok && strings.TrimSpace(rawURL) != "" {
+				return rawURL, nil
 			}
 		}
 	}
-	return ""
+	return "", errMemeQuotedNoImage
+}
+
+// memeKeyTakesArgument reports templates whose first whitespace-separated
+// argument is consumed by buildMemeArgs rather than naming a target user.
+func memeKeyTakesArgument(key string) bool {
+	switch key {
+	case "look_flat", "crawl", "symmetric", "petpet", "jiji_king", "kirby_hammer",
+		"my_friend", "looklook", "always", "gun", "bubble_tea":
+		return true
+	default:
+		return false
+	}
+}
+
+func memeQuotedErrorKind(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, errMemeQuotedQueryUnavailable):
+		return "query_unavailable"
+	case errors.Is(err, errMemeQuotedIDUnavailable):
+		return "reply_id_unavailable"
+	case errors.Is(err, errMemeQuotedQueryFailed):
+		return "get_msg_failed"
+	case errors.Is(err, errMemeQuotedNoImage):
+		return "no_usable_image"
+	default:
+		return "other"
+	}
+}
+
+func memeImageErrorDetails(err error) (string, int) {
+	if err == nil {
+		return "unknown", 0
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout", 0
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled", 0
+	}
+	var imageErr *memeImageError
+	if errors.As(err, &imageErr) {
+		return imageErr.kind, imageErr.status
+	}
+	return "other", 0
+}
+
+// logQuotedLookupFailure records only template key, stage and a sanitized
+// error category: never the message body, QQ numbers, URL or query token.
+func (p *plugin) logQuotedLookupFailure(key string, err error) {
+	if p == nil || p.logger == nil {
+		return
+	}
+	p.logger.Warn("meme quoted image lookup failed",
+		"plugin", PluginID, "key", key, "stage", "quoted_lookup", "error_kind", memeQuotedErrorKind(err))
+}
+
+// logImageInputFailure records only template key, stage, error category and
+// HTTP status: never the image URL, query token, message body or QQ numbers.
+func (p *plugin) logImageInputFailure(key, stage string, err error) {
+	if p == nil || p.logger == nil {
+		return
+	}
+	kind, status := memeImageErrorDetails(err)
+	attrs := []any{"plugin", PluginID, "key", key, "stage", stage, "error_kind", kind}
+	if status > 0 {
+		attrs = append(attrs, "status", status)
+	}
+	p.logger.Warn("meme image input failed", attrs...)
 }
 
 // targetName resolves the display name used by user_infos. A failed query

@@ -43,8 +43,10 @@ const (
 	defaultMemeCacheTTL      = 10 * time.Minute
 	defaultMemeCacheEntries  = 64
 	defaultMemeCacheBytes    = 64 << 20
-	// memeAvatarMaxBytes bounds avatar and quoted-image downloads.
+	// memeAvatarMaxBytes bounds avatar downloads.
 	memeAvatarMaxBytes = 2 << 20
+	// memeMessageImageMaxBytes bounds quoted and current-message image downloads.
+	memeMessageImageMaxBytes = 10 << 20
 )
 
 var (
@@ -404,40 +406,86 @@ func (c *memeClient) generate(ctx context.Context, req memeRequest, args string)
 	return data, nil
 }
 
-// fetchImage downloads an avatar or a quoted message image with a hard size
-// budget. Callers treat any failure as "fall back to the next image source".
+// memeImageError carries a sanitized failure category for image downloads so
+// logs can classify failures without echoing URLs, query strings or tokens.
+type memeImageError struct {
+	kind   string
+	status int
+	limit  int64
+	cause  error
+}
+
+func (e *memeImageError) Error() string {
+	switch e.kind {
+	case "invalid_url":
+		return "memes: invalid image URL"
+	case "credentials":
+		return "memes: image URL must not carry credentials"
+	case "request":
+		return "memes: build image request"
+	case "network":
+		return "memes: image request failed"
+	case "http_status":
+		return fmt.Sprintf("memes: image fetch status %d", e.status)
+	case "too_large":
+		return fmt.Sprintf("memes: image exceeds %d bytes", e.limit)
+	case "empty":
+		return "memes: image is empty"
+	case "read":
+		return "memes: image read failed"
+	default:
+		return "memes: image fetch failed"
+	}
+}
+
+func (e *memeImageError) Unwrap() error { return e.cause }
+
+// fetchImage downloads an avatar with the 2 MiB avatar budget.
 func (c *memeClient) fetchImage(ctx context.Context, rawURL string) ([]byte, error) {
+	return c.fetchImageWithLimit(ctx, rawURL, memeAvatarMaxBytes)
+}
+
+// fetchImageWithLimit downloads one image with a hard byte budget enforced on
+// both Content-Length and the streamed body (LimitReader maxBytes+1).
+// Callers treat any failure as "fall back to the next image source".
+func (c *memeClient) fetchImageWithLimit(ctx context.Context, rawURL string, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = memeAvatarMaxBytes
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("memes: invalid image URL")
+		return nil, &memeImageError{kind: "invalid_url"}
 	}
 	// A URL carrying user:pass@ would put credentials into the request line,
 	// the error text and any proxy log. Reject it instead of sending it.
 	if parsed.User != nil {
-		return nil, fmt.Errorf("memes: image URL must not carry credentials")
+		return nil, &memeImageError{kind: "credentials"}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
-		return nil, err
+		return nil, &memeImageError{kind: "request", cause: err}
 	}
 	request.Header.Set("User-Agent", "Otonashi-memes/1.0")
 	response, err := c.http.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, &memeImageError{kind: "network", cause: err}
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return nil, fmt.Errorf("memes: image fetch status %d", response.StatusCode)
+		return nil, &memeImageError{kind: "http_status", status: response.StatusCode}
 	}
-	if response.ContentLength > memeAvatarMaxBytes {
-		return nil, fmt.Errorf("memes: image exceeds %d bytes", memeAvatarMaxBytes)
+	if response.ContentLength > maxBytes {
+		return nil, &memeImageError{kind: "too_large", limit: maxBytes}
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, memeAvatarMaxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, &memeImageError{kind: "read", cause: err}
 	}
-	if len(data) == 0 || len(data) > memeAvatarMaxBytes {
-		return nil, fmt.Errorf("memes: image exceeds %d bytes", memeAvatarMaxBytes)
+	if len(data) == 0 {
+		return nil, &memeImageError{kind: "empty"}
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, &memeImageError{kind: "too_large", limit: maxBytes}
 	}
 	return data, nil
 }
