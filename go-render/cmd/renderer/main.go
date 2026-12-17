@@ -24,6 +24,7 @@ func main() {
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(2)
 	}
+	logger.Info("browser executable resolved", "source", cfg.ChromiumSource)
 
 	pprofBound, stopPprof, err := observability.StartPprof(cfg.PprofAddr)
 	if err != nil {

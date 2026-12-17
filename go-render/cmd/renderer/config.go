@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -20,10 +21,13 @@ type envLookup func(string) string
 // 校验规则与说明文本只在本文件定义（单一事实源）；docs/README-go-render.md
 // 的参数表以这里为准，TestConfigMatchesREADME 会在两边漂移时失败。
 type Config struct {
-	Addr                string
-	PprofAddr           string
-	Provider            string
-	Chromium            string
+	Addr      string
+	PprofAddr string
+	Provider  string
+	Chromium  string
+	// ChromiumSource records where Chromium came from: "flag", "env", or
+	// "auto". It is derived by ParseFlags and is not a CLI flag itself.
+	ChromiumSource      string
 	Concurrency         int
 	QueueSize           int
 	MaxTimeout          time.Duration
@@ -44,7 +48,9 @@ type Config struct {
 
 // Defaults 返回不带任何命令行覆盖时的配置。Chromium 路径取自
 // CHROMIUM_PATH 环境变量，与历史行为一致；环境变量未设置时为空，由
-// Validate 拒绝。PprofAddr 取自 OTONASHI_RENDER_PPROF_ADDR，默认空串（关闭）。
+// ParseFlags 在 flag 与环境变量均为空时自动探测本机 Chrome/Edge/Chromium
+// 填充，探测不到则由 Validate 拒绝。PprofAddr 取自
+// OTONASHI_RENDER_PPROF_ADDR，默认空串（关闭）。
 // AuthToken 取自 OTONASHI_RENDER_AUTH_TOKEN，默认空串（不鉴权）。AllowNetwork
 // 取自 OTONASHI_RENDER_ALLOW_NETWORK，只有显式的 1/true/yes/on 才开启，其余
 // 值（包括拼写错误）保持安全的关闭状态。AllowWebpage 同理取自
@@ -118,7 +124,13 @@ func (c *Config) registerFlags(fs flagBinder, base Config) {
 }
 
 // ParseFlags 解析命令行参数并填充配置；解析失败或校验失败时返回错误。
+// Chromium 解析优先级：显式 -chromium > CHROMIUM_PATH > 本机自动探测。
 func ParseFlags(args []string, env envLookup) (Config, error) {
+	return parseFlagsWithProbe(args, env, defaultBrowserProbe())
+}
+
+func parseFlagsWithProbe(args []string, env envLookup, probe browserProbe) (Config, error) {
+	probe = probe.withDefaults()
 	base := Defaults(env)
 	cfg := base
 	fs := flag.NewFlagSet("renderer", flag.ContinueOnError)
@@ -126,7 +138,24 @@ func ParseFlags(args []string, env envLookup) (Config, error) {
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
-	if err := cfg.Validate(); err != nil {
+	chromiumFlagSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "chromium" {
+			chromiumFlagSet = true
+		}
+	})
+	switch {
+	case chromiumFlagSet:
+		cfg.ChromiumSource = "flag"
+	case base.Chromium != "":
+		cfg.ChromiumSource = "env"
+	default:
+		cfg.ChromiumSource = "auto"
+		if detected, err := detectBrowser(probe); err == nil {
+			cfg.Chromium = detected
+		}
+	}
+	if err := cfg.validateWith(probe.stat); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -136,9 +165,21 @@ func ParseFlags(args []string, env envLookup) (Config, error) {
 // 原因（must be ...）、期望值/取值范围（expected ...），并附上实际值，
 // 便于启动日志直接指出哪一项不合法。
 func (c Config) Validate() error {
+	return c.validateWith(defaultBrowserProbe().stat)
+}
+
+func (c Config) validateWith(stat func(string) (os.FileInfo, error)) error {
 	var errs []string
 	if c.Chromium == "" {
-		errs = append(errs, `flag "chromium": must not be empty, expected an existing Chromium/Chrome/Edge executable path (or CHROMIUM_PATH), got ""`)
+		errs = append(errs, `flag "chromium": must not be empty; no local Chrome/Edge/Chromium executable was detected, expected an existing Chromium/Chrome/Edge executable path, specify it with -chromium or CHROMIUM_PATH, got ""`)
+	} else {
+		info, err := stat(c.Chromium)
+		switch {
+		case err != nil || info == nil:
+			errs = append(errs, fmt.Sprintf(`flag "chromium": path does not exist or is not accessible, expected an existing Chromium/Chrome/Edge executable path (not a directory), got %q`, c.Chromium))
+		case info.IsDir():
+			errs = append(errs, fmt.Sprintf(`flag "chromium": path is a directory, expected an existing Chromium/Chrome/Edge executable file, got %q`, c.Chromium))
+		}
 	}
 	if c.PprofAddr != "" {
 		if _, err := observability.ResolveLoopbackAddr(c.PprofAddr); err != nil {

@@ -10,11 +10,20 @@ import (
 	"time"
 )
 
-func chromiumEnv(key string) string {
-	if key == "CHROMIUM_PATH" {
-		return "C:/chrome.exe"
+func writeTempChromium(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "chrome.exe")
+	if err := os.WriteFile(path, []byte("placeholder"), 0o755); err != nil {
+		t.Fatalf("write temp chromium: %v", err)
 	}
-	return ""
+	return path
+}
+
+func validConfigWithChromium(t *testing.T) Config {
+	t.Helper()
+	cfg := Defaults(func(string) string { return "" })
+	cfg.Chromium = writeTempChromium(t)
+	return cfg
 }
 
 func TestDefaultsMatchOriginal(t *testing.T) {
@@ -96,22 +105,25 @@ func TestDefaultsMatchOriginal(t *testing.T) {
 }
 
 func TestParseFlagsAppliesDefaults(t *testing.T) {
-	cfg, err := ParseFlags([]string{"-chromium", "C:/chrome.exe"}, func(string) string { return "" })
+	chromium := writeTempChromium(t)
+	cfg, err := ParseFlags([]string{"-chromium", chromium}, func(string) string { return "" })
 	if err != nil {
 		t.Fatalf("ParseFlags() error = %v", err)
 	}
 	base := Defaults(func(string) string { return "" })
-	base.Chromium = "C:/chrome.exe"
+	base.Chromium = chromium
+	base.ChromiumSource = "flag"
 	if cfg != base {
 		t.Fatalf("ParseFlags() = %+v, want defaults %+v", cfg, base)
 	}
 }
 
 func TestParseFlagsAcceptsExplicitOverrides(t *testing.T) {
+	chromium := writeTempChromium(t)
 	args := []string{
 		"-addr", "127.0.0.1:18080",
 		"-provider", "chromedp",
-		"-chromium", "C:/chrome.exe",
+		"-chromium", chromium,
 		"-concurrency", "3",
 		"-queue-size", "4",
 		"-max-timeout", "10s",
@@ -138,6 +150,9 @@ func TestParseFlagsAcceptsExplicitOverrides(t *testing.T) {
 		cfg.WebpageProxy != "http://127.0.0.1:7897" {
 		t.Fatalf("explicit overrides not applied: %+v", cfg)
 	}
+	if cfg.Chromium != chromium || cfg.ChromiumSource != "flag" {
+		t.Fatalf("chromium=%q source=%q, want explicit flag %q", cfg.Chromium, cfg.ChromiumSource, chromium)
+	}
 	ports, err := cfg.WebpagePorts()
 	if err != nil || len(ports) != 2 || ports[0] != 443 || ports[1] != 8443 {
 		t.Fatalf("WebpagePorts() = %v, %v", ports, err)
@@ -150,8 +165,121 @@ func TestWebpageProxyDefaultsToDisabled(t *testing.T) {
 	}
 }
 
+func TestChromiumResolutionPriorityAndAutoDetection(t *testing.T) {
+	autoEdge := `C:\Program Files\Microsoft\Edge\Application\msedge.exe`
+	envChrome := `D:\env\chrome.exe`
+	flagChrome := `D:\flag\chrome.exe`
+	emptyEnv := func(string) string { return "" }
+	envWithChromium := func(key string) string {
+		if key == "CHROMIUM_PATH" {
+			return envChrome
+		}
+		return ""
+	}
+	newHost := func() *fakeBrowserHost {
+		host := newFakeBrowserHost("windows")
+		host.withFile(autoEdge).withFile(envChrome).withFile(flagChrome)
+		return host
+	}
+
+	t.Run("flag overrides env and auto", func(t *testing.T) {
+		cfg, err := parseFlagsWithProbe([]string{"-chromium", flagChrome}, envWithChromium, newHost().probe())
+		if err != nil {
+			t.Fatalf("parseFlagsWithProbe() error = %v", err)
+		}
+		if cfg.Chromium != flagChrome || cfg.ChromiumSource != "flag" {
+			t.Fatalf("chromium=%q source=%q, want flag %q", cfg.Chromium, cfg.ChromiumSource, flagChrome)
+		}
+	})
+
+	t.Run("env overrides auto", func(t *testing.T) {
+		cfg, err := parseFlagsWithProbe(nil, envWithChromium, newHost().probe())
+		if err != nil {
+			t.Fatalf("parseFlagsWithProbe() error = %v", err)
+		}
+		if cfg.Chromium != envChrome || cfg.ChromiumSource != "env" {
+			t.Fatalf("chromium=%q source=%q, want env %q", cfg.Chromium, cfg.ChromiumSource, envChrome)
+		}
+	})
+
+	t.Run("auto detection when flag and env empty", func(t *testing.T) {
+		cfg, err := parseFlagsWithProbe(nil, emptyEnv, newHost().probe())
+		if err != nil {
+			t.Fatalf("parseFlagsWithProbe() error = %v", err)
+		}
+		if cfg.Chromium != autoEdge || cfg.ChromiumSource != "auto" {
+			t.Fatalf("chromium=%q source=%q, want auto %q", cfg.Chromium, cfg.ChromiumSource, autoEdge)
+		}
+	})
+
+	t.Run("explicit empty flag overrides env and auto", func(t *testing.T) {
+		cfg, err := parseFlagsWithProbe([]string{"-chromium", ""}, envWithChromium, newHost().probe())
+		if err == nil {
+			t.Fatalf("parseFlagsWithProbe() = %+v, want empty chromium error", cfg)
+		}
+		if !strings.Contains(err.Error(), "must not be empty") {
+			t.Fatalf("error %q missing empty chromium guidance", err.Error())
+		}
+	})
+
+	t.Run("invalid env path does not fall back to auto", func(t *testing.T) {
+		host := newFakeBrowserHost("windows")
+		host.withFile(autoEdge)
+		cfg, err := parseFlagsWithProbe(nil, envWithChromium, host.probe())
+		if err == nil {
+			t.Fatalf("parseFlagsWithProbe() = %+v, want invalid CHROMIUM_PATH error", cfg)
+		}
+		if !strings.Contains(err.Error(), "does not exist") {
+			t.Fatalf("error %q missing missing-path reason", err.Error())
+		}
+	})
+
+	t.Run("no detected browser mentions overrides", func(t *testing.T) {
+		host := newFakeBrowserHost("windows")
+		cfg, err := parseFlagsWithProbe(nil, emptyEnv, host.probe())
+		if err == nil {
+			t.Fatalf("parseFlagsWithProbe() = %+v, want detection error", cfg)
+		}
+		for _, want := range []string{"no local Chrome/Edge/Chromium", "-chromium", "CHROMIUM_PATH"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %q missing %q", err.Error(), want)
+			}
+		}
+	})
+}
+
+func TestValidateChromiumPathMustExistAndNotBeDirectory(t *testing.T) {
+	valid := validConfigWithChromium(t)
+
+	missingCfg := valid
+	missingCfg.Chromium = filepath.Join(t.TempDir(), "missing.exe")
+	if err := missingCfg.Validate(); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("missing chromium error = %v, want does not exist", err)
+	}
+
+	dirCfg := valid
+	dirCfg.Chromium = t.TempDir()
+	if err := dirCfg.Validate(); err == nil || !strings.Contains(err.Error(), "directory") {
+		t.Fatalf("directory chromium error = %v, want directory rejection", err)
+	}
+}
+
+func TestValidateEmptyChromiumMentionsDetectionAndOverrides(t *testing.T) {
+	cfg := validConfigWithChromium(t)
+	cfg.Chromium = ""
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() accepted empty chromium")
+	}
+	for _, want := range []string{"no local Chrome/Edge/Chromium", "-chromium", "CHROMIUM_PATH"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q missing %q", err.Error(), want)
+		}
+	}
+}
+
 func TestValidateProxyErrorRedactsCredentials(t *testing.T) {
-	cfg := Defaults(chromiumEnv)
+	cfg := validConfigWithChromium(t)
 	cfg.WebpageProxy = "http://user:s3cret@127.0.0.1:0"
 	err := cfg.Validate()
 	if err == nil {
@@ -168,7 +296,7 @@ func TestValidateProxyErrorRedactsCredentials(t *testing.T) {
 func TestValidateRejectsEachInvalidField(t *testing.T) {
 	// 每条用例：在合法配置上改坏一个字段，断言错误信息同时包含
 	// 项名、原因（must ...）、期望值（expected ...）和实际值（got ...）。
-	valid := Defaults(chromiumEnv)
+	valid := validConfigWithChromium(t)
 	cases := []struct {
 		name     string
 		mutate   func(*Config)
@@ -349,7 +477,7 @@ func TestValidateRejectsEachInvalidField(t *testing.T) {
 }
 
 func TestValidateAcceptsConfiguredDefaults(t *testing.T) {
-	cfg := Defaults(chromiumEnv)
+	cfg := validConfigWithChromium(t)
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("defaults with chromium rejected: %v", err)
 	}
