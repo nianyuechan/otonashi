@@ -19,6 +19,8 @@
 #   -NoRender                  不启动 go-render
 #   -KeepEnvironmentProxy      保留继承的失效本机回环代理（默认启动前清除不可达的
 #                              本机 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY）
+#   -DisableDefaultCNNoProxy   不合并默认国内站点 NO_PROXY 直连列表（默认合并到本次
+#                              启动子进程的 NO_PROXY/no_proxy）
 #
 # 安全约束：
 #   - 不打印 -WebpageProxy、OneBot / render token 或 config.local.yaml 正文。
@@ -41,6 +43,7 @@ param(
     [int]$WebpageTimeout = 0,
     [switch]$NoRender,
     [switch]$KeepEnvironmentProxy,
+    [switch]$DisableDefaultCNNoProxy,
     [string]$LogDirectory = '',
     [string]$StatusAddr = '',
     [int]$KeepLogFiles = 20
@@ -144,6 +147,78 @@ function Clear-DeadLoopbackProxyEnvironment {
     }
     $summary = ($deadEndpoints | Select-Object -Unique) -join ', '
     Write-Host "检测到不可达的本机代理（$summary），已为本次启动清除失效的 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY 环境变量（仅影响当前启动进程，不修改系统设置）。"
+}
+
+function Merge-NoProxyEntries {
+    param(
+        [string[]]$Existing = @(),
+        [string[]]$Defaults = @()
+    )
+    $merged = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($values in @($Existing, $Defaults)) {
+        foreach ($value in $values) {
+            if ($null -eq $value) {
+                continue
+            }
+            foreach ($part in ([string]$value -split ',')) {
+                $entry = $part.Trim()
+                if ($entry.Length -eq 0) {
+                    continue
+                }
+                if ($seen.Add($entry)) {
+                    $merged.Add($entry)
+                }
+            }
+        }
+    }
+    return $merged.ToArray()
+}
+
+# Go's net/http uses golang.org/x/net/http/httpproxy: bare domain entries
+# match the domain and all subdomains, matching is case-insensitive, and
+# multiple entries are comma-separated. Only the current PowerShell process
+# environment is updated so this launch's otonashi/go-render children inherit
+# it; the parent shell and system/user environment are never modified.
+function Merge-DefaultCNNoProxyEnvironment {
+    $defaults = @(
+        'localhost', '127.0.0.1', '::1',
+        'bilibili.com', 'b23.tv', 'bili2233.cn', 'bilivideo.com', 'hdslb.com',
+        'xiaoheihe.cn', 'heybox.cn', 'max-c.com',
+        'mihoyo.com', 'miyoushe.com', 'kurobbs.com',
+        'douyin.com', 'iesdouyin.com', 'douyinpic.com', 'douyinvod.com', 'byteimg.com',
+        'xiaohongshu.com', 'xhslink.com', 'xhscdn.com',
+        'qq.com', 'qpic.cn', 'gtimg.cn', 'qlogo.cn',
+        'weibo.com', 'weibo.cn', 'sinaimg.cn',
+        'zhihu.com', 'zhimg.com',
+        '163.com', '126.net',
+        'baidu.com'
+    )
+    $existingValues = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in @('NO_PROXY', 'no_proxy')) {
+        $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            $existingValues.Add($value)
+        }
+    }
+    $merged = @(Merge-NoProxyEntries -Existing $existingValues.ToArray() -Defaults $defaults)
+    $joined = $merged -join ','
+    [Environment]::SetEnvironmentVariable('NO_PROXY', $joined, 'Process')
+    [Environment]::SetEnvironmentVariable('no_proxy', $joined, 'Process')
+    Write-Host "已为本次启动合并默认国内 NO_PROXY 直连列表（共 $($merged.Count) 项，仅作用于子进程环境）。"
+}
+
+function Initialize-StartupProxyEnvironment {
+    param(
+        [switch]$KeepEnvironmentProxy,
+        [switch]$DisableDefaultCNNoProxy
+    )
+    if (-not $KeepEnvironmentProxy) {
+        Clear-DeadLoopbackProxyEnvironment
+    }
+    if (-not $DisableDefaultCNNoProxy) {
+        Merge-DefaultCNNoProxyEnvironment
+    }
 }
 
 function ConvertTo-LoopbackEndpoint {
@@ -655,9 +730,7 @@ if (-not (Test-Path -LiteralPath $configPath)) {
 if ($WebpageTimeout -gt 0) {
     Write-Warning '-WebpageTimeout 为兼容参数；当前 go-render 没有 -webpage-timeout 开关，本次不向子进程传递。'
 }
-if (-not $KeepEnvironmentProxy) {
-    Clear-DeadLoopbackProxyEnvironment
-}
+Initialize-StartupProxyEnvironment -KeepEnvironmentProxy:$KeepEnvironmentProxy -DisableDefaultCNNoProxy:$DisableDefaultCNNoProxy
 
 # 先做冲突检测，避免 go build 覆盖正在运行的同路径二进制。
 if (-not $NoRender) {
