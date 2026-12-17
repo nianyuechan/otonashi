@@ -191,7 +191,7 @@ function Merge-DefaultCNNoProxyEnvironment {
         'qq.com', 'qpic.cn', 'gtimg.cn', 'qlogo.cn',
         'weibo.com', 'weibo.cn', 'sinaimg.cn',
         'zhihu.com', 'zhimg.com',
-        '163.com', '126.net',
+        '163.com', '126.net', '163cn.tv',
         'baidu.com'
     )
     $existingValues = [System.Collections.Generic.List[string]]::new()

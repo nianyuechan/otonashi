@@ -48,7 +48,8 @@ func TestAutoSettingsDefaultBlockedDomains(t *testing.T) {
 	if defaults.DomainPolicyErr != nil {
 		t.Fatal(defaults.DomainPolicyErr)
 	}
-	for _, want := range []string{"pd.qq.com", "qun.qq.com"} {
+	wantDefaults := []string{"pd.qq.com", "qun.qq.com", "music.163.com", "y.music.163.com", "163cn.tv", "y.qq.com", "c6.y.qq.com"}
+	for _, want := range wantDefaults {
 		found := false
 		for _, domain := range defaults.BlockedDomains {
 			if domain == want {
@@ -66,7 +67,7 @@ func TestAutoSettingsDefaultBlockedDomains(t *testing.T) {
 	if configured.DomainPolicyErr != nil {
 		t.Fatal(configured.DomainPolicyErr)
 	}
-	want := []string{"ads.example.com", "pd.qq.com", "qun.qq.com"}
+	want := []string{"ads.example.com", "pd.qq.com", "qun.qq.com", "music.163.com", "y.music.163.com", "163cn.tv", "y.qq.com", "c6.y.qq.com"}
 	if len(configured.BlockedDomains) != len(want) {
 		t.Fatalf("merged blocked domains = %#v, want %#v", configured.BlockedDomains, want)
 	}
@@ -119,6 +120,56 @@ func TestAutoPluginIgnoresTencentChannelsByDefault(t *testing.T) {
 			t.Fatalf("decision=%v err=%v replies=%d browser=%d", decision, err, sender.count(), inspector.count())
 		}
 	})
+}
+
+func TestAutoPluginIgnoresMusicDomainsByDefault(t *testing.T) {
+	base := configMap{
+		"enabled": true, "master_only": false, "cooldown_seconds": 0, "dedup_seconds": 0,
+		"mode": "screenshot", "screenshot_format": "jpeg", "screenshot_quality": 85,
+	}
+	musicURLs := []string{
+		"https://music.163.com/song?id=123456",
+		"https://y.music.163.com/m/song?id=123456",
+		"https://163cn.tv/abc123",
+		"https://y.qq.com/n/ryqq/songDetail/0039MnYb0qxYhV",
+		"https://c6.y.qq.com/base/fcgi-bin/u?__=abc123",
+	}
+	for _, rawURL := range musicURLs {
+		t.Run(rawURL, func(t *testing.T) {
+			p := NewAuto(Options{}).(*autoPlugin)
+			sender := &fakeSender{}
+			inspector := &fakeInspector{}
+			c := testContext(sender, base, inspector)
+			c.Event.Message = []sdk.Segment{sdk.Text("分享音乐 " + rawURL)}
+			result, err := p.handleMessage(context.Background(), c)
+			if err != nil || result != sdk.Next || sender.count() != 0 || inspector.count() != 0 {
+				t.Fatalf("result=%v err=%v replies=%d browser=%d", result, err, sender.count(), inspector.count())
+			}
+		})
+	}
+
+	for _, cardPayload := range []string{
+		`{"app":"com.tencent.structmsg","meta":{"music":{` +
+			`"jumpUrl":"https:\/\/music.163.com\/song?id=123456","title":"歌名"}}}`,
+		`{"app":"com.tencent.miniapp_01","meta":{"detail_1":{` +
+			`"qqdocurl":"https:\/\/163cn.tv\/abc123"}}}`,
+		`{"app":"com.tencent.structmsg","meta":{"news":{` +
+			`"jumpUrl":"https:\/\/y.qq.com\/n\/ryqq\/songDetail\/0039MnYb0qxYhV"}}}`,
+		`{"app":"com.tencent.structmsg","meta":{"music":{` +
+			`"jumpUrl":"https:\/\/c6.y.qq.com\/base\/fcgi-bin\/u?__=abc123"}}}`,
+	} {
+		t.Run("card "+cardPayload[:24], func(t *testing.T) {
+			p := NewAuto(Options{}).(*autoPlugin)
+			sender := &fakeSender{}
+			inspector := &fakeInspector{}
+			c := testContext(sender, base, inspector)
+			c.Event.Message = []sdk.Segment{{Type: "json", Data: map[string]any{"data": cardPayload}}}
+			decision, err := p.acceptJSONCard(context.Background(), c)
+			if err != nil || decision != sdk.AcceptNextPlugin || sender.count() != 0 || inspector.count() != 0 {
+				t.Fatalf("decision=%v err=%v replies=%d browser=%d", decision, err, sender.count(), inspector.count())
+			}
+		})
+	}
 }
 
 func TestScreenshotDimensionsRejectsBlankImages(t *testing.T) {

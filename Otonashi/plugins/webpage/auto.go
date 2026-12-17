@@ -29,7 +29,10 @@ var autoURLPattern = regexp.MustCompile(`(?i)https?://`)
 // client-side SPA shell to the headless renderer. Automatic link/card
 // processing skips them by default instead of replying with a blank or
 // "loading" skeleton screenshot; explicit #网页截图 commands are unaffected.
-var defaultAutoBlockedDomains = []string{"pd.qq.com", "qun.qq.com"}
+var defaultAutoBlockedDomains = []string{
+	"pd.qq.com", "qun.qq.com",
+	"music.163.com", "y.music.163.com", "163cn.tv", "y.qq.com", "c6.y.qq.com",
+}
 
 type autoSettings struct {
 	settings
