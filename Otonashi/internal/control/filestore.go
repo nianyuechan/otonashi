@@ -530,6 +530,9 @@ func replaceSetupConfig(original []byte, input SetupConfigInput) ([]byte, error)
 	if root == nil {
 		return nil, newSetupValidationError("配置文件根节点必须是映射")
 	}
+	if input.AccessToken == "" && strings.TrimSpace(mappingScalar(root, "onebot", "access_token")) == "" {
+		return nil, newSetupValidationError("首次配置必须填写 OneBot Access Token")
+	}
 	onebot, err := ensureMapping(root, "onebot")
 	if err != nil {
 		return nil, newSetupValidationError(err.Error())
@@ -566,9 +569,7 @@ func setMappingScalar(parent *yaml.Node, key, value string) error {
 			return newSetupValidationError(key + " 必须是字符串")
 		}
 		current.Value = value
-		if current.Tag == "" || current.Tag == "!!null" {
-			current.Tag = "!!str"
-		}
+		current.Tag = "!!str"
 		return nil
 	}
 	parent.Content = append(parent.Content,

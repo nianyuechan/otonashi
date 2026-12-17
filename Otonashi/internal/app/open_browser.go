@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -29,10 +30,10 @@ func defaultBrowserRun(name string, args ...string) error {
 	return nil
 }
 
-// browserURLAllowed accepts only plain http URLs whose host is the literal
-// loopback address 127.0.0.1 or localhost with an explicit valid port. The
-// one-time login code lives in the URL fragment, so queries and fragments are
-// allowed; HTTPS, credentials, other schemes, other hosts and whitespace or
+// browserURLAllowed accepts only plain http URLs whose host is loopback
+// (localhost, 127.0.0.0/8 or ::1) with an explicit valid port. The one-time
+// login code lives in the URL fragment, so queries and fragments are allowed;
+// HTTPS, credentials, other schemes, non-loopback hosts and whitespace or
 // control characters are rejected.
 func browserURLAllowed(raw string) bool {
 	if raw == "" || strings.TrimSpace(raw) != raw {
@@ -48,8 +49,11 @@ func browserURLAllowed(raw string) bool {
 		return false
 	}
 	host := strings.ToLower(parsed.Hostname())
-	if host != "127.0.0.1" && host != "localhost" {
-		return false
+	if host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return false
+		}
 	}
 	portText := parsed.Port()
 	if portText == "" {

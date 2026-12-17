@@ -90,8 +90,9 @@ func TestParseLoopbackRenderTarget(t *testing.T) {
 	}{
 		{"http://127.0.0.1:18080", true, "127.0.0.1:18080", "http://127.0.0.1:18080/readyz"},
 		{"http://localhost:8080/base", true, "localhost:8080", "http://localhost:8080/readyz"},
-		{"https://127.0.0.1", true, "127.0.0.1:443", "https://127.0.0.1:443/readyz"},
 		{"http://[::1]:9090", true, "[::1]:9090", "http://[::1]:9090/readyz"},
+		{"https://127.0.0.1:8443", false, "", ""},
+		{"https://127.0.0.1", false, "", ""},
 		{"", false, "", ""},
 		{"http://example.com:8080", false, "", ""},
 		{"http://10.0.0.1:8080", false, "", ""},
@@ -115,6 +116,24 @@ func TestRenderSupervisorSkipsNonLoopback(t *testing.T) {
 	s.ensure(context.Background())
 	if calls != 0 {
 		t.Fatalf("non-loopback render URL touched supervisor seams %d times", calls)
+	}
+}
+
+func TestRenderSupervisorSkipsHTTPSRenderURL(t *testing.T) {
+	s := newStubRenderSupervisor(t, "https://127.0.0.1:8443")
+	calls := 0
+	s.findExe = func() (string, bool) {
+		calls++
+		return filepath.Join(s.executableDir, "go-render.exe"), true
+	}
+	s.probeReady = func(context.Context, string, time.Duration) bool { calls++; return false }
+	s.startRender = func(string, []string, string) (renderProcess, error) {
+		calls++
+		return newStubRenderProcess(999), nil
+	}
+	s.ensure(context.Background())
+	if calls != 0 {
+		t.Fatalf("https loopback render URL touched supervisor seams %d times, want 0", calls)
 	}
 }
 

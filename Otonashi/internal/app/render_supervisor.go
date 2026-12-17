@@ -90,8 +90,9 @@ type renderTarget struct {
 	readyURL string // http://host:port/readyz
 }
 
-// parseLoopbackRenderTarget accepts only http(s) URLs whose hostname resolves
-// literally to loopback (127.0.0.0/8, ::1 or localhost).
+// parseLoopbackRenderTarget accepts only plain http URLs whose hostname is
+// loopback (127.0.0.0/8, ::1 or localhost). HTTPS is rejected because the
+// bundled local go-render.exe serves plaintext HTTP only.
 func parseLoopbackRenderTarget(raw string) (renderTarget, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -102,7 +103,7 @@ func parseLoopbackRenderTarget(raw string) (renderTarget, bool) {
 		return renderTarget{}, false
 	}
 	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "http" && scheme != "https" {
+	if scheme != "http" {
 		return renderTarget{}, false
 	}
 	host := strings.ToLower(parsed.Hostname())
@@ -117,16 +118,12 @@ func parseLoopbackRenderTarget(raw string) (renderTarget, bool) {
 	}
 	port := parsed.Port()
 	if port == "" {
-		if scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
-		}
+		port = "80"
 	}
 	address := net.JoinHostPort(host, port)
 	return renderTarget{
 		address:  address,
-		readyURL: scheme + "://" + address + "/readyz",
+		readyURL: "http://" + address + "/readyz",
 	}, true
 }
 

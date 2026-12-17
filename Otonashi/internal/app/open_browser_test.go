@@ -10,9 +10,11 @@ func TestBrowserURLAllowedWhitelist(t *testing.T) {
 	allowed := []string{
 		"http://127.0.0.1:6060/#code=abc_DEF-123",
 		"http://127.0.0.1:6060/",
+		"http://127.0.0.2:6060/",
 		"http://localhost:6060/#code=one-time",
 		"http://localhost:18080/setup?x=1#code=z",
 		"http://127.0.0.1:1/#code=x",
+		"http://[::1]:6060/#code=abc",
 	}
 	for _, target := range allowed {
 		if !browserURLAllowed(target) {
@@ -24,7 +26,6 @@ func TestBrowserURLAllowedWhitelist(t *testing.T) {
 		"http://127.0.0.1/",
 		"http://localhost/",
 		"https://127.0.0.1:6060/",
-		"http://127.0.0.2:6060/",
 		"http://127.0.0.1.evil.example:6060/",
 		"http://localhost.evil.example:6060/",
 		"http://user:pass@127.0.0.1:6060/",
@@ -36,7 +37,8 @@ func TestBrowserURLAllowedWhitelist(t *testing.T) {
 		" http://127.0.0.1:6060/",
 		"file:///tmp/index.html",
 		"javascript:alert(1)",
-		"http://[::1]:6060/",
+		"http://[2001:db8::1]:6060/",
+		"http://[::2]:6060/",
 		"//127.0.0.1:6060/",
 	}
 	for _, target := range rejected {

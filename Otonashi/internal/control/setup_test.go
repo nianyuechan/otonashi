@@ -276,8 +276,8 @@ func TestSaveSetupConfigRejectsInvalidInputWithoutTouchingFile(t *testing.T) {
 		t.Fatal("cancelled save changed config.yaml")
 	}
 
-	// An existing empty token with an empty update is refused by config.Load
-	// without touching the file.
+	// An existing empty token with an empty update is refused by the first-run
+	// token validation without touching the file.
 	emptyTokenPath := writeConfig(t, strings.Replace(setupConfigYAML, `access_token: "original-secret-token"`, `access_token: ""`, 1))
 	emptyOriginal, _ := os.ReadFile(emptyTokenPath)
 	if err := NewFileStore(emptyTokenPath).SaveSetupConfig(context.Background(), SetupConfigInput{
@@ -292,6 +292,101 @@ func TestSaveSetupConfigRejectsInvalidInputWithoutTouchingFile(t *testing.T) {
 	if _, statErr := os.Stat(emptyTokenPath + ".bak"); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("refused save created backup: %v", statErr)
 	}
+}
+
+func TestSetupConfigRejectsBlankFirstRunTokenAndKeepsExistingToken(t *testing.T) {
+	t.Run("first run requires access token", func(t *testing.T) {
+		path := writeConfig(t, strings.Replace(setupConfigYAML, `access_token: "original-secret-token"`, `access_token: ""`, 1))
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := NewFileStore(path)
+		err = store.SaveSetupConfig(context.Background(), SetupConfigInput{
+			OneBotURL: "ws://127.0.0.1:3001/", AccessToken: "", RenderURL: "http://127.0.0.1:8080",
+		})
+		if !errors.Is(err, errSetupInvalid) || !strings.Contains(err.Error(), "首次配置必须填写 OneBot Access Token") {
+			t.Fatalf("first-run blank token err = %v, want errSetupInvalid with first-run message", err)
+		}
+		after, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if string(after) != string(original) {
+			t.Fatal("first-run blank token save changed config.yaml")
+		}
+		if _, statErr := os.Stat(path + ".bak"); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("first-run blank token save created backup: %v", statErr)
+		}
+
+		server := startTestServer(t, Options{FileStore: NewFileStore(path)})
+		client := sessionClient(t)
+		put := doRequest(t, client, http.MethodPut, baseURL(server)+"/api/system/setup", map[string]any{
+			"onebot_url":   "ws://127.0.0.1:3001/",
+			"access_token": "",
+			"render_url":   "http://127.0.0.1:8080",
+		}, bearer())
+		if put.status != http.StatusBadRequest || errorCodeOf(put) != "invalid_setup" {
+			t.Fatalf("PUT blank first-run token status=%d body=%s", put.status, put.body)
+		}
+		if !strings.Contains(string(put.body), "首次配置必须填写 OneBot Access Token") {
+			t.Fatalf("PUT blank first-run token body = %s", put.body)
+		}
+		afterAPI, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if string(afterAPI) != string(original) {
+			t.Fatal("API blank first-run token save changed config.yaml")
+		}
+	})
+
+	t.Run("existing token is kept when update omits it", func(t *testing.T) {
+		path := writeConfig(t, setupConfigYAML)
+		store := NewFileStore(path)
+		if err := store.SaveSetupConfig(context.Background(), SetupConfigInput{
+			OneBotURL: "ws://127.0.0.1:3006/", AccessToken: "", RenderURL: "http://127.0.0.1:8086",
+		}); err != nil {
+			t.Fatalf("SaveSetupConfig() with existing token: %v", err)
+		}
+		loaded, err := configLoadForTest(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded["onebot.url"] != "ws://127.0.0.1:3006/" || loaded["onebot.access_token"] != "original-secret-token" ||
+			loaded["render.url"] != "http://127.0.0.1:8086" {
+			t.Fatalf("saved config = %#v, want kept token and updated urls", loaded)
+		}
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(text), "original-secret-token") || !strings.Contains(string(text), "# token comment stays") {
+			t.Fatalf("kept token or comment missing:\n%s", text)
+		}
+	})
+
+	t.Run("numeric scalar tag is reset for string rewrite", func(t *testing.T) {
+		numeric := strings.Replace(setupConfigYAML, `access_token: "original-secret-token"`, `access_token: 123456`, 1)
+		path := writeConfig(t, numeric)
+		store := NewFileStore(path)
+		if err := store.SaveSetupConfig(context.Background(), SetupConfigInput{
+			OneBotURL: "ws://127.0.0.1:3007/", AccessToken: "alpha-token", RenderURL: "http://127.0.0.1:8087",
+		}); err != nil {
+			t.Fatalf("numeric scalar SaveSetupConfig() error = %v", err)
+		}
+		loaded, err := configLoadForTest(path)
+		if err != nil {
+			t.Fatalf("config.Load after numeric scalar rewrite: %v", err)
+		}
+		if loaded["onebot.url"] != "ws://127.0.0.1:3007/" || loaded["onebot.access_token"] != "alpha-token" ||
+			loaded["render.url"] != "http://127.0.0.1:8087" {
+			t.Fatalf("saved config = %#v", loaded)
+		}
+		if _, statErr := os.Stat(path + ".bak"); statErr != nil {
+			t.Fatalf("backup missing after numeric scalar rewrite: %v", statErr)
+		}
+	})
 }
 
 func TestSaveSetupConfigSerializesConcurrentWrites(t *testing.T) {
