@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"image"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -651,17 +653,33 @@ func (p *plugin) xhhImage(ctx context.Context, rawURL string) ([]byte, error) {
 }
 
 func (p *plugin) xhhCoverDataURI(ctx context.Context, rawURL string) (string, error) {
+	uri, _, _, err := p.xhhCoverDataURIWithSize(ctx, rawURL)
+	return uri, err
+}
+
+// xhhCoverDataURIWithSize mirrors xhhCoverDataURI and also reports the decoded
+// source dimensions so the template can switch portrait covers to the blurred
+// backdrop + contained foreground layout.
+func (p *plugin) xhhCoverDataURIWithSize(ctx context.Context, rawURL string) (string, int, int, error) {
 	if strings.HasPrefix(rawURL, "data:image/") {
 		if len(rawURL) > xhhImageLimit {
-			return "", errors.New("rconsole: inline cover exceeds limit")
+			return "", 0, 0, errors.New("rconsole: inline cover exceeds limit")
 		}
-		return rawURL, nil
+		return rawURL, 0, 0, nil
 	}
 	data, err := p.xhhImage(ctx, rawURL)
 	if err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
-	return pluginkit.ImageDataURI(data, xhhCoverMaxWidth)
+	width, height := 0, 0
+	if config, _, decodeErr := image.DecodeConfig(bytes.NewReader(data)); decodeErr == nil {
+		width, height = config.Width, config.Height
+	}
+	uri, err := pluginkit.ImageDataURI(data, xhhCoverMaxWidth)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	return uri, width, height, nil
 }
 
 func (p *plugin) xhhGalleryFrame(ctx context.Context, rawURL string) ([]byte, error) {
@@ -770,4 +788,246 @@ func (p *plugin) deliverGallery(parent context.Context, job galleryJob) {
 	if _, err := sender.SendForwardMessage(parent, outgoing); err != nil {
 		p.logger.Warn("rconsole Heybox gallery forward failed", "account", job.outgoing.AccountID, "link", job.linkID, "error", err)
 	}
+}
+
+// xiaoheihe_card geometry: xiaoheihe_card.html mirrors card.html's 760 px
+// crystal-glass layout (fixed 16:8.2 cover frame, three-line clamped title,
+// wrapping meta row, four-line frosted text block, single-row three-column
+// stats strip and unframed footer). Every constant below mirrors one CSS
+// declaration so the viewport handed to go-render matches the laid-out card.
+const (
+	xhhCardBorder       = 1.0
+	xhhCoverWrapPadding = 14.0
+	xhhCoverAspectW     = 16.0
+	xhhCoverAspectH     = 8.2
+	xhhBodyPadTop       = 20.0
+	xhhBodyPadBot       = 18.0
+	xhhBodyPadX         = 24.0
+	xhhBodyGap          = 14.0
+	xhhHeaderGap        = 9.0
+	xhhTitleFontSize    = 26.0
+	xhhTitleMaxLines    = 3
+
+	xhhMetaFontSize   = 13.0
+	xhhMetaLineBox    = 18.0
+	xhhMetaPillHeight = 26.0
+	xhhMetaPillPadX   = 10.0
+	xhhMetaPillBorder = 1.0
+	xhhMetaSepWidth   = 4.5
+
+	xhhSummaryFontSize = 15.0
+	xhhSummaryPadX     = 16.0
+	xhhSummaryPadY     = 13.0
+	xhhSummaryBorder   = 1.0
+	xhhSummaryMaxLines = 4
+	xhhEmojiAdvanceW   = 1.25*15.0 + 2.0
+
+	xhhStatsBorder  = 1.0
+	xhhStatCellPadY = 10.0
+	xhhStatValLine  = 20.0
+	xhhStatGap      = 3.0
+	xhhStatHeadLine = 15.0
+	xhhStatIconSize = 12.0
+
+	xhhFooterBorderTop = 1.0
+	xhhFooterPadTop    = 11.0
+	xhhFooterLine      = 15.0
+	xhhFooterIconSize  = 14.0
+)
+
+var (
+	xhhCardInnerWidth   = float64(760) - 2*xhhCardBorder
+	xhhCardContentWidth = xhhCardInnerWidth - 2*xhhBodyPadX
+	xhhCoverFrameWidth  = xhhCardInnerWidth - 2*xhhCoverWrapPadding
+	xhhSummaryTextWidth = xhhCardContentWidth - 2*(xhhSummaryBorder+xhhSummaryPadX)
+)
+
+// xhhCardLayout is the measured content of one Heybox card.
+type xhhCardLayout struct {
+	TitleLines   int
+	HasMeta      bool
+	MetaHeight   float64
+	HasSummary   bool
+	SummaryLines int
+	HasStats     bool
+	HasCover     bool
+}
+
+// Height returns the viewport height for one Heybox card.
+func (layout xhhCardLayout) Height() int {
+	height := 2 * xhhCardBorder
+	if layout.HasCover {
+		height += xhhCoverWrapHeight()
+	}
+	header := float64(layout.TitleLines) * xhhTitleLineHeight
+	if layout.HasMeta {
+		header += xhhHeaderGap + layout.MetaHeight
+	}
+	children := 1 // header-block
+	body := header
+	if layout.HasSummary {
+		body += xhhSummaryBlockHeight(layout.SummaryLines)
+		children++
+	}
+	if layout.HasStats {
+		body += xhhStatsStripHeight()
+		children++
+	}
+	body += xhhFooterHeight()
+	children++
+	body += float64(children-1) * xhhBodyGap
+	height += xhhBodyPadTop + body + xhhBodyPadBot
+	return int(math.Ceil(height))
+}
+
+func xhhCoverWrapHeight() float64 {
+	return xhhCoverWrapPadding + xhhCoverFrameWidth*xhhCoverAspectH/xhhCoverAspectW
+}
+
+func xhhSummaryBlockHeight(lines int) float64 {
+	if lines < 0 {
+		lines = 0
+	}
+	return 2*xhhSummaryBorder + 2*xhhSummaryPadY + float64(lines)*xhhSummaryLineHeight
+}
+
+func xhhStatsStripHeight() float64 {
+	head := math.Max(xhhStatHeadLine, xhhStatIconSize)
+	cell := 2*xhhStatCellPadY + xhhStatValLine + xhhStatGap + head
+	return 2*xhhStatsBorder + cell
+}
+
+func xhhFooterHeight() float64 {
+	return xhhFooterBorderTop + xhhFooterPadTop + math.Max(xhhFooterLine, xhhFooterIconSize)
+}
+
+func xhhCardTitleLines(title string) int {
+	normalized := strings.Join(strings.Fields(title), " ")
+	if normalized == "" {
+		return 1
+	}
+	lines := biliWrappedLines(normalized, xhhTitleFontSize, xhhCardContentWidth, xhhTitleMaxLines)
+	if lines < 1 {
+		return 1
+	}
+	return lines
+}
+
+// xhhCardTextWidth estimates one meta text run. It mirrors biliTextWidth but
+// measures the middle dot as the narrow separator Chromium lays out.
+func xhhCardTextWidth(text string, fontSize float64) float64 {
+	width := 0.0
+	for _, character := range text {
+		switch {
+		case character == '·':
+			width += xhhMetaSepWidth
+		case character == ' ' || character == '\t' || character == '\n':
+			width += fontSize * 0.24
+		case character < 128:
+			width += fontSize * 0.55
+		default:
+			width += fontSize
+		}
+	}
+	return width
+}
+
+func xhhCardMetaRowHeight(data xhhCardData) (float64, bool) {
+	items := make([]biliCardMetaItem, 0, 5)
+	if author := strings.TrimSpace(data.Author); author != "" {
+		width := xhhCardTextWidth("作者 · "+author, xhhMetaFontSize) + 2*xhhMetaPillPadX + 2*xhhMetaPillBorder
+		items = append(items, biliCardMetaItem{width: width, height: xhhMetaPillHeight})
+	}
+	if topic := strings.TrimSpace(data.Topic); topic != "" {
+		if strings.TrimSpace(data.Author) != "" {
+			items = append(items, biliCardMetaItem{width: xhhMetaSepWidth, height: xhhMetaLineBox})
+		}
+		items = append(items, biliCardMetaItem{width: xhhCardTextWidth(topic, xhhMetaFontSize), height: xhhMetaLineBox})
+	}
+	if published := strings.TrimSpace(data.Published); published != "" {
+		if strings.TrimSpace(data.Author) != "" || strings.TrimSpace(data.Topic) != "" {
+			items = append(items, biliCardMetaItem{width: xhhMetaSepWidth, height: xhhMetaLineBox})
+		}
+		items = append(items, biliCardMetaItem{width: xhhCardTextWidth(published, xhhMetaFontSize), height: xhhMetaLineBox})
+	}
+	if len(items) == 0 {
+		return 0, false
+	}
+	return biliMetaRowHeight(items)
+}
+
+// xhhSummaryLineCount greedily wraps the rendered summary tokens (inline emoji
+// count as one 1.25em glyph plus its two-pixel margins) and clamps to four
+// lines, mirroring the template's -webkit-line-clamp:4 box.
+func xhhSummaryLineCount(tokens []xhhSummaryToken) int {
+	if len(tokens) == 0 {
+		return 0
+	}
+	lines := 1
+	used := 0.0
+	advance := func(width float64) {
+		if used > 0 && used+width > xhhSummaryTextWidth {
+			lines++
+			used = 0
+			if lines >= xhhSummaryMaxLines {
+				return
+			}
+		}
+		used += width
+	}
+	for _, token := range tokens {
+		if token.Emoji != nil {
+			if lines >= xhhSummaryMaxLines {
+				break
+			}
+			advance(xhhEmojiAdvanceW)
+			continue
+		}
+		for _, character := range token.Text {
+			if lines >= xhhSummaryMaxLines {
+				break
+			}
+			switch {
+			case character == ' ' || character == '\t' || character == '\n':
+				advance(xhhSummaryFontSize * 0.24)
+			case character < 128:
+				advance(xhhSummaryFontSize * 0.55)
+			default:
+				advance(xhhSummaryFontSize)
+			}
+		}
+	}
+	if lines > xhhSummaryMaxLines {
+		lines = xhhSummaryMaxLines
+	}
+	if lines < 1 {
+		lines = 1
+	}
+	return lines
+}
+
+func xhhCardHasStats(data xhhCardData) bool {
+	for _, value := range []string{data.Likes, data.Favorites, data.Comments} {
+		if strings.TrimSpace(value) != "" && strings.TrimSpace(value) != "0" {
+			return true
+		}
+	}
+	return false
+}
+
+func xhhCardLayoutFromData(data xhhCardData, cover bool) xhhCardLayout {
+	layout := xhhCardLayout{
+		TitleLines: xhhCardTitleLines(data.Title),
+		HasSummary: len(data.SummaryTokens) > 0,
+		HasStats:   xhhCardHasStats(data),
+		HasCover:   cover || strings.TrimSpace(string(data.Cover)) != "",
+	}
+	if layout.HasSummary {
+		layout.SummaryLines = xhhSummaryLineCount(data.SummaryTokens)
+	}
+	if metaHeight, ok := xhhCardMetaRowHeight(data); ok {
+		layout.HasMeta = true
+		layout.MetaHeight = metaHeight
+	}
+	return layout
 }

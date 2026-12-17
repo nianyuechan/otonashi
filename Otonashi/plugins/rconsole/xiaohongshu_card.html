@@ -1,128 +1,443 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<title>小红书笔记</title>
-<style>
-*{box-sizing:border-box}
-html,body{margin:0;padding:0}
-body{
-  width:700px;min-height:100vh;overflow:hidden;
-  background:linear-gradient(152deg,#F6F7FF 0%,#FBFBFF 42%,#F4F0FF 100%);
-  color:#282E4A;
-  font-family:"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
-}
-{{.DesignCSS}}
-.xhs-card{
-  width:700px;min-height:100vh;padding:14px;position:relative;
-  background:transparent;
-}
-.xhs-paper{
-  position:relative;z-index:1;min-height:calc(100vh - 28px);
-  padding:20px 22px;
-  border-radius:18px;
-  background:var(--card-paper,rgba(255,255,255,.84));
-  border:1px solid rgba(255,255,255,.78);
-  box-shadow:0 10px 26px rgba(70,84,150,.10);
-  overflow:hidden;
-}
-/* Only two small star accents, kept in the outer corner whitespace. There is
-   deliberately no top text bar, no L-shaped frame and no bottom corner badge. */
-.xhs-star{
-  position:absolute;z-index:2;width:16px;height:16px;pointer-events:none;
-}
-.xhs-star--left{left:3px;top:3px}
-.xhs-star--right{right:3px;top:3px}
-.xhs-star path{fill:#A9B4F2;opacity:.72}
-.xhs-stack{position:relative;z-index:3;min-width:0}
-.xhs-hero{
-  position:relative;height:366px;margin:0 0 16px;border-radius:14px;overflow:hidden;
-  background:#EEF1FF;border:1px solid rgba(255,255,255,.84);
-  box-shadow:0 8px 18px rgba(80,95,170,.11);
-}
-.xhs-hero img{display:block;width:100%;height:100%;object-fit:cover;object-position:center center}
-.xhs-hero--portrait .cover-bg{
-  position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
-  filter:blur(22px) brightness(0.92);transform:scale(1.12);
-}
-.xhs-hero--portrait .cover-fg{position:relative;z-index:1;object-fit:contain;object-position:center center}
-.xhs-title{
-  margin:0 0 12px;color:#282E4A;font-size:25px;line-height:1.3;font-weight:800;
-  letter-spacing:.01em;word-break:break-word;overflow:hidden;
-  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
-}
-/* One pill geometry for author, note type and publish date. */
-.xhs-meta{
-  display:flex;flex-wrap:wrap;align-items:center;gap:8px;
-  margin:0 0 13px;
-}
-.xhs-pill{
-  display:inline-flex;align-items:center;height:28px;max-width:280px;
-  padding:0 12px;border-radius:999px;
-  font-size:11.5px;line-height:1;font-weight:650;letter-spacing:.02em;
-  color:#5B6490;background:rgba(255,255,255,.66);
-  border:1px solid rgba(160,172,240,.28);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-}
-.xhs-pill-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.xhs-pill--author{
-  color:#4F5EC7;background:rgba(233,237,255,.86);
-  border-color:rgba(125,143,247,.34);
-}
-.xhs-summary{
-  margin:0;padding:14px 16px 16px;border-radius:14px;
-  background:rgba(250,251,255,.74);
-  border:1px solid rgba(170,182,245,.24);
-  color:#3E4668;font-size:13.5px;line-height:1.65;
-  word-break:break-word;overflow:hidden;
-  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;
-}
-.xhs-stats{margin-top:14px}
-/* Dynamic footer: no divider, no top padding; the measured viewport keeps the
-   20 px paper bottom margin below this 34 px row. */
-.xhs-footer{
-  display:flex;align-items:center;justify-content:flex-start;
-  gap:16px;height:34px;margin-top:16px;padding:0;
-}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小红书笔记</title>
+  <style>
+    :root {
+      --indigo-900: #1b244d;
+      --indigo-800: #2b386b;
+      --indigo-600: #4f5f91;
+      --indigo-500: #6f7fab;
+      --periwinkle-500: #6a85e6;
+      --periwinkle-400: #87a0f2;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 760px;
+      background: transparent;
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--indigo-900);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .oto-card {
+      position: relative;
+      width: 760px;
+      border-radius: 28px;
+      overflow: hidden;
+      background: linear-gradient(158deg, #fcfdff 0%, #f1f6ff 52%, #e6eeff 100%);
+      border: 1px solid rgba(255, 255, 255, 0.96);
+      box-shadow: inset 0 0 0 1px rgba(106, 133, 230, 0.2);
+      isolation: isolate;
+    }
+
+    .oto-glass-wash {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 88% 8%, rgba(169, 196, 255, 0.36) 0%, rgba(169, 196, 255, 0) 46%),
+        radial-gradient(circle at 8% 92%, rgba(135, 160, 242, 0.22) 0%, rgba(135, 160, 242, 0) 48%),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(246, 250, 255, 0.84) 100%);
+      z-index: -1;
+      pointer-events: none;
+    }
+
+    /* 音无四瓣花与星芒极淡底纹 */
+    .oto-motif {
+      position: absolute;
+      right: 18px;
+      bottom: 48px;
+      width: 126px;
+      height: 126px;
+      opacity: 0.085;
+      pointer-events: none;
+      z-index: -1;
+    }
+
+    /* 顶部封面区：固定 16:8.2 画幅，竖屏封面以模糊铺底 + 居中完整前景展示 */
+    .cover-wrap {
+      padding: 14px 14px 0;
+    }
+
+    .cover-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 8.2;
+      border-radius: 20px;
+      overflow: hidden;
+      background: #dfe8fc;
+      box-shadow:
+        0 8px 22px rgba(31, 40, 82, 0.1),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+    }
+
+    .cover-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .cover-frame.is-portrait .cover-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      filter: blur(22px) saturate(1.15);
+      transform: scale(1.12);
+      opacity: 0.82;
+    }
+
+    .cover-frame.is-portrait .cover-fg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .cover-badge {
+      position: absolute;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .badge-platform {
+      top: 12px;
+      left: 12px;
+      background: rgba(255, 255, 255, 0.86);
+      color: var(--indigo-900);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      letter-spacing: 0.06em;
+    }
+
+    .badge-platform svg {
+      width: 14px;
+      height: 14px;
+      color: var(--periwinkle-500);
+    }
+
+    .badge-type {
+      right: 12px;
+      bottom: 12px;
+      background: rgba(26, 34, 70, 0.76);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.03em;
+    }
+
+    /* 主体区：标题、元信息、简介、统计条依次排布 */
+    .card-body {
+      padding: 20px 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .header-block {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .note-title {
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1.32;
+      color: var(--indigo-900);
+      letter-spacing: -0.015em;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 9px;
+      font-size: 13px;
+      color: var(--indigo-500);
+    }
+
+    .author-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+      padding: 3px 10px 3px 5px;
+      border-radius: 999px;
+      background: rgba(106, 133, 230, 0.11);
+      border: 1px solid rgba(106, 133, 230, 0.22);
+      color: var(--indigo-800);
+      font-weight: 600;
+    }
+
+    .author-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .author-tag {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--periwinkle-500);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .meta-sep {
+      color: rgba(106, 133, 230, 0.42);
+    }
+
+    .meta-mono {
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+    }
+
+    /* 简介：浅磨砂卡片，空白时不渲染 */
+    .summary-card {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(118, 145, 232, 0.2);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.92),
+        0 6px 16px rgba(31, 40, 82, 0.04);
+    }
+
+    .summary-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 15px;
+      letter-spacing: 0.08em;
+      color: var(--periwinkle-500);
+    }
+
+    .summary-label svg {
+      width: 12px;
+      height: 12px;
+    }
+
+    .summary-text {
+      color: #394062;
+      font-size: 14px;
+      line-height: 23px;
+      font-weight: 500;
+      word-break: break-word;
+      display: -webkit-box;
+      -webkit-line-clamp: 4;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* 统计条：单排四列 */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-radius: 14px;
+      background: rgba(106, 133, 230, 0.055);
+      border: 1px solid rgba(118, 145, 232, 0.16);
+      overflow: hidden;
+    }
+
+    .stat-cell {
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      text-align: center;
+    }
+
+    .stat-cell:not(:last-child) {
+      border-right: 1px solid rgba(106, 133, 230, 0.12);
+    }
+
+    .stat-val {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--indigo-800);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+
+    .stat-head {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--indigo-500);
+    }
+
+    .stat-head svg {
+      width: 12px;
+      height: 12px;
+      color: var(--periwinkle-400);
+      flex-shrink: 0;
+    }
+
+    /* 无框页脚 */
+    .card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 11.5px;
+      line-height: 15px;
+      font-weight: 600;
+      color: var(--indigo-500);
+      letter-spacing: 0.11em;
+    }
+
+    .footer-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--indigo-600);
+    }
+
+    .footer-brand svg {
+      width: 14px;
+      height: 14px;
+      color: var(--periwinkle-500);
+    }
+  </style>
 </head>
 <body>
-  <main class="xhs-card {{.ThemeClass}}">
-    <svg class="xhs-star xhs-star--left" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0l1.35 5.25L15 2.4l-3.3 5.1L18 9l-6.3 1.5L15 15.6l-4.65-3.45L9 18l-1.35-5.85L3 15.6l3.3-5.1L0 9l5.7-1.5L3 2.4l4.65 2.85z"/></svg>
-    <svg class="xhs-star xhs-star--right" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 0l1.35 5.25L15 2.4l-3.3 5.1L18 9l-6.3 1.5L15 15.6l-4.65-3.45L9 18l-1.35-5.85L3 15.6l3.3-5.1L0 9l5.7-1.5L3 2.4l4.65 2.85z"/></svg>
-    <article class="xhs-paper">
-      <div class="xhs-stack" id="ready">
-        {{if .HasCover}}<figure class="xhs-hero{{if .IsPortrait}} xhs-hero--portrait{{end}}" style="height:{{.CoverHeight}}px">{{if .IsPortrait}}<img class="cover-bg" src="{{.Cover}}" alt=""><img class="cover-fg" src="{{.Cover}}" alt="">{{else}}<img class="cover-fg" src="{{.Cover}}" alt="">{{end}}</figure>{{end}}
-        <h1 class="xhs-title" title="{{.Title}}">{{.Title}}</h1>
-        <div class="xhs-meta">
-          <span class="xhs-pill xhs-pill--author"><span class="xhs-pill-text">作者 · {{.Author}}</span></span>
-          <span class="xhs-pill"><span class="xhs-pill-text">{{.TypeLabel}}</span></span>
-          {{if .Published}}<span class="xhs-pill"><span class="xhs-pill-text">{{.Published}} 发布</span></span>{{end}}
+  <article class="oto-card">
+    <div class="oto-glass-wash"></div>
+
+    <!-- 音无四瓣花与星芒极淡底纹 -->
+    <svg class="oto-motif" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+      <path d="M60 12 C69 34, 86 51, 108 60 C86 69, 69 86, 60 108 C51 86, 34 69, 12 60 C34 51, 51 34, 60 12 Z" stroke="#6a85e6" stroke-width="3" fill="rgba(106,133,230,0.16)" />
+      <circle cx="60" cy="60" r="8" fill="#6a85e6" />
+      <path d="M98 18 L101 25 L108 28 L101 31 L98 38 L95 31 L88 28 L95 25 Z" fill="#6a85e6" />
+    </svg>
+
+    {{if .HasCover}}<!-- 顶部封面（有封面图时渲染） -->
+    <div class="cover-wrap">
+      <div class="cover-frame{{if .IsPortrait}} is-portrait{{end}}">
+        {{if .IsPortrait}}<!-- 竖屏封面：模糊背景铺底 + 居中完整前景 -->
+        <img class="cover-bg" src="{{.Cover}}" alt="" aria-hidden="true" />
+        <img class="cover-fg" src="{{.Cover}}" alt="笔记封面" />
+        {{else}}
+        <img src="{{.Cover}}" alt="笔记封面" />
+        {{end}}
+        <div class="cover-badge badge-platform">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 4h12a1 1 0 0 1 1 1v15l-7-4-7 4V5a1 1 0 0 1 1-1z" />
+            <path d="M9 9h6M9 12.5h4" />
+          </svg>
+          <span>XIAOHONGSHU · 小红书</span>
         </div>
-        <section class="xhs-summary" aria-label="笔记摘要">{{.Summary}}</section>
-        <section class="stat-panel stat-panel--2x2 xhs-stats" aria-label="互动数据">
-          <div class="stat-cell">
-            <span class="stat-badge stat-badge--like" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21.2l-1.4-1.3C5.4 15.4 2 12.3 2 8.5 2 5.4 4.4 3 7.5 3c1.7 0 3.4.8 4.5 2.1C13.1 3.8 14.8 3 16.5 3 19.6 3 22 5.4 22 8.5c0 3.8-3.4 6.9-8.6 11.4L12 21.2z" fill="#F2A9C9" stroke="#D479A0" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.7 7.5c.5-1.1 1.5-1.8 2.7-1.9" fill="none" stroke="#ffffff" stroke-opacity=".72" stroke-width="1.3" stroke-linecap="round"/></svg></span>
-            <span class="stat-body"><span class="stat-num">{{.Likes}}</span><span class="stat-caption">点赞</span></span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-badge stat-badge--collect" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.4 3.6h11.2a1.5 1.5 0 0 1 1.5 1.5v15.4l-7.1-4.5-7.1 4.5V5.1A1.5 1.5 0 0 1 6.4 3.6z" fill="#D2CBFF" stroke="#9A8FDD" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.8 6v8.6" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.2" stroke-linecap="round"/></svg></span>
-            <span class="stat-body"><span class="stat-num">{{.Favorites}}</span><span class="stat-caption">收藏</span></span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-badge stat-badge--comment" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.6c5.1 0 8.8 3 8.8 7.1 0 4.1-3.7 7.1-8.8 7.1-1 0-2-.1-2.9-.4L5 20.2l.7-3.5C4.1 15.2 3.2 13.1 3.2 10.7 3.2 6.6 6.9 3.6 12 3.6z" fill="#C9D6FF" stroke="#7D8FF7" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.6" cy="10.6" r="1.15" fill="#4F5EC7"/><circle cx="12" cy="10.6" r="1.15" fill="#4F5EC7"/><circle cx="15.4" cy="10.6" r="1.15" fill="#4F5EC7"/></svg></span>
-            <span class="stat-body"><span class="stat-num">{{.Comments}}</span><span class="stat-caption">评论</span></span>
-          </div>
-          <div class="stat-cell">
-            <span class="stat-badge stat-badge--share" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#7D8FF7" stroke-width="4" stroke-linecap="round"/><path d="M4.8 19.4C5.6 13.6 9.6 9.6 14.4 9.4" fill="none" stroke="#C9D3FF" stroke-width="1.9" stroke-linecap="round"/><path d="M13.4 3.8L22.2 9.4 13.4 15Z" fill="#C9D3FF" stroke="#7D8FF7" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
-            <span class="stat-body"><span class="stat-num">{{.Shares}}</span><span class="stat-caption">分享</span></span>
-          </div>
-        </section>
-        <footer class="xhs-footer">
-          {{.BrandFooter}}
-        </footer>
+        {{if .TypeLabel}}<div class="cover-badge badge-type">{{.TypeLabel}}</div>{{end}}
       </div>
-    </article>
-  </main>
+    </div>
+    {{end}}
+
+    <div class="card-body">
+      <div class="header-block">
+        <h1 class="note-title">{{.Title}}</h1>
+        {{if or .Author .Published}}
+        <div class="meta-row">
+          {{if .Author}}<span class="author-pill">
+            <span class="author-tag">作者</span>
+            <span class="author-name">{{.Author}}</span>
+          </span>{{end}}
+          {{if .Published}}{{if .Author}}<span class="meta-sep">·</span>{{end}}<span class="meta-mono">{{.Published}} 发布</span>{{end}}
+        </div>
+        {{end}}
+      </div>
+
+      {{if .Summary}}<div class="summary-card">
+        <div class="summary-label">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h10" />
+          </svg>
+          <span>简介</span>
+        </div>
+        <div class="summary-text">{{.Summary}}</div>
+      </div>{{end}}
+
+      <div class="stats-strip">
+        <div class="stat-cell">
+          <div class="stat-val">{{.Likes}}</div>
+          <div class="stat-head">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v10M15 5.88L14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a2.5 2.5 0 0 1 3 3.88Z" /></svg>
+            <span>点赞</span>
+          </div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-val">{{.Favorites}}</div>
+          <div class="stat-head">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+            <span>收藏</span>
+          </div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-val">{{.Comments}}</div>
+          <div class="stat-head">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+            <span>评论</span>
+          </div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-val">{{.Shares}}</div>
+          <div class="stat-head">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" /></svg>
+            <span>分享</span>
+          </div>
+        </div>
+      </div>
+
+      <footer class="card-footer" id="ready">
+        <div class="footer-brand">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2.5 C14.2 7.2, 16.8 9.8, 21.5 12 C16.8 14.2, 14.2 16.8, 12 21.5 C9.8 16.8, 7.2 14.2, 2.5 12 C7.2 9.8, 9.8 7.2, 12 2.5 Z" stroke="currentColor" stroke-width="1.8" fill="rgba(106,133,230,0.16)" />
+            <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+          </svg>
+          <span>OTONASHI · 音无</span>
+        </div>
+        <span>XIAOHONGSHU · NOTE</span>
+      </footer>
+    </div>
+  </article>
 </body>
 </html>

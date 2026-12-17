@@ -566,88 +566,150 @@ func TestMiyousheCardTemplateStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(page, `<section class="mys-hero`) {
-		t.Fatal("no-cover card still contains a hero placeholder")
+	if strings.Contains(page, `class="cover-wrap"`) {
+		t.Fatal("no-cover card still renders a cover block")
 	}
 	for _, marker := range []string{
-		`class="mys-title"`, "作者 · 海风手账屋", "绝区零 · 官方发布",
-		"2026.11.27 发布", `class="stat-panel stat-panel--2x2 mys-stats"`,
-		"stat-body", "stat-num", "stat-caption", "点赞", "收藏", "评论", "浏览",
-		"OTONASHI", "音无", "mys-footer",
+		`class="oto-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
+		`class="post-title"`, `class="meta-row"`,
+		`class="author-pill">海风手账屋</span>`,
+		`2026.11.27 发布`, `绝区零 · 官方发布`,
+		`class="summary-card"`, `class="summary-text">正文摘要</div>`,
+		`class="stats-strip"`, "点赞", "收藏", "评论", "浏览",
+		`class="stat-val">12</div>`, `class="stat-val">3</div>`, `class="stat-val">4</div>`, `class="stat-val">5678</div>`,
+		`class="card-footer" id="ready"`, "OTONASHI · 音无", "MIYOUSHE · POST",
 	} {
 		if !strings.Contains(page, marker) {
 			t.Fatalf("card missing %q", marker)
 		}
 	}
-	if got := strings.Count(page, `class="stat-badge stat-badge--`); got != 4 {
-		t.Fatalf("stat icon blocks = %d, want 4", got)
+	if got := strings.Count(page, `class="stat-cell"`); got != 4 {
+		t.Fatalf("stat cells = %d, want 4", got)
 	}
-	for _, forbidden := range []string{".stat-panel {", ".stat-cell {", ".stat-label", ".stat-value", ".stat-badge--play {"} {
-		if strings.Contains(string(miyousheCardHTML), forbidden) {
-			t.Fatalf("template still overrides %q", forbidden)
+	if got := strings.Count(page, `class="stat-head"`); got != 4 {
+		t.Fatalf("stat heads = %d, want 4", got)
+	}
+	// The rewritten template is a self-contained 760 px crystal-glass shell with
+	// zero external resources and the shared visual constants.
+	raw := string(miyousheCardHTML)
+	for _, want := range []string{
+		"width: 760px", "border-radius: 28px", "opacity: 0.085",
+		"linear-gradient(158deg, #fcfdff 0%, #f1f6ff 52%, #e6eeff 100%)",
+		"aspect-ratio: 16 / 8.2", "padding: 14px 14px 0",
+		"border-radius: 20px", "font-size: 26px", "--indigo-900: #1b244d",
+		"--periwinkle-500: #6a85e6", "--periwinkle-400: #87a0f2",
+		"color: var(--periwinkle-400)",
+	} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("template missing %q", want)
 		}
 	}
-	if strings.Contains(page, "mys-footer-right") || strings.Contains(page, "by Rukawa") || strings.Contains(page, "badge") && strings.Contains(page, "footer-badge") {
-		t.Fatal("footer contains a forbidden right badge or legacy watermark")
+	for _, forbidden := range []string{"http://", "https://", "<script", "mys-hero", "mys-title", "stat-panel--2x2", "by Rukawa", "footer-badge"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("template contains forbidden %q", forbidden)
+		}
 	}
 
+	// Cover states: landscape, portrait (blurred background + contained
+	// foreground) and the non-empty media capsule.
 	data.Cover = template.URL(liveCover(t))
-	data.CoverHeight, data.IsPortrait = mediaCoverLayout(1600, 900)
 	data.HasCover = true
+	data.IsPortrait = false
 	landscape, err := instance.miyousheTemplate.Render(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(landscape, `style="height:367px"`) || strings.Contains(landscape, `<img class="mys-blur"`) ||
-		!strings.Contains(landscape, `class="mys-title mys-title--cover"`) {
-		t.Fatal("landscape card layout is wrong")
+	for _, marker := range []string{
+		`class="cover-wrap"`, `class="cover-frame"`,
+		`class="cover-badge badge-platform"`, "MIYOUSHE · 米游社",
+		`class="badge-source">绝区零 · 官方发布</span>`,
+		`class="cover-badge badge-media">文章</div>`,
+		`class="post-title is-cover"`,
+	} {
+		if !strings.Contains(landscape, marker) {
+			t.Fatalf("landscape card missing %q", marker)
+		}
+	}
+	if strings.Contains(landscape, `class="cover-frame is-portrait"`) || strings.Contains(landscape, `class="cover-bg"`) {
+		t.Fatal("landscape card used the portrait cover layout")
 	}
 
-	data.Cover = template.URL(douyinPortraitCover(t))
-	data.CoverHeight, data.IsPortrait = mediaCoverLayout(720, 1280)
+	data.IsPortrait = true
 	portrait, err := instance.miyousheTemplate.Render(data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, marker := range []string{
-		"mys-hero mys-hero--portrait", `style="height:440px"`,
-		`<img class="mys-blur"`, "filter: blur(", "object-fit: contain",
+		`class="cover-frame is-portrait"`, `<img class="cover-bg"`, `<img class="cover-fg"`,
+		"filter: blur(22px) saturate(1.15)", "object-fit: contain",
 	} {
 		if !strings.Contains(portrait, marker) {
 			t.Fatalf("portrait card missing %q", marker)
 		}
 	}
+
+	// Empty media, summary and stats blocks are omitted from the markup.
+	sparse := buildMiyousheCardData(miyousheMeta{PostID: miyousheTestPostID, Title: "只有标题"})
+	sparse.Cover = template.URL(liveCover(t))
+	sparse.HasCover = true
+	sparse.Media = ""
+	sparsePage, err := instance.miyousheTemplate.Render(sparse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sparsePage, `class="summary-card"`) || strings.Contains(sparsePage, `class="stats-strip"`) {
+		t.Fatal("empty summary or stats still rendered their blocks")
+	}
+	if strings.Contains(sparsePage, `class="cover-badge badge-media"`) {
+		t.Fatal("empty media still rendered the media capsule")
+	}
+	if !strings.Contains(sparsePage, "MIYOUSHE · 米游社") || strings.Contains(sparsePage, `class="badge-source"`) {
+		t.Fatal("platform capsule did not omit the empty source subtitle")
+	}
 }
 
 func TestMiyousheCardHeightCoversTitleMetaSummaryAndStats(t *testing.T) {
-	longTitle := "这是一段非常长的米游社攻略标题，用来验证没有封面时标题最多三行、有封面时最多两行，并且页脚永远不会被裁掉"
+	longTitle := "这是一段非常长的米游社攻略标题，用来验证没有封面时标题最多三行、有封面时最多两行，并且页脚永远不会被裁掉，再多写一些内容继续折行测试"
 	data := buildMiyousheCardData(miyousheMeta{
-		PostID: miyousheTestPostID, Title: longTitle, Author: "一个名字很长的米游社作者工作室",
+		PostID: miyousheTestPostID, Title: longTitle,
+		Author: "这是一个非常非常长的米游社作者名字用来把元信息行挤到第二行去",
 		Source: "原神 · 官方发布 · 往世乐土攻略征集活动", PublishTime: "2026.11.27",
 		Summary: strings.Repeat("摘要内容", 50), Stats: miyousheStats{Likes: 1, Bookmarks: 2, Replies: 3, Views: 4},
 	})
-	noCover := miyousheCardHeight(data, false)
-	if noCover <= 0 || noCover < 500 {
-		t.Fatalf("no-cover height = %d", noCover)
+	noCoverLayout := miyousheCardLayoutFromData(data)
+	if noCoverLayout.HasCover || !noCoverLayout.HasMeta || !noCoverLayout.HasSummary || !noCoverLayout.HasStats {
+		t.Fatalf("no-cover layout = %+v", noCoverLayout)
 	}
-	if rows := miyousheMetaRowCount(data); rows != 2 {
-		t.Fatalf("meta rows = %d, want 2", rows)
+	if noCoverLayout.TitleLines != miyousheTitleMaxLines {
+		t.Fatalf("no-cover title lines = %d, want %d", noCoverLayout.TitleLines, miyousheTitleMaxLines)
 	}
-	if titleLines := biliWrappedLines(data.Title, mysTitleFontSize, mysContentWidth, 3); titleLines != 3 {
-		t.Fatalf("no-cover title lines = %d, want 3", titleLines)
+	if noCoverLayout.SummaryLines != miyousheSummaryMaxLines {
+		t.Fatalf("summary lines = %d, want %d", noCoverLayout.SummaryLines, miyousheSummaryMaxLines)
+	}
+	noCover := noCoverLayout.Height()
+	if noCover != miyousheCardHeight(data) || noCover < 400 {
+		t.Fatalf("no-cover height = %d (helper %d)", noCover, miyousheCardHeight(data))
+	}
+	if metaHeight, ok := miyousheCardMetaRowHeight(data); !ok || metaHeight <= miyousheCardPillHeight() {
+		t.Fatalf("meta row did not wrap: height=%v ok=%v", metaHeight, ok)
 	}
 	data.HasCover = true
 	data.Cover = template.URL(liveCover(t))
-	data.CoverHeight, data.IsPortrait = mediaCoverLayout(1600, 900)
-	withCover := miyousheCardHeight(data, true)
+	withCoverLayout := miyousheCardLayoutFromData(data)
+	if withCoverLayout.TitleLines != miyousheTitleMaxLinesCover {
+		t.Fatalf("cover title lines = %d, want %d", withCoverLayout.TitleLines, miyousheTitleMaxLinesCover)
+	}
+	withCover := withCoverLayout.Height()
 	if withCover <= noCover {
 		t.Fatalf("cover height %d did not grow from %d", withCover, noCover)
 	}
-	if titleLines := biliWrappedLines(data.Title, mysTitleFontSize, mysContentWidth, 2); titleLines != 2 {
-		t.Fatalf("cover title lines = %d, want 2", titleLines)
+	data.HasSummary = false
+	if got := miyousheCardHeight(data); got >= withCover {
+		t.Fatalf("no-summary height = %d, want less than %d", got, withCover)
 	}
-	if float64(withCover-noCover) != float64(data.CoverHeight)+mysHeroMarginBottom-mysTitleLineHeight {
-		t.Fatalf("cover delta = %d, want %v", withCover-noCover, float64(data.CoverHeight)+mysHeroMarginBottom-mysTitleLineHeight)
+	data.HasStats = false
+	if got := miyousheCardHeight(data); got >= withCover {
+		t.Fatalf("no-summary/no-stats height = %d, want less than %d", got, withCover)
 	}
 }
 
@@ -666,10 +728,10 @@ func TestMiyousheCardCoverFailureBypassesCache(t *testing.T) {
 	if !first.Image {
 		t.Fatalf("first card = %+v", first)
 	}
-	if strings.Contains(renderer.html(), `<section class="mys-hero`) {
-		t.Fatalf("failed cover still rendered a hero: %s", renderer.html())
+	if strings.Contains(renderer.html(), `class="cover-wrap"`) {
+		t.Fatalf("failed cover still rendered a cover block: %s", renderer.html())
 	}
-	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v3:10001:"+miyousheTestPostID); err == nil {
+	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v4:10001:"+miyousheTestPostID); err == nil {
 		t.Fatal("cover failure card was cached")
 	}
 	second, _, _ := instance.renderMiyousheCardWithMeta(context.Background(), store, renderer, 10001, meta, "fallback")
@@ -705,7 +767,7 @@ func TestMiyousheHandlerSendsCardThenGallery(t *testing.T) {
 	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:meta:v1:10001:"+miyousheTestPostID); err != nil {
 		t.Fatalf("metadata cache key missing: %v", err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v3:10001:"+miyousheTestPostID); err != nil {
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v4:10001:"+miyousheTestPostID); err != nil {
 		t.Fatalf("card cache key missing: %v", err)
 	}
 	card := sender.next(t)
@@ -984,7 +1046,7 @@ func TestMiyousheCardLiveRender(t *testing.T) {
 				} else {
 					data.Cover = template.URL(miyousheLandscapeCover(t, test.width, test.height))
 				}
-				data.CoverHeight, data.IsPortrait = mediaCoverLayout(test.width, test.height)
+				data.IsPortrait = test.portrait
 				data.HasCover = true
 			}
 			html, err := instance.miyousheTemplate.Render(data)
@@ -995,9 +1057,9 @@ func TestMiyousheCardLiveRender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			height := miyousheCardHeight(data, test.cover)
+			height := miyousheCardHeight(data)
 			request := renderclient.Request{HTML: html, Options: renderclient.RenderOptions{
-				Width: 700, Height: height, DeviceScaleFactor: 1,
+				Width: 760, Height: height, DeviceScaleFactor: 1,
 				WaitUntil: "load", WaitSelector: "#ready",
 			}}
 			for warm := 0; warm < 2; warm++ {
@@ -1018,8 +1080,8 @@ func TestMiyousheCardLiveRender(t *testing.T) {
 			}
 			sort.Ints(samples)
 			renderMS := samples[len(samples)/2]
-			if image.Width != 700 || image.Height != height {
-				t.Fatalf("render size = %dx%d, want 700x%d", image.Width, image.Height, height)
+			if image.Width != 760 || image.Height != height {
+				t.Fatalf("render size = %dx%d, want 760x%d", image.Width, image.Height, height)
 			}
 			rawBytes, outBytes, format := writeLiveCard(t, test.name, image.Data)
 			if outBytes > pluginkit.MaxCardBytes {

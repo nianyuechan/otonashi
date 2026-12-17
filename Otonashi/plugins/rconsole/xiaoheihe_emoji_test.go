@@ -308,29 +308,32 @@ func TestXHHPostEmojiMapUsesResponseAndHTMLWithoutGalleryLeak(t *testing.T) {
 	}
 }
 
-func TestXHHCardTemplateHasWholeLineSummaryAndStatPanelBadges(t *testing.T) {
+func TestXHHCardTemplateHasWholeLineSummaryAndStatStrip(t *testing.T) {
 	template := string(xhhCardHTML)
 	for _, required := range []string{
 		"-webkit-line-clamp:4",
-		"line-height:1.65",
-		"padding:14px 16px 16px",
+		"line-height: 24px",
+		"padding: 13px 16px",
 		".xhh-emoji{display:inline-block;width:1.25em;height:1.25em;vertical-align:-0.22em;margin:0 1px",
-		`class="stat-panel stat-panel--3x1 xhh-stats"`,
-		`class="stat-badge stat-badge--comment"`,
-		"M12 3.6c5.1 0 8.8 3",
+		`class="stats-strip xhh-stats"`,
+		`class="stat-head"`,
+		`XIAOHEIHE · POST`,
+		`XIAOHEIHE · 小黑盒`,
 	} {
 		if !strings.Contains(template, required) {
 			t.Fatalf("card template lost %q", required)
 		}
 	}
-	if count := strings.Count(template, `class="stat-badge stat-badge--`); count != 3 {
-		t.Fatalf("stat badge count = %d, want 3", count)
-	}
-	if strings.Contains(template, "M21 15a2 2 0 0 1-2 2H7l-4 4V5") {
-		t.Fatal("legacy comment icon is still present")
+	if count := strings.Count(template, `class="stat-cell"`); count != 3 {
+		t.Fatalf("stat cell count = %d, want 3", count)
 	}
 	if strings.Contains(template, ".xhh-card--cover .xhh-summary") {
 		t.Fatal("cover layout still overrides the four-line summary clamp")
+	}
+	for _, unwanted := range []string{"http://", "https://", "<link", "<script"} {
+		if strings.Contains(template, unwanted) {
+			t.Fatalf("card template references external asset %q", unwanted)
+		}
 	}
 }
 
@@ -393,8 +396,8 @@ func TestXHHCardLiveRenderLongEmojiSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Width != 700 {
-		t.Fatalf("card width = %d, want 700", config.Width)
+	if config.Width != 760 {
+		t.Fatalf("card width = %d, want 760", config.Width)
 	}
 	if config.Height != xhhCardHeight(data, false) {
 		t.Fatalf("card height = %d, want estimated %d", config.Height, xhhCardHeight(data, false))

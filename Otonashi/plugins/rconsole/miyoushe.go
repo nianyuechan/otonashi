@@ -975,54 +975,47 @@ func (p *plugin) miyousheDownloadVideo(ctx context.Context, rawURL string, limit
 
 // --- Card data and geometry -------------------------------------------------
 
+// miyoushe_card geometry: miyoushe_card.html mirrors the crystal-glass layout of
+// card.html and douyin_card.html on the shared 760 px canvas. The height model
+// reuses bili_card.go's measured helpers (fixed 16:8.2 cover frame, 26 px title
+// line box, wrapping meta row, stats strip, footer and stack gaps) and adds the
+// summary block geometry declared here.
 const (
-	mysCardPadding        = 14.0
-	mysPaperPaddingX      = 22.0
-	mysPaperPaddingTop    = 20.0
-	mysPaperPaddingBottom = 20.0
-	mysPaperBorder        = 2.0
-	mysContentWidth       = 626.0
-	mysHeroDefault        = float64(mediaCardCoverDefault)
-	mysHeroMarginBottom   = 16.0
-	mysTitleFontSize      = 25.0
-	mysTitleLineHeight    = 33.0
-	mysTitleMarginBottom  = 12.0
-	mysMetaFontSize       = 12.0
-	mysMetaPillHeight     = 28.0
-	mysMetaPillPadding    = 24.0
-	mysMetaPillMaxWidth   = mediaCardPillMaxWidth
-	mysMetaGap            = 8.0
-	mysMetaMarginBottom   = 13.0
-	mysSummaryFontSize    = 13.5
-	mysSummaryLineHeight  = 22.3
-	mysSummaryMaxLines    = 4
-	mysSummaryPaddingX    = 16.0
-	mysSummaryPaddingY    = 30.0
-	mysSummaryBorder      = 2.0
-	mysStatsMarginTop     = 14.0
-	mysStatsPanelHeight   = 146.0
-	mysFooterMarginTop    = 16.0
-	mysFooterHeight       = 34.0
+	miyousheCardWidth          = pluginkit.PosterGlassWidth
+	miyousheTitleMaxLines      = 3
+	miyousheTitleMaxLinesCover = 2
+	miyousheSummaryMaxLines    = 4
+
+	miyousheMetaTextLine   = 19.0
+	miyousheMetaPillPadY   = 3.0
+	miyousheMetaPillPadX   = 11.0
+	miyousheMetaPillBorder = 1.0
+
+	miyousheSummaryBorder     = 1.0
+	miyousheSummaryPadX       = 16.0
+	miyousheSummaryPadY       = 13.0
+	miyousheSummaryFontSize   = 14.0
+	miyousheSummaryLineHeight = 22.4
 )
 
+var miyousheSummaryTextWidth = biliCardContentWidth - 2*miyousheSummaryBorder - 2*miyousheSummaryPadX
+
 type miyousheCardData struct {
-	Title       string
-	Author      string
-	Source      string
-	Media       string
-	Published   string
-	Summary     string
-	Cover       template.URL
-	CoverHeight int
-	IsPortrait  bool
-	HasCover    bool
-	Likes       string
-	Bookmarks   string
-	Replies     string
-	Views       string
-	ThemeClass  string
-	DesignCSS   template.CSS
-	BrandFooter template.HTML
+	Title      string
+	Author     string
+	Source     string
+	Media      string
+	Published  string
+	Summary    string
+	Cover      template.URL
+	IsPortrait bool
+	HasCover   bool
+	HasSummary bool
+	HasStats   bool
+	Likes      string
+	Bookmarks  string
+	Replies    string
+	Views      string
 }
 
 func buildMiyousheCardData(meta miyousheMeta) miyousheCardData {
@@ -1035,19 +1028,14 @@ func buildMiyousheCardData(meta miyousheMeta) miyousheCardData {
 		author = "米游社用户"
 	}
 	summary := cleanMiyousheText(meta.Summary)
-	if summary == "" {
-		summary = "（暂无正文摘要）"
-	}
+	hasStats := meta.Stats.Likes > 0 || meta.Stats.Bookmarks > 0 || meta.Stats.Replies > 0 || meta.Stats.Views > 0
 	return miyousheCardData{
 		Title: title, Author: author, Source: cleanMiyousheText(meta.Source),
 		Media: miyousheMediaLabel(meta), Published: meta.PublishTime, Summary: summary,
-		Cover: template.URL(meta.Cover), CoverHeight: mediaCardCoverDefault,
-		HasCover: meta.Cover != "",
-		Likes:    formatCount(meta.Stats.Likes), Bookmarks: formatCount(meta.Stats.Bookmarks),
+		Cover: template.URL(meta.Cover), HasCover: meta.Cover != "",
+		HasSummary: summary != "", HasStats: hasStats,
+		Likes: formatCount(meta.Stats.Likes), Bookmarks: formatCount(meta.Stats.Bookmarks),
 		Replies: formatCount(meta.Stats.Replies), Views: formatCount(meta.Stats.Views),
-		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
-		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 
@@ -1064,54 +1052,141 @@ func miyousheMediaLabel(meta miyousheMeta) string {
 	return "文章"
 }
 
-// miyousheCardHeight measures the exact viewport. The formulas mirror the CSS
-// below: adaptive cover, title clamp (2 lines with cover, 3 without), wrapped
-// meta pills capped at 280 px, four summary lines, the 2x2 stat panel and a
-// 34 px footer with symmetric 20 px paper padding.
-func miyousheCardHeight(data miyousheCardData, hasCover bool) int {
-	maxTitleLines := 3
-	if hasCover {
-		maxTitleLines = 2
+// miyousheCardLayout is the measured content of one Miyoushe card. MetaHeight
+// is zero when the meta row is not rendered; HasMeta distinguishes an absent row
+// from a degenerate one.
+type miyousheCardLayout struct {
+	TitleLines   int
+	HasMeta      bool
+	MetaHeight   float64
+	HasSummary   bool
+	SummaryLines int
+	HasStats     bool
+	HasCover     bool
+}
+
+// Height returns the viewport height for one Miyoushe card.
+func (layout miyousheCardLayout) Height() int {
+	height := 2 * biliCardBorder
+	if layout.HasCover {
+		height += biliCardCoverWrapHeight()
 	}
-	titleLines := biliWrappedLines(data.Title, mysTitleFontSize, mysContentWidth, maxTitleLines)
-	if titleLines <= 0 {
-		titleLines = 1
+	header := float64(layout.TitleLines) * biliTitleLineHeight
+	if layout.HasMeta {
+		header += biliHeaderBlockGap + layout.MetaHeight
 	}
-	summaryLines := biliWrappedLines(data.Summary, mysSummaryFontSize,
-		mysContentWidth-2*mysSummaryPaddingX-mysSummaryBorder, mysSummaryMaxLines)
-	if summaryLines <= 0 {
-		summaryLines = 1
+	children := 1 // header-block
+	body := header
+	if layout.HasSummary {
+		body += miyousheCardSummaryHeight(layout.SummaryLines)
+		children++
 	}
-	metaRows := miyousheMetaRowCount(data)
-	height := 2*mysCardPadding + mysPaperPaddingTop + mysPaperPaddingBottom + mysPaperBorder
-	if hasCover {
-		coverHeight := float64(data.CoverHeight)
-		if coverHeight <= 0 {
-			coverHeight = mysHeroDefault
-		}
-		height += coverHeight + mysHeroMarginBottom
+	if layout.HasStats {
+		body += biliCardStatsStripHeight()
+		children++
 	}
-	height += float64(titleLines)*mysTitleLineHeight + mysTitleMarginBottom
-	height += float64(metaRows)*mysMetaPillHeight + float64(metaRows-1)*mysMetaGap + mysMetaMarginBottom
-	height += float64(summaryLines)*mysSummaryLineHeight + mysSummaryPaddingY + mysSummaryBorder
-	height += mysStatsMarginTop + mysStatsPanelHeight
-	height += mysFooterMarginTop + mysFooterHeight
+	body += biliCardFooterHeight()
+	children++ // footer
+	body += float64(children-1) * biliCardStackGap
+	height += biliCardBodyPadTop + body + biliCardBodyPadBot
 	return int(math.Ceil(height))
 }
 
-func miyousheMetaRowCount(data miyousheCardData) int {
-	pills := []string{"作者 · " + data.Author}
-	if data.Source != "" {
-		pills = append(pills, data.Source)
+// miyousheCardTitleLines counts the wrapped title lines, clamped to the
+// template's two-line cover box or three-line no-cover box.
+func miyousheCardTitleLines(title string, hasCover bool) int {
+	maxLines := miyousheTitleMaxLines
+	if hasCover {
+		maxLines = miyousheTitleMaxLinesCover
 	}
-	if data.Media != "" {
-		pills = append(pills, data.Media)
+	normalized := strings.Join(strings.Fields(title), " ")
+	if normalized == "" {
+		return 1
 	}
-	if data.Published != "" {
-		pills = append(pills, data.Published+" 发布")
+	lines := biliWrappedLines(normalized, biliTitleFontSize, biliCardContentWidth, maxLines)
+	if lines < 1 {
+		return 1
 	}
-	widths := mediaPillWidths(pills, mysMetaFontSize, mysMetaPillPadding, mysMetaPillMaxWidth)
-	return mediaMetaRowCount(widths, mysContentWidth, mysMetaGap)
+	return lines
+}
+
+// miyousheCardSummaryLines counts the rendered summary lines clamped to four.
+func miyousheCardSummaryLines(summary string) int {
+	normalized := strings.Join(strings.Fields(summary), " ")
+	if normalized == "" {
+		return 0
+	}
+	lines := biliWrappedLines(normalized, miyousheSummaryFontSize, miyousheSummaryTextWidth, miyousheSummaryMaxLines)
+	if lines < 1 {
+		return 1
+	}
+	return lines
+}
+
+func miyousheCardSummaryHeight(lines int) float64 {
+	if lines < 0 {
+		lines = 0
+	}
+	return 2*miyousheSummaryBorder + 2*miyousheSummaryPadY + float64(lines)*miyousheSummaryLineHeight
+}
+
+func miyousheCardPillHeight() float64 {
+	return 2*miyousheMetaPillBorder + 2*miyousheMetaPillPadY + miyousheMetaTextLine
+}
+
+func miyousheCardPillWidth(author string) float64 {
+	return biliCardMetaTextWidth(author, biliMetaFontSize, 0) + 2*miyousheMetaPillPadX + 2*miyousheMetaPillBorder
+}
+
+// miyousheCardMetaRowHeight simulates the flex-wrap meta row: the blue author
+// pill, the optional published date and the optional source label joined by
+// middle dots.
+func miyousheCardMetaRowHeight(data miyousheCardData) (float64, bool) {
+	items := make([]biliCardMetaItem, 0, 5)
+	author := strings.TrimSpace(data.Author)
+	published := strings.TrimSpace(data.Published)
+	source := strings.TrimSpace(data.Source)
+	if author != "" {
+		items = append(items, biliCardMetaItem{width: miyousheCardPillWidth(author), height: miyousheCardPillHeight()})
+	}
+	if published != "" {
+		if author != "" {
+			items = append(items, biliCardMetaItem{width: biliMetaSepWidth, height: miyousheMetaTextLine})
+		}
+		items = append(items, biliCardMetaItem{width: biliCardMetaTextWidth(published+" 发布", biliMetaFontSize, 0.01), height: miyousheMetaTextLine})
+	}
+	if source != "" {
+		if author != "" || published != "" {
+			items = append(items, biliCardMetaItem{width: biliMetaSepWidth, height: miyousheMetaTextLine})
+		}
+		items = append(items, biliCardMetaItem{width: biliCardMetaTextWidth(source, biliMetaFontSize, 0.01), height: miyousheMetaTextLine})
+	}
+	return biliMetaRowHeight(items)
+}
+
+func miyousheCardLayoutFromData(data miyousheCardData) miyousheCardLayout {
+	layout := miyousheCardLayout{
+		TitleLines: miyousheCardTitleLines(data.Title, data.HasCover),
+		HasSummary: data.HasSummary,
+		HasStats:   data.HasStats,
+		HasCover:   data.HasCover,
+	}
+	if layout.HasSummary {
+		layout.SummaryLines = miyousheCardSummaryLines(data.Summary)
+	}
+	if metaHeight, ok := miyousheCardMetaRowHeight(data); ok {
+		layout.HasMeta = true
+		layout.MetaHeight = metaHeight
+	}
+	return layout
+}
+
+// miyousheCardHeight measures the crystal-glass Miyoushe card viewport. The
+// border, fixed-ratio cover, clamped title, wrapping meta row, optional summary
+// block, optional stats strip, footer and every flex gap are part of the sum so
+// the screenshot contains the whole card with no spare strip.
+func miyousheCardHeight(data miyousheCardData) int {
+	return miyousheCardLayoutFromData(data).Height()
 }
 
 func (p *plugin) miyousheCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
@@ -1122,14 +1197,10 @@ func (p *plugin) miyousheCardRenderer(renderer sdk.Renderer, height int) (*plugi
 		return nil, errors.New("rconsole: Miyoushe card template is unavailable")
 	}
 	if height <= 0 {
-		height = int(math.Ceil(2*mysCardPadding + mysPaperPaddingTop + mysPaperPaddingBottom + mysPaperBorder +
-			float64(3)*mysTitleLineHeight + mysTitleMarginBottom +
-			2*mysMetaPillHeight + mysMetaGap + mysMetaMarginBottom +
-			float64(mysSummaryMaxLines)*mysSummaryLineHeight + mysSummaryPaddingY + mysSummaryBorder +
-			mysStatsMarginTop + mysStatsPanelHeight + mysFooterMarginTop + mysFooterHeight))
+		height = miyousheCardHeight(miyousheCardData{})
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.miyousheTemplate, pluginkit.CardOptions{
-		Width: pluginkit.DefaultCardWidth, Height: height,
+		Width: miyousheCardWidth, Height: height,
 		Timeout: 12 * time.Second, WaitUntil: "load", WaitSelector: "#ready",
 	})
 }
@@ -1145,7 +1216,7 @@ func (p *plugin) renderMiyousheCardWithMeta(ctx context.Context, store sdk.KVSto
 	}
 	data := buildMiyousheCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:miyoushe:card:v3:%d:%s", account, meta.PostID)
+	cacheKey := fmt.Sprintf("rconsole:miyoushe:card:v4:%d:%s", account, meta.PostID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
@@ -1163,10 +1234,10 @@ func (p *plugin) renderMiyousheCardWithMeta(ctx context.Context, store sdk.KVSto
 				p.logger.Warn("rconsole Miyoushe cover failed", "account", account, "post", meta.PostID, "error", coverErr)
 			} else {
 				data.Cover = template.URL(uri)
-				data.CoverHeight, data.IsPortrait = mediaCoverLayout(imgW, imgH)
+				data.IsPortrait = imgH > imgW
 			}
 		}
-		card, cardErr := p.miyousheCardRenderer(renderer, miyousheCardHeight(data, hasCover))
+		card, cardErr := p.miyousheCardRenderer(renderer, miyousheCardHeight(data))
 		if cardErr != nil {
 			return nil, cardErr
 		}

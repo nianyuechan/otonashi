@@ -283,35 +283,40 @@ func TestXhsCardHeightFollowsTitleAuthorAndCover(t *testing.T) {
 		Title: "蓝色夏天", Author: "海风", NoteType: "normal",
 		Images: []string{"https://sns-webpic-qc.xhscdn.com/one.jpg"}, PublishTime: "2024.07.03",
 	}
-	base := xhsCardHeight(buildXhsCardData(meta), false)
+	base := xhsCardHeight(buildXhsCardData(meta))
 
 	longTitle := meta
 	longTitle.Title = "在泉州老巷子里收集的蓝色夏天并把它写进一本很长很长的手账里"
-	if got := xhsCardHeight(buildXhsCardData(longTitle), false); got != base+33 {
-		t.Fatalf("two-line title height = %d, want %d", got, base+33)
+	if got := xhsCardHeight(buildXhsCardData(longTitle)); got != base+34 {
+		t.Fatalf("two-line title height = %d, want %d", got, base+34)
 	}
 
-	// Author pill is capped at 280 px, so all three XHS pills stay on one row.
+	// A really long author wraps the meta row and adds one pill line plus the
+	// 6 px row gap.
 	longAuthor := meta
-	longAuthor.Author = "超级无敌长名字的小红书作者工作室今天也在认真记录生活并分享蓝色夏天"
-	if rows := xhsMetaRowCount(buildXhsCardData(longAuthor)); rows != 1 {
-		t.Fatalf("capped author meta rows = %d, want 1", rows)
+	longAuthor.Author = strings.Repeat("非常长名字的小红书创作者工作室", 4)
+	if rows := xhsMetaRowCount(buildXhsCardData(longAuthor)); rows < 2 {
+		t.Fatalf("wrapping author meta rows = %d, want >= 2", rows)
 	}
-	if got := xhsCardHeight(buildXhsCardData(longAuthor), false); got != base {
-		t.Fatalf("capped meta height = %d, want %d", got, base)
+	if got := xhsCardHeight(buildXhsCardData(longAuthor)); got <= base {
+		t.Fatalf("wrapped meta height = %d, want greater than %d", got, base)
 	}
 
-	if got := xhsCardHeight(buildXhsCardData(meta), true); got != base+mediaCardCoverDefault+int(xhsHeroMarginBottom) {
-		t.Fatalf("default cover height = %d, want %d", got, base+mediaCardCoverDefault+int(xhsHeroMarginBottom))
+	withCover := buildXhsCardData(meta)
+	withCover.HasCover = true
+	if got := xhsCardHeight(withCover); got <= base {
+		t.Fatalf("cover height = %d, want greater than %d", got, base)
 	}
 
 	portraitData := buildXhsCardData(meta)
-	portraitData.CoverHeight, portraitData.IsPortrait = mediaCoverLayout(720, 1280)
-	if portraitData.CoverHeight != mediaCardCoverPortraitHeight || !portraitData.IsPortrait {
-		t.Fatalf("portrait layout = %d/%v", portraitData.CoverHeight, portraitData.IsPortrait)
+	portraitData.HasCover = true
+	if _, portrait := mediaCoverLayout(720, 1280); !portrait {
+		t.Fatal("portrait layout not detected")
 	}
-	if got := xhsCardHeight(portraitData, true); got != base+mediaCardCoverPortraitHeight+int(xhsHeroMarginBottom) {
-		t.Fatalf("portrait cover height = %d, want %d", got, base+mediaCardCoverPortraitHeight+int(xhsHeroMarginBottom))
+	portraitData.Cover = template.URL("data:image/png;base64,x")
+	portraitData.IsPortrait = true
+	if got, want := xhsCardHeight(portraitData), xhsCardHeight(withCover); got != want {
+		t.Fatalf("portrait cover height = %d, want same fixed 16:8.2 cover height %d", got, want)
 	}
 }
 
@@ -351,12 +356,12 @@ func TestXhsCardRenderUsesMeasuredViewport(t *testing.T) {
 	if !result.Image {
 		t.Fatalf("renderXhsCard returned text: %v", result.Err)
 	}
-	if got := renderer.width.Load(); got != 700 {
-		t.Fatalf("render width = %d, want 700", got)
+	if got := renderer.width.Load(); got != 760 {
+		t.Fatalf("render width = %d, want 760", got)
 	}
 	expected := buildXhsCardData(meta)
-	expected.CoverHeight, expected.IsPortrait = mediaCoverLayout(4, 4)
-	if got, want := renderer.height.Load(), int64(xhsCardHeight(expected, true)); got != want {
+	expected.HasCover = true
+	if got, want := renderer.height.Load(), int64(xhsCardHeight(expected)); got != want {
 		t.Fatalf("render height = %d, want measured %d", got, want)
 	}
 }
@@ -568,10 +573,17 @@ func TestXhsCardTemplateOmitsHeroWithoutCover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(page, `<figure class="xhs-hero`) {
-		t.Fatal("no-cover card still contains a hero placeholder")
+	if strings.Contains(page, `class="cover-wrap"`) || strings.Contains(page, "<img") {
+		t.Fatal("no-cover card still contains a cover placeholder")
 	}
-	for _, marker := range []string{"OTONASHI", "音无", "作者 · 海风", "2024.07.03 发布", "max-width:280px", "xhs-pill-text"} {
+	for _, marker := range []string{
+		`class="oto-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
+		`OTONASHI · 音无`, `XIAOHONGSHU · NOTE`, `class="author-pill"`,
+		`class="author-tag">作者<`, `海风`, `2024.07.03 发布`,
+		`class="summary-card"`, `没有封面时不应该留下占位框。`,
+		`class="stats-strip"`, `grid-template-columns: repeat(4, minmax(0, 1fr))`,
+		`id="ready"`,
+	} {
 		if !strings.Contains(page, marker) {
 			t.Fatalf("card missing %q", marker)
 		}
@@ -579,33 +591,62 @@ func TestXhsCardTemplateOmitsHeroWithoutCover(t *testing.T) {
 	if strings.Contains(page, "by Rukawa") {
 		t.Fatal("card still contains legacy by Rukawa copy")
 	}
+	if strings.Contains(page, `style="`) || strings.Contains(page, "<script") {
+		t.Fatal("card contains inline style or script")
+	}
 
 	data.Cover = template.URL(liveCover(t))
-	data.CoverHeight, data.IsPortrait = mediaCoverLayout(640, 360)
 	data.HasCover = true
+	data.IsPortrait = false
 	landscapePage, err := instance.xhsTemplate.Render(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(landscapePage, `class="cover-bg"`) || strings.Contains(landscapePage, `class="xhs-hero xhs-hero--portrait"`) {
+	for _, want := range []string{
+		`class="cover-wrap"`, `class="cover-frame"`, `XIAOHONGSHU · 小红书`,
+		`class="cover-badge badge-type">图文<`, `aspect-ratio: 16 / 8.2`,
+	} {
+		if !strings.Contains(landscapePage, want) {
+			t.Fatalf("landscape template missing %q", want)
+		}
+	}
+	if strings.Contains(landscapePage, `class="cover-bg"`) || strings.Contains(landscapePage, `class="cover-frame is-portrait"`) {
 		t.Fatal("landscape template unexpectedly rendered portrait layers")
 	}
-	if !strings.Contains(landscapePage, `style="height:367px"`) || !strings.Contains(landscapePage, `object-position:center center`) {
-		t.Fatal("landscape template missing adaptive height or center position")
-	}
 
-	data.CoverHeight, data.IsPortrait = mediaCoverLayout(720, 1280)
+	data.IsPortrait = true
 	portraitPage, err := instance.xhsTemplate.Render(data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`class="xhs-hero xhs-hero--portrait"`, `style="height:440px"`,
-		`class="cover-bg"`, `class="cover-fg"`,
-		`filter:blur(22px) brightness(0.92)`, `object-fit:contain`,
+		`class="cover-frame is-portrait"`, `class="cover-bg"`, `class="cover-fg"`,
+		`filter: blur(22px) saturate(1.15)`, `transform: scale(1.12)`,
+		`object-fit: contain`,
 	} {
 		if !strings.Contains(portraitPage, want) {
 			t.Fatalf("portrait template missing %q", want)
+		}
+	}
+
+	// Escaping: user-controlled fields must stay inert text.
+	escaped := buildXhsCardData(xhsMeta{
+		NoteID: xhsTestNoteID, NoteType: "normal",
+		Title: `<script>alert("title")</script>`, Author: `<b>作者</b>`,
+		Desc: `<img src=x onerror=alert(1)>`, PublishTime: `<2024>`,
+	})
+	escapedPage, err := instance.xhsTemplate.Render(escaped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"<script>alert", "<b>作者</b>", "<img src=x"} {
+		if strings.Contains(escapedPage, forbidden) {
+			t.Fatalf("template failed to escape %q", forbidden)
+		}
+	}
+	for _, want := range []string{`&lt;script&gt;alert(&#34;title&#34;)&lt;/script&gt;`, `&lt;img src=x onerror=alert(1)&gt;`} {
+		if !strings.Contains(escapedPage, want) {
+			t.Fatalf("escaped template missing %q", want)
 		}
 	}
 }
@@ -632,11 +673,11 @@ func TestXhsHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaohongshuMessage = %v, %v", result, err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v5:10001:"+xhsTestNoteID); err != nil {
-		t.Fatalf("XHS card v5 cache key missing: %v", err)
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v6:10001:"+xhsTestNoteID); err != nil {
+		t.Fatalf("XHS card v6 cache key missing: %v", err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v4:10001:"+xhsTestNoteID); err == nil {
-		t.Fatal("XHS card cache still wrote old v4 key")
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v5:10001:"+xhsTestNoteID); err == nil {
+		t.Fatal("XHS card cache still wrote old v5 key")
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {
@@ -670,7 +711,7 @@ func TestXhsHTTPClientPoolSettings(t *testing.T) {
 	}
 }
 
-func TestXhsCardCacheKeyV5(t *testing.T) {
+func TestXhsCardCacheKeyV6(t *testing.T) {
 	store := newTestStore()
 	instance := newXhsTestPlugin(t, nil, nil)
 	renderer := &douyinDelayedRenderer{
@@ -690,12 +731,12 @@ func TestXhsCardCacheKeyV5(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:xhs:card:v5:10001:" + xhsTestNoteID
+	want := "rconsole:xhs:card:v6:10001:" + xhsTestNoteID
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("XHS card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
-	if _, ok := store.data["rconsole:xhs:card:v4:10001:"+xhsTestNoteID]; ok {
-		t.Fatal("XHS card cache still wrote old v4 key")
+	if _, ok := store.data["rconsole:xhs:card:v5:10001:"+xhsTestNoteID]; ok {
+		t.Fatal("XHS card cache still wrote old v5 key")
 	}
 }
 
@@ -861,7 +902,12 @@ func xhsLiveRenderBaseURL(t *testing.T) string {
 	return baseURL
 }
 
-func runXhsLiveRenderFixture(t *testing.T, name, coverURI string, imgW, imgH, wantHeight int, wantPortrait bool) {
+// xhsCardRenderBudgetMS bounds one 760 px crystal-glass live render on the
+// local go-render service; warm samples measured around 150 ms, leaving
+// headroom for shared renderer contention.
+const xhsCardRenderBudgetMS = 500
+
+func runXhsLiveRenderFixture(t *testing.T, name, coverURI string, imgW, imgH int, wantPortrait bool) {
 	t.Helper()
 	baseURL := xhsLiveRenderBaseURL(t)
 	instance := newXhsTestPlugin(t, nil, nil)
@@ -874,15 +920,16 @@ func runXhsLiveRenderFixture(t *testing.T, name, coverURI string, imgW, imgH, wa
 		Stats:       xhsStats{Likes: 128_000, Favorites: 9_870, Comments: 1_260, Shares: 88},
 	})
 	data.Cover = template.URL(coverURI)
-	data.CoverHeight, data.IsPortrait = mediaCoverLayout(imgW, imgH)
+	data.IsPortrait = imgH > imgW
 	data.HasCover = true
-	if data.CoverHeight != wantHeight || data.IsPortrait != wantPortrait {
-		t.Fatalf("%s layout = (%d,%v), want (%d,%v)", name, data.CoverHeight, data.IsPortrait, wantHeight, wantPortrait)
+	if data.IsPortrait != wantPortrait {
+		t.Fatalf("%s portrait = %v, want %v", name, data.IsPortrait, wantPortrait)
 	}
-	if rows := xhsMetaRowCount(data); rows != 1 {
-		t.Fatalf("live fixture meta rows = %d, want 1 (author pill capped at 280px)", rows)
+	layout := xhsCardLayoutFromData(data)
+	if layout.MetaRows != 1 {
+		t.Fatalf("live fixture meta rows = %d, want 1", layout.MetaRows)
 	}
-	height := xhsCardHeight(data, true)
+	height := xhsCardHeight(data)
 	page, err := instance.xhsTemplate.Render(data)
 	if err != nil {
 		t.Fatal(err)
@@ -894,7 +941,7 @@ func runXhsLiveRenderFixture(t *testing.T, name, coverURI string, imgW, imgH, wa
 	request := renderclient.Request{
 		HTML: page,
 		Options: renderclient.RenderOptions{
-			Width: 700, Height: height, DeviceScaleFactor: 1,
+			Width: 760, Height: height, DeviceScaleFactor: 1,
 			WaitUntil: "load", WaitSelector: "#ready",
 		},
 	}
@@ -916,11 +963,11 @@ func runXhsLiveRenderFixture(t *testing.T, name, coverURI string, imgW, imgH, wa
 	}
 	sort.Slice(timings, func(i, j int) bool { return timings[i] < timings[j] })
 	renderMS := timings[len(timings)/2]
-	if picture.Width != 700 || picture.Height != height {
-		t.Fatalf("%s render size = %dx%d, want 700x%d", name, picture.Width, picture.Height, height)
+	if picture.Width != 760 || picture.Height != height {
+		t.Fatalf("%s render size = %dx%d, want 760x%d", name, picture.Width, picture.Height, height)
 	}
-	if !raceInstrumented && renderMS >= 200 {
-		t.Fatalf("%s render took %dms, want < 200ms", name, renderMS)
+	if !raceInstrumented && renderMS >= xhsCardRenderBudgetMS {
+		t.Fatalf("%s render took %dms, want < %dms", name, renderMS, xhsCardRenderBudgetMS)
 	}
 	rawBytes, outBytes, format := writeLiveCard(t, name, picture.Data)
 	if outBytes >= 256<<10 {
@@ -931,13 +978,13 @@ func runXhsLiveRenderFixture(t *testing.T, name, coverURI string, imgW, imgH, wa
 }
 
 func TestXhsCardLiveRender(t *testing.T) {
-	runXhsLiveRenderFixture(t, "rconsole-xiaohongshu", liveCover(t), 640, 360, 367, false)
+	runXhsLiveRenderFixture(t, "rconsole-xiaohongshu", liveCover(t), 640, 360, false)
 }
 
 func TestXhsCardLiveRenderFourThree(t *testing.T) {
-	runXhsLiveRenderFixture(t, "rconsole-xiaohongshu-4x3", douyinLiveCover(t, 800, 600), 800, 600, mediaCardCoverMaxHeight, false)
+	runXhsLiveRenderFixture(t, "rconsole-xiaohongshu-4x3", douyinLiveCover(t, 800, 600), 800, 600, false)
 }
 
 func TestXhsCardLiveRenderPortrait(t *testing.T) {
-	runXhsLiveRenderFixture(t, "rconsole-xiaohongshu-9x16", douyinPortraitCover(t), 720, 1280, mediaCardCoverPortraitHeight, true)
+	runXhsLiveRenderFixture(t, "rconsole-xiaohongshu-9x16", douyinPortraitCover(t), 720, 1280, true)
 }

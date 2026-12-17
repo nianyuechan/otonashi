@@ -51,6 +51,7 @@ type neteaseCardTrack struct {
 	Name     string
 	Subtitle string
 	Duration string
+	Cover    template.URL
 }
 
 func (p *plugin) handleNeteasePick(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
@@ -364,6 +365,11 @@ func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, rende
 	}
 	coverFailed := false
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
+		coverClient := p.http
+		if p.netease != nil {
+			coverClient = p.netease.cloneWithMediaRedirects()
+		}
+		firstCoverRequested := data.Cover != ""
 		if data.Cover != "" {
 			safe, safeErr := parseNeteaseMediaURL(string(data.Cover))
 			if safeErr != nil {
@@ -371,10 +377,6 @@ func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, rende
 				data.Cover = ""
 			} else {
 				coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
-				coverClient := p.http
-				if p.netease != nil {
-					coverClient = p.netease.cloneWithMediaRedirects()
-				}
 				uri, coverErr := pluginkit.CoverDataURI(coverCtx, coverClient, safe.String(), 320)
 				coverCancel()
 				if coverErr != nil {
@@ -385,6 +387,28 @@ func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, rende
 					data.Cover = template.URL(uri)
 				}
 			}
+		}
+		for index := range data.Songs {
+			if index == 0 && firstCoverRequested {
+				data.Songs[index].Cover = data.Cover
+				continue
+			}
+			if index >= len(tracks) {
+				continue
+			}
+			safe, safeErr := parseNeteaseMediaURL(tracks[index].CoverURL)
+			if safeErr != nil {
+				continue
+			}
+			songCtx, songCancel := context.WithTimeout(loadCtx, coverTimeout)
+			uri, coverErr := pluginkit.CoverDataURI(songCtx, coverClient, safe.String(), 96)
+			songCancel()
+			if coverErr != nil {
+				coverFailed = true
+				p.logger.Warn("rconsole netease song cover failed", "account", account, "index", index, "error", coverErr)
+				continue
+			}
+			data.Songs[index].Cover = template.URL(uri)
 		}
 		card, cardErr := p.neteaseCardRenderer(renderer, neteaseCardHeight(len(data.Songs)))
 		if cardErr != nil {
@@ -418,7 +442,7 @@ func (p *plugin) neteaseCardRenderer(renderer sdk.Renderer, height int) (*plugin
 		height = neteaseMaxCardHeight
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.neteaseTemplate, pluginkit.CardOptions{
-		Width: pluginkit.DefaultCardWidth, Height: height, DeviceScaleFactor: 2,
+		Width: pluginkit.PosterGlassWidth, Height: height, DeviceScaleFactor: 2,
 		Timeout: 12 * time.Second, WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready",
 		OmitBackground: true,
 	})
@@ -467,13 +491,7 @@ func buildNeteaseCardData(query string, tracks []neteaseTrack) neteaseCardData {
 }
 
 func neteaseCardHeight(count int) int {
-	if count < 1 {
-		count = 1
-	}
-	if count > neteaseMaxCandidates {
-		count = neteaseMaxCandidates
-	}
-	return neteaseCardBase + count*neteaseTrackHeight
+	return neteaseCardLayoutHeight(count)
 }
 
 func neteaseFallback(query string, tracks []neteaseTrack) string {
@@ -520,7 +538,7 @@ func neteaseSearchCacheKey(account int64, query string) string {
 }
 
 func neteaseCardCacheKey(account int64, query string) string {
-	return fmt.Sprintf("rconsole:netease:card:v5:%d:%s", account, neteaseQueryHash(query))
+	return fmt.Sprintf("rconsole:netease:card:v6:%d:%s", account, neteaseQueryHash(query))
 }
 
 func neteaseSelectionKey(account int64, scope string) string {

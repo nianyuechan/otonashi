@@ -322,7 +322,7 @@ func TestNeteaseSubtitleFiltersEmptyFields(t *testing.T) {
 	}
 }
 
-func TestNeteaseCardHeaderRendersQueryAndVinyl(t *testing.T) {
+func TestNeteaseCardHeaderRendersQueryAndCount(t *testing.T) {
 	data := buildNeteaseCardData("枯萎的花", []neteaseTrack{
 		{Name: "枯萎的花", Artists: "\u3164", Album: "枯萎的花", Duration: "04:30"},
 		{Name: "另一首", Artists: "歌手", Album: "专辑", Duration: "03:20"},
@@ -336,19 +336,19 @@ func TestNeteaseCardHeaderRendersQueryAndVinyl(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`class="nt-badge"`,
-		`class="nt-vinyl"`,
-		`class="nt-art"`,
+		`class="nt-pill nt-pill--brand"`,
+		`NETEASE · 网易云点歌`,
+		`class="nt-pill nt-pill--count"`,
+		`共 2 首`,
 		`<h1 class="nt-title" title="枯萎的花">「枯萎的花」</h1>`,
-		`class="nt-status"`,
-		`已匹配以下候选曲目`,
+		`class="nt-hint"`,
 		`发送 #听1 ~ #听2`,
 	} {
 		if !strings.Contains(markup, want) {
 			t.Fatalf("header markup missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"今晚，听点什么", "关键词 ·", `class="pill pill--accent nt-query"`} {
+	for _, unwanted := range []string{"今晚，听点什么", "关键词 ·", `class="pill pill--accent nt-query"`, `class="nt-vinyl"`} {
 		if strings.Contains(markup, unwanted) {
 			t.Fatalf("header markup still contains %q", unwanted)
 		}
@@ -380,10 +380,11 @@ func TestNeteaseCardUsesOnlyFirstCandidateCover(t *testing.T) {
 	}
 }
 
-func TestNeteaseCardUsesDarkCoverBackdropAndNewFooter(t *testing.T) {
+func TestNeteaseCardUsesGlassBackdropAndFooter(t *testing.T) {
 	data := buildNeteaseCardData("天之弱", neteaseCardFixtureTracks())
+	data.Songs[0].Cover = template.URL("data:image/png;base64,QUFBQQ==")
 	data.Cover = template.URL("data:image/png;base64,AAAA")
-	parsed, err := sdk.ParseHTMLTemplate("rconsole.netease.dark.test", string(neteaseCardHTML))
+	parsed, err := sdk.ParseHTMLTemplate("rconsole.netease.glass.test", string(neteaseCardHTML))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,45 +394,52 @@ func TestNeteaseCardUsesDarkCoverBackdropAndNewFooter(t *testing.T) {
 	}
 	for _, want := range []string{
 		`id="ready"`,
-		`width:700px`,
-		`background:transparent`,
-		`border-radius:24px`,
-		`class="backdrop"`,
-		`filter:blur(30px) saturate(1.25) brightness(.72)`,
-		`linear-gradient(180deg,rgba(7,9,25,.18) 0%,rgba(9,12,32,.66) 52%,rgba(8,10,28,.92) 100%)`,
-		`linear-gradient(145deg,#090B1D`,
-		`width:120px;height:120px`,
-		`width:96px;height:96px`,
-		`class="nt-eq"`,
-		`<strong>8</strong><span>首候选</span>`,
+		`width: 760px`,
+		`border-radius: 28px`,
+		`class="oto-glass-wash"`,
+		`class="oto-motif"`,
+		`opacity: 0.085`,
+		`class="nt-backdrop"`,
+		`class="nt-pill nt-pill--brand"`,
+		`class="nt-pill nt-pill--count"`,
+		`共 8 首`,
 		`发送 #听1 ~ #听8`,
-		`background:rgba(16,20,44,.26)`,
-		`border:1px solid rgba(211,169,255,.24)`,
-		`color:#F2C9E8`,
-		`color:#D8CBFF`,
-		`margin-top:14px`,
+		`class="nt-index"`,
+		`class="nt-cover"`,
+		`class="nt-duration"`,
 		`OTONASHI · 音无`,
+		`NETEASE · MUSIC`,
 	} {
 		if !strings.Contains(markup, want) {
-			t.Fatalf("dark card markup missing %q", want)
+			t.Fatalf("glass card markup missing %q", want)
 		}
 	}
-	if count := strings.Count(markup, string(data.Cover)); count != 2 {
-		t.Fatalf("first cover occurs %d times, want backdrop and header artwork", count)
+	if !strings.Contains(markup, `data:image/png;base64,AAAA`) {
+		t.Fatal("backdrop data URI missing")
 	}
-	for _, unwanted := range []string{"by Rukawa", `background:rgba(255,255,255,.57)`} {
+	if !strings.Contains(markup, `data:image/png;base64,QUFBQQ==`) {
+		t.Fatal("per-song album cover missing")
+	}
+	if count := strings.Count(markup, `data:image/png;base64,AAAA`); count != 1 {
+		t.Fatalf("backdrop occurs %d times, want 1", count)
+	}
+	for _, unwanted := range []string{"by Rukawa", `linear-gradient(145deg,#090B1D`, `class="nt-vinyl"`, `class="nt-badge"`} {
 		if strings.Contains(markup, unwanted) {
-			t.Fatalf("dark card markup still contains %q", unwanted)
+			t.Fatalf("glass card markup still contains %q", unwanted)
 		}
 	}
 
 	data.Cover = ""
-	withoutCover, err := parsed.Render(data)
+	data.Songs[0].Cover = ""
+	withoutBackdrop, err := parsed.Render(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(withoutCover, `class="backdrop"`) || !strings.Contains(withoutCover, `linear-gradient(145deg,#090B1D`) {
-		t.Fatal("no-cover card must keep the deep-space gradient without an empty backdrop image")
+	if strings.Contains(withoutBackdrop, `class="nt-backdrop"`) {
+		t.Fatal("no-backdrop card must not render an empty backdrop image")
+	}
+	if !strings.Contains(withoutBackdrop, `class="nt-cover"`) || !strings.Contains(withoutBackdrop, `<svg viewBox="0 0 24 24"`) {
+		t.Fatal("coverless song row lost its music-note placeholder")
 	}
 }
 
@@ -447,7 +455,7 @@ func TestNeteaseCardRendererUsesTransparentHighDensityStableViewport(t *testing.
 		t.Fatalf("card render returned text: %#v", result)
 	}
 	options := renderer.request.Options
-	if options.Width != 700 || options.Height != neteaseCardHeight(len(data.Songs)) {
+	if options.Width != 760 || options.Height != neteaseCardHeight(len(data.Songs)) {
 		t.Fatalf("viewport = %dx%d", options.Width, options.Height)
 	}
 	if options.DeviceScaleFactor != 2 || options.WaitUntil != sdk.WaitDocumentStable ||
@@ -496,7 +504,7 @@ func TestNeteasePickWithoutCoverUsesBackgroundAndCacheSeparatesIt(t *testing.T) 
 			searches.Load(), backgroundCalls.Load(), renderer.calls.Load())
 	}
 	html := renderer.html()
-	if !strings.Contains(html, `class="backdrop"`) || strings.Count(html, backgrounds[1]) != 1 {
+	if !strings.Contains(html, `class="nt-backdrop"`) || strings.Count(html, backgrounds[1]) != 1 {
 		t.Fatalf("latest background was not rendered as backdrop only: %s", html)
 	}
 	if strings.Contains(html, backgrounds[0]) {
@@ -583,7 +591,7 @@ func TestNeteaseBackgroundCardCacheIsolatesGroupVisibility(t *testing.T) {
 	defer store.mu.Unlock()
 	cardEntries := 0
 	for key := range store.data {
-		if strings.HasPrefix(key, "rconsole:netease:card:v5:10001:") {
+		if strings.HasPrefix(key, "rconsole:netease:card:v6:10001:") {
 			cardEntries++
 		}
 	}
@@ -601,7 +609,7 @@ func TestLiveGoRenderRendererForwardsNeteaseCardOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 		for key, want := range map[string]any{
-			"width": float64(700), "height": float64(neteaseCardHeight(8)),
+			"width": float64(760), "height": float64(neteaseCardHeight(8)),
 			"device_scale_factor": float64(2), "wait_until": sdk.WaitDocumentStable,
 			"wait_selector": "#ready", "omit_background": true,
 			"timeout_ms": float64(12000),
@@ -616,7 +624,7 @@ func TestLiveGoRenderRendererForwardsNeteaseCardOptions(t *testing.T) {
 	_, err := renderer.Render(context.Background(), sdk.RenderRequest{
 		HTML: "<html></html>",
 		Options: sdk.RenderOptions{
-			Width: 700, Height: neteaseCardHeight(8), DeviceScaleFactor: 2,
+			Width: 760, Height: neteaseCardHeight(8), DeviceScaleFactor: 2,
 			WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready", OmitBackground: true,
 			Timeout: 12 * time.Second,
 		},
@@ -799,8 +807,8 @@ func TestNeteaseCacheKeysUseExpectedVersions(t *testing.T) {
 	if got := neteaseSearchCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:search:v2:") {
 		t.Fatalf("search cache key = %q, want v2 prefix", got)
 	}
-	if got := neteaseCardCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:card:v5:") {
-		t.Fatalf("card cache key = %q, want v5 prefix", got)
+	if got := neteaseCardCacheKey(10001, "晴天"); !strings.HasPrefix(got, "rconsole:netease:card:v6:") {
+		t.Fatalf("card cache key = %q, want v6 prefix", got)
 	}
 }
 
@@ -1361,8 +1369,8 @@ func TestNeteaseCardLiveRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Width != 1400 || config.Height != height*2 {
-		t.Fatalf("card dimensions = %dx%d, want 1400x%d at DPR2", config.Width, config.Height, height*2)
+	if config.Width != 1520 || config.Height != height*2 {
+		t.Fatalf("card dimensions = %dx%d, want 1520x%d at DPR2", config.Width, config.Height, height*2)
 	}
 	directory := filepath.Join(os.TempDir(), "otonashi-card-render-check")
 	if err := os.MkdirAll(directory, 0o755); err != nil {

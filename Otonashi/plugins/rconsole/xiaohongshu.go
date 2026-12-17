@@ -2000,60 +2000,44 @@ func xhsFallback(meta xhsMeta) string {
 		meta.Desc, meta.URL)
 }
 
-// The following geometry constants are duplicated from xiaohongshu_card.html
-// deliberately: the viewport height must be derived from the same numbers the
-// CSS uses, otherwise the footer is clipped on long titles or wrapped pills.
+// xiaohongshu_card.html mirrors card.html's crystal-glass layout on the shared
+// 760 px canvas: a fixed 16:8.2 cover frame, a three-line clamped title, a
+// wrapping author/published meta row, an optional four-line frosted summary
+// block, a single-row four-column stats strip and an unframed footer. The
+// geometry constants below and the helpers in bili_card.go are the single
+// source for the viewport height handed to go-render.
 const (
-	xhsCardWidth          = pluginkit.DefaultCardWidth
-	xhsCardPadding        = 14.0
-	xhsPaperPaddingX      = 22.0
-	xhsPaperPaddingTop    = 20.0
-	xhsPaperPaddingBottom = 20.0
-	xhsPaperBorder        = 2.0
-	xhsContentWidth       = 626.0
-	xhsHeroHeight         = float64(mediaCardCoverDefault)
-	xhsHeroMarginBottom   = 16.0
-	xhsTitleFontSize      = 25.0
-	xhsTitleLineHeight    = 33.0
-	xhsTitleMaxLines      = 2
-	xhsTitleMarginBottom  = 12.0
-	xhsMetaFontSize       = 11.5
-	xhsMetaPillHeight     = 28.0
-	xhsMetaPillPadding    = 24.0
-	xhsMetaPillMaxWidth   = mediaCardPillMaxWidth
-	xhsMetaGap            = 8.0
-	xhsMetaMarginBottom   = 13.0
-	xhsSummaryFontSize    = 13.5
-	xhsSummaryLineHeight  = 22.3
-	xhsSummaryMaxLines    = 4
-	xhsSummaryPaddingX    = 16.0
-	xhsSummaryPaddingY    = 30.0
-	xhsSummaryBorder      = 2.0
-	xhsStatsMarginTop     = 14.0
-	xhsStatsPanelHeight   = 146.0
-	xhsFooterMarginTop    = 16.0
-	xhsFooterHeight       = 34.0
+	xhsCardWidth         = pluginkit.PosterGlassWidth // 760
+	xhsTitleMaxLines     = 3
+	xhsMetaTextLine      = 17.0
+	xhsMetaTagText       = "作者"
+	xhsSummaryMaxLines   = 4
+	xhsSummaryFontSize   = 14.0
+	xhsSummaryLineHeight = 23.0
+	xhsSummaryBorder     = 1.0
+	xhsSummaryPadY       = 12.0
+	xhsSummaryPadX       = 16.0
+	xhsSummaryGap        = 5.0
+	xhsSummaryLabelLine  = 15.0
+	xhsFooterHeight      = 15.0
 )
 
+var xhsSummaryTextWidth = biliCardContentWidth - 2*xhsSummaryBorder - 2*xhsSummaryPadX
+
+// xhsCardData feeds the crystal-glass Xiaohongshu card template.
 type xhsCardData struct {
-	Title       string
-	Author      string
-	TypeLabel   string
-	Published   string
-	Summary     string
-	URL         string
-	NoteID      string
-	Cover       template.URL
-	CoverHeight int
-	IsPortrait  bool
-	HasCover    bool
-	Likes       string
-	Favorites   string
-	Comments    string
-	Shares      string
-	ThemeClass  string
-	DesignCSS   template.CSS
-	BrandFooter template.HTML
+	Title      string
+	Author     string
+	TypeLabel  string
+	Published  string
+	Summary    string
+	Cover      template.URL
+	IsPortrait bool
+	HasCover   bool
+	Likes      string
+	Favorites  string
+	Comments   string
+	Shares     string
 }
 
 func buildXhsCardData(meta xhsMeta) xhsCardData {
@@ -2061,60 +2045,177 @@ func buildXhsCardData(meta xhsMeta) xhsCardData {
 	if title == "" {
 		title = "小红书笔记"
 	}
+	author := cleanXhsText(meta.Author)
+	published := strings.TrimSpace(meta.PublishTime)
 	summary := cleanXhsText(meta.Desc)
-	if summary == "" {
-		summary = "（暂无正文）"
-	}
+	cover := strings.TrimSpace(meta.Cover)
 	return xhsCardData{
-		Title: title, Author: cleanXhsText(meta.Author), TypeLabel: xhsTypeLabel(meta),
-		Published: meta.PublishTime, Summary: summary, URL: meta.URL, NoteID: meta.NoteID,
-		Cover: template.URL(meta.Cover), CoverHeight: mediaCardCoverDefault, HasCover: meta.Cover != "",
+		Title: title, Author: author, TypeLabel: xhsTypeLabel(meta),
+		Published: published, Summary: summary,
+		Cover: template.URL(cover), HasCover: cover != "",
 		Likes: formatCount(meta.Stats.Likes), Favorites: formatCount(meta.Stats.Favorites),
 		Comments: formatCount(meta.Stats.Comments), Shares: formatCount(meta.Stats.Shares),
-		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMediaLight),
-		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMediaLight)),
-		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 }
 
-// xhsCardHeight measures the exact viewport. Adaptive cover height, two title
-// lines, wrapped meta rows (with each pill capped at 280 px), four summary
-// lines, the 2x2 stat grid and a 24 px footer all contribute. The paper keeps
-// 20 px below the footer so nothing is clipped.
-func xhsCardHeight(data xhsCardData, hasCover bool) int {
-	titleLines := biliWrappedLines(data.Title, xhsTitleFontSize, xhsContentWidth, xhsTitleMaxLines)
-	if titleLines <= 0 {
-		titleLines = 1
+// xhsCardLayout is the measured content of one Xiaohongshu card. MetaHeight
+// is zero when the meta row is not rendered; HasMeta distinguishes an absent
+// row from a degenerate one.
+type xhsCardLayout struct {
+	TitleLines   int
+	HasMeta      bool
+	MetaHeight   float64
+	MetaRows     int
+	HasSummary   bool
+	SummaryLines int
+	HasCover     bool
+}
+
+// Height returns the viewport height for one Xiaohongshu card. It reuses the
+// Bilibili card's measured crystal-glass constants so both posters share one
+// geometry contract.
+func (layout xhsCardLayout) Height() int {
+	height := 2 * biliCardBorder
+	if layout.HasCover {
+		height += biliCardCoverWrapHeight()
 	}
-	summaryLines := biliWrappedLines(data.Summary, xhsSummaryFontSize,
-		xhsContentWidth-2*xhsSummaryPaddingX-xhsSummaryBorder, xhsSummaryMaxLines)
-	if summaryLines <= 0 {
-		summaryLines = 1
+	header := float64(layout.TitleLines) * biliTitleLineHeight
+	if layout.HasMeta {
+		header += biliHeaderBlockGap + layout.MetaHeight
 	}
-	metaRows := xhsMetaRowCount(data)
-	height := 2*xhsCardPadding + xhsPaperPaddingTop + xhsPaperPaddingBottom + xhsPaperBorder
-	if hasCover {
-		coverHeight := float64(data.CoverHeight)
-		if coverHeight <= 0 {
-			coverHeight = xhsHeroHeight
-		}
-		height += coverHeight + xhsHeroMarginBottom
+	children := 1 // header-block
+	body := header
+	if layout.HasSummary {
+		body += xhsCardSummaryHeight(layout.SummaryLines)
+		children++
 	}
-	height += float64(titleLines)*xhsTitleLineHeight + xhsTitleMarginBottom
-	height += float64(metaRows)*xhsMetaPillHeight + float64(metaRows-1)*xhsMetaGap + xhsMetaMarginBottom
-	height += float64(summaryLines)*xhsSummaryLineHeight + xhsSummaryPaddingY + xhsSummaryBorder
-	height += xhsStatsMarginTop + xhsStatsPanelHeight
-	height += xhsFooterMarginTop + xhsFooterHeight
+	body += biliCardStatsStripHeight()
+	children++ // stats-strip
+	body += xhsFooterHeight
+	children++ // card-footer
+	body += float64(children-1) * biliCardStackGap
+	height += biliCardBodyPadTop + body + biliCardBodyPadBot
 	return int(math.Ceil(height))
 }
 
-func xhsMetaRowCount(data xhsCardData) int {
-	pills := []string{"作者 · " + data.Author, data.TypeLabel}
-	if strings.TrimSpace(data.Published) != "" {
-		pills = append(pills, data.Published+" 发布")
+func xhsCardTitleLines(title string) int {
+	normalized := strings.Join(strings.Fields(title), " ")
+	if normalized == "" {
+		return 1
 	}
-	widths := mediaPillWidths(pills, xhsMetaFontSize, xhsMetaPillPadding, xhsMetaPillMaxWidth)
-	return mediaMetaRowCount(widths, xhsContentWidth, xhsMetaGap)
+	lines := biliWrappedLines(normalized, biliTitleFontSize, biliCardContentWidth, xhsTitleMaxLines)
+	if lines < 1 {
+		return 1
+	}
+	return lines
+}
+
+func xhsCardPillHeight() float64 {
+	authorLine := biliMetaTextLine
+	tagLine := 13.0 + 2*biliMetaTagPadY
+	return 2*biliMetaPillBorder + 2*biliMetaPillPadY + math.Max(authorLine, tagLine)
+}
+
+func xhsCardPillWidth(author string) float64 {
+	tagText := biliCardMetaTextWidth(xhsMetaTagText, biliMetaTagFontSize, 0.04)
+	tagWidth := tagText + 2*biliMetaTagPadX
+	contentWidth := tagWidth + biliMetaPillTagGap + biliCardMetaTextWidth(author, biliMetaFontSize, 0)
+	return contentWidth + biliMetaPillPadLeft + biliMetaPillPadRight + 2*biliMetaPillBorder
+}
+
+// xhsCardMetaRow simulates the flex-wrap meta row: the author pill and the
+// optional published date joined by a middle dot.
+func xhsCardMetaRow(data xhsCardData) (height float64, rows int, ok bool) {
+	items := make([]biliCardMetaItem, 0, 3)
+	author := strings.TrimSpace(data.Author)
+	published := strings.TrimSpace(data.Published)
+	if author != "" {
+		width := xhsCardPillWidth(author)
+		if width > biliCardContentWidth {
+			width = biliCardContentWidth
+		}
+		items = append(items, biliCardMetaItem{width: width, height: xhsCardPillHeight()})
+	}
+	if published != "" {
+		if author != "" {
+			items = append(items, biliCardMetaItem{width: biliMetaSepWidth, height: xhsMetaTextLine})
+		}
+		items = append(items, biliCardMetaItem{
+			width:  biliCardMetaTextWidth(published+" 发布", biliMetaFontSize, 0.01),
+			height: xhsMetaTextLine,
+		})
+	}
+	height, ok = biliMetaRowHeight(items)
+	if !ok {
+		return 0, 0, false
+	}
+	// Count wrapped rows with the same column/row gap contract as the shared
+	// helper.
+	used, started := 0.0, false
+	rows = 1
+	for _, item := range items {
+		if started && used+biliMetaColumnGap+item.width > biliCardContentWidth {
+			rows++
+			used = item.width
+			continue
+		}
+		if started {
+			used += biliMetaColumnGap + item.width
+		} else {
+			used = item.width
+			started = true
+		}
+	}
+	return height, rows, true
+}
+
+func xhsMetaRowCount(data xhsCardData) int {
+	_, rows, ok := xhsCardMetaRow(data)
+	if !ok {
+		return 0
+	}
+	return rows
+}
+
+func xhsCardSummaryLines(summary string) int {
+	normalized := strings.Join(strings.Fields(summary), " ")
+	if normalized == "" {
+		return 0
+	}
+	lines := biliWrappedLines(normalized, xhsSummaryFontSize, xhsSummaryTextWidth, xhsSummaryMaxLines)
+	if lines < 1 {
+		return 1
+	}
+	return lines
+}
+
+func xhsCardSummaryHeight(lines int) float64 {
+	if lines < 0 {
+		lines = 0
+	}
+	return 2*xhsSummaryBorder + 2*xhsSummaryPadY + xhsSummaryGap + xhsSummaryLabelLine + float64(lines)*xhsSummaryLineHeight
+}
+
+func xhsCardLayoutFromData(data xhsCardData) xhsCardLayout {
+	layout := xhsCardLayout{
+		TitleLines: xhsCardTitleLines(data.Title),
+		HasCover:   data.HasCover,
+	}
+	if metaHeight, rows, ok := xhsCardMetaRow(data); ok {
+		layout.HasMeta = true
+		layout.MetaHeight = metaHeight
+		layout.MetaRows = rows
+	}
+	if strings.TrimSpace(data.Summary) != "" {
+		layout.HasSummary = true
+		layout.SummaryLines = xhsCardSummaryLines(data.Summary)
+	}
+	return layout
+}
+
+// xhsCardHeight measures the crystal-glass Xiaohongshu card viewport.
+func xhsCardHeight(data xhsCardData) int {
+	return xhsCardLayoutFromData(data).Height()
 }
 
 func (p *plugin) xhsCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.CardRenderer, error) {
@@ -2125,15 +2226,11 @@ func (p *plugin) xhsCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.
 		return nil, errors.New("rconsole: Xiaohongshu card template is unavailable")
 	}
 	if height <= 0 {
-		height = int(math.Ceil(2*xhsCardPadding + xhsPaperPaddingTop + xhsPaperPaddingBottom + xhsPaperBorder +
-			float64(xhsTitleMaxLines)*xhsTitleLineHeight + xhsTitleMarginBottom +
-			2*xhsMetaPillHeight + xhsMetaGap + xhsMetaMarginBottom +
-			float64(xhsSummaryMaxLines)*xhsSummaryLineHeight + xhsSummaryPaddingY + xhsSummaryBorder +
-			xhsStatsMarginTop + xhsStatsPanelHeight + xhsFooterMarginTop + xhsFooterHeight))
+		height = xhsCardLayout{TitleLines: 1}.Height()
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.xhsTemplate, pluginkit.CardOptions{
-		Width: pluginkit.DefaultCardWidth, Height: height,
-		Timeout: 12 * time.Second, WaitUntil: "load", WaitSelector: "#ready",
+		Width: xhsCardWidth, Height: height, DeviceScaleFactor: 2,
+		Timeout: 12 * time.Second, WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready",
 	})
 }
 
@@ -2148,32 +2245,31 @@ func (p *plugin) renderXhsCardWithMeta(ctx context.Context, store sdk.KVStore, r
 	}
 	data := buildXhsCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhs:card:v5:%d:%s", account, meta.NoteID)
+	cacheKey := fmt.Sprintf("rconsole:xhs:card:v6:%d:%s", account, meta.NoteID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		renderedFlag.Store(true)
-		hasCover := data.HasCover
-		if hasCover {
+		if data.HasCover {
 			coverCtx, coverCancel := context.WithTimeout(loadCtx, xhsCoverTimeout)
 			uri, imgW, imgH, coverErr := p.xhsCoverDataURI(coverCtx, string(data.Cover))
 			coverCancel()
 			if coverErr != nil {
 				coverFailed = true
-				hasCover = false
 				data.HasCover = false
+				data.IsPortrait = false
 				data.Cover = ""
 				p.logger.Warn("rconsole Xiaohongshu cover failed", "account", account, "note", meta.NoteID, "error", coverErr)
 			} else {
 				data.Cover = template.URL(uri)
-				data.CoverHeight, data.IsPortrait = mediaCoverLayout(imgW, imgH)
+				_, data.IsPortrait = mediaCoverLayout(imgW, imgH)
 			}
 		}
 		data.Likes = formatCount(meta.Stats.Likes)
 		data.Favorites = formatCount(meta.Stats.Favorites)
 		data.Comments = formatCount(meta.Stats.Comments)
 		data.Shares = formatCount(meta.Stats.Shares)
-		card, cardErr := p.xhsCardRenderer(renderer, xhsCardHeight(data, hasCover))
+		card, cardErr := p.xhsCardRenderer(renderer, xhsCardHeight(data))
 		if cardErr != nil {
 			return nil, cardErr
 		}

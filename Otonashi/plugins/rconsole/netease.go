@@ -516,3 +516,18 @@ func normalizeNeteaseMediaURL(raw string) string {
 	}
 	return parsed.String()
 }
+
+// netease_card geometry: netease_card.html uses the shared 760 px
+// crystal-glass card (28 px radius, 1 px card border, 20/18 px body padding,
+// 72 px header, 58 px frosted song rows with an 8 px gap, an 18 px hint line
+// and the unframed 27 px footer). The fixed part before the first row is
+// neteaseCardBase and each row advances 58+8 = 66 px, which is exactly
+// neteaseTrackHeight.
+const neteaseCardMaxRows = 10
+
+func neteaseCardLayoutHeight(count int) int {
+	if count < 1 {
+		count = 1
+	}
+	return neteaseCardBase + count*neteaseTrackHeight
+}

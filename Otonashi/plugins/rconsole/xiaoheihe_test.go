@@ -269,12 +269,22 @@ func TestXHHCardTextOnlyHTMLHasNoCoverContainer(t *testing.T) {
 		t.Fatalf("text card render = %#v", result)
 	}
 	html := renderer.html()
-	if strings.Contains(html, `<figure class="xhh-hero">`) || strings.Contains(html, `<div class="placeholder">`) {
+	if strings.Contains(html, `<div class="cover-wrap">`) || strings.Contains(html, `<figure class="xhh-hero">`) {
 		t.Fatal("text-only card left a cover placeholder")
 	}
-	if !strings.Contains(html, "xhh-title") || !strings.Contains(html, `class="brand-mark"`) ||
-		!strings.Contains(html, "音无") || strings.Contains(html, "by Rukawa") || strings.Contains(html, "HEYBOX · RCONSOLE") {
-		t.Fatalf("text card lost required structure: %s", html)
+	for _, want := range []string{
+		`id="ready"`, `class="oto-card xhh-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
+		`class="xhh-title"`, `class="Text"`, `class="author-pill"`, `class="card-footer"`,
+		"XIAOHEIHE · POST", "OTONASHI · 音无",
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("text card lost required structure %q: %s", want, html)
+		}
+	}
+	for _, unwanted := range []string{"by Rukawa", "HEYBOX · RCONSOLE", "（暂无正文摘要）"} {
+		if strings.Contains(html, unwanted) {
+			t.Fatalf("text card contains forbidden marker %q", unwanted)
+		}
 	}
 }
 
@@ -340,8 +350,8 @@ func TestXHHCardLiveRenderCoverAndText(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if config.Width != 700 {
-				t.Fatalf("card width = %d, want 700", config.Width)
+			if config.Width != 760 {
+				t.Fatalf("card width = %d, want 760", config.Width)
 			}
 			directory := filepath.Join(os.TempDir(), "otonashi-card-render-check")
 			if err := os.MkdirAll(directory, 0o755); err != nil {
@@ -464,7 +474,7 @@ func TestXHHHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaoheiheMessage = %v, %v", result, err)
 	}
-	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v6:10001:197821301"); err != nil {
+	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v7:10001:197821301"); err != nil {
 		t.Fatalf("v6 card cache key missing: %v", err)
 	}
 	card := sender.next(t)

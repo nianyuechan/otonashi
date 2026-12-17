@@ -52,16 +52,21 @@ const (
 	// bursts without serving visibly stale counters.
 	biliCardCacheTTL = 120 * time.Second
 
-	neteaseSelectionTTL  = 5 * time.Minute
-	neteaseCardBase      = 288
+	neteaseSelectionTTL = 5 * time.Minute
+	// neteaseCardBase is the fixed part of the crystal-glass list card height
+	// (border, body padding, header, gaps, hint and footer); each song row adds
+	// neteaseTrackHeight inside neteaseCardLayoutHeight.
+	neteaseCardBase      = 191
 	neteaseTrackHeight   = 66
-	neteaseMaxCardHeight = neteaseCardBase + neteaseMaxCandidates*neteaseTrackHeight
+	neteaseMaxCardHeight = neteaseCardBase + neteaseCardMaxRows*neteaseTrackHeight
 
-	xhhCardBase            = 298
-	xhhCoverExtra          = 276
-	xhhTitleLineHeight     = 33
-	xhhSummaryLineHeight   = 23
-	xhhSummaryUnitsPerLine = 42
+	// xhhCardBase/xhhCoverExtra/xhhTitleLineHeight/xhhSummaryLineHeight stay
+	// aligned with the crystal-glass Heybox geometry in xiaoheihe.go.
+	xhhCardBase            = 123
+	xhhCoverExtra          = 389
+	xhhTitleLineHeight     = 34
+	xhhSummaryLineHeight   = 24
+	xhhSummaryUnitsPerLine = 45
 
 	// Bilibili crystal-glass poster geometry lives in bili_card.go on the shared
 	// 760 px canvas; the Douyin card mirrors it in douyin.go.
@@ -403,6 +408,7 @@ type xhhCardData struct {
 	URL           string
 	LinkID        string
 	Cover         template.URL
+	IsPortrait    bool
 	Likes         string
 	Comments      string
 	Favorites     string
@@ -1457,8 +1463,8 @@ func (p *plugin) xhhCardRenderer(renderer sdk.Renderer, height int) (*pluginkit.
 		height = xhhCardBase
 	}
 	return pluginkit.NewCardRendererFromTemplate(renderer, p.xhhTemplate, pluginkit.CardOptions{
-		Width: pluginkit.DefaultCardWidth, Height: height,
-		Timeout: 12 * time.Second, WaitUntil: "dom_content_loaded",
+		Width: pluginkit.PosterGlassWidth, Height: height,
+		Timeout: 12 * time.Second, WaitUntil: sdk.WaitDocumentStable, WaitSelector: "#ready",
 	})
 }
 
@@ -1591,13 +1597,13 @@ func (p *plugin) renderXhhCard(ctx context.Context, store sdk.KVStore, renderer 
 	}
 	data := buildXhhCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhh:card:v6:%d:%s", account, meta.LinkID)
+	cacheKey := fmt.Sprintf("rconsole:xhh:card:v7:%d:%s", account, meta.LinkID)
 	coverFailed := false
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		hasCover := data.Cover != ""
 		if hasCover {
 			coverCtx, coverCancel := context.WithTimeout(loadCtx, coverTimeout)
-			uri, coverErr := p.xhhCoverDataURI(coverCtx, string(data.Cover))
+			uri, imageWidth, imageHeight, coverErr := p.xhhCoverDataURIWithSize(coverCtx, string(data.Cover))
 			coverCancel()
 			if coverErr != nil {
 				coverFailed = true
@@ -1606,6 +1612,7 @@ func (p *plugin) renderXhhCard(ctx context.Context, store sdk.KVStore, renderer 
 				p.logger.Warn("rconsole Heybox cover failed", "account", account, "link", meta.LinkID, "error", coverErr)
 			} else {
 				data.Cover = template.URL(uri)
+				data.IsPortrait = imageHeight > imageWidth
 			}
 		}
 		emojiURIs := p.xhhEmojiDataURIs(loadCtx, account, data.Summary, meta.EmojiMap)
@@ -1920,8 +1927,9 @@ func buildXhhCardData(meta xhhMeta) xhhCardData {
 		title = "小黑盒帖子"
 	}
 	summary := strings.TrimSpace(meta.Summary)
-	if summary == "" {
-		summary = "（暂无正文摘要）"
+	var summaryTokens []xhhSummaryToken
+	if summary != "" {
+		summaryTokens = xhhSummaryTokens(summary, nil)
 	}
 	published := ""
 	if meta.PublishTime != "" && meta.PublishTime != "日期未公开" {
@@ -1929,7 +1937,7 @@ func buildXhhCardData(meta xhhMeta) xhhCardData {
 	}
 	return xhhCardData{
 		Title: title, Author: meta.Author, Topic: meta.Topic, Published: published,
-		Summary: summary, SummaryTokens: xhhSummaryTokens(summary, nil),
+		Summary: summary, SummaryTokens: summaryTokens,
 		URL: meta.URL, LinkID: meta.LinkID,
 		Cover: template.URL(meta.Cover),
 		Likes: formatCount(meta.Stats.Likes), Comments: formatCount(meta.Stats.Comments),
@@ -1960,13 +1968,7 @@ func xhhSummaryTokens(summary string, emojiURIs map[string]string) []xhhSummaryT
 }
 
 func xhhCardHeight(data xhhCardData, cover bool) int {
-	titleLines := xhhEstimatedLines(data.Title, 24, 3)
-	summaryLines := xhhEstimatedSummaryLines(data.SummaryTokens, xhhSummaryUnitsPerLine, 4)
-	height := xhhCardBase + titleLines*xhhTitleLineHeight + summaryLines*xhhSummaryLineHeight
-	if cover {
-		height += xhhCoverExtra
-	}
-	return height
+	return xhhCardLayoutFromData(data, cover).Height()
 }
 
 func xhhEstimatedSummaryLines(tokens []xhhSummaryToken, unitsPerLine, maxLines int) int {
