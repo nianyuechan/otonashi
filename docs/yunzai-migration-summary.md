@@ -1,12 +1,12 @@
 # TRSS-Yunzai 插件纯 Go 净室迁移收官总结
 
 更新日期：2026-12-18（Asia/Shanghai）  
-当前状态：**通用与高价值插件迁移已正式收官**（默认装配 **44 个**内置纯 Go 插件，另含可选 `builtin.debug`）。  
+当前状态：**通用与高价值插件迁移已正式收官**（默认装配 **45 个**内置纯 Go 插件，另含可选 `builtin.debug`）。  
 合规范围：100% 纯 Go 净室重写（MIT 协议），仅参考公开功能行为与交互接口；不复制上游 JavaScript 源码、受限静态素材、字体/图片、账户数据或模板。
 
 ## 1. 最终结论
 
-- 围绕高频群聊交互、游戏游艺、平台/音乐卡片解析、米游社公共资料、水群统计、椰奶助手与定时日报等高价值场景，TRSS-Yunzai 生态中适合纯 Go 净室迁移的通用插件已全部落地并接入主装配，默认共运行 **44 个**内置插件。
+- 围绕高频群聊交互、游戏游艺、二游活动日历、平台/音乐卡片解析、米游社公共资料、水群统计、椰奶助手与定时日报等高价值场景，TRSS-Yunzai 生态中适合纯 Go 净室迁移的通用插件已全部落地并接入主装配，默认共运行 **45 个**内置插件。
 - 剩余未迁移的上游目录主要集中在：重型版权素材游戏插件、强依赖用户 Cookie / 私有账号凭据或付费 API 的插件、含远程脚本/插件热安装/宿主机管理的插件，以及许可证或风险边界不适合开源分发的插件；经盘点无高性价比遗漏，不再单开大规模迁移批次。
 - 后续工作重心转向：稳定性维护、渲染卡片体验微调、文档与发行包完善。
 
@@ -21,7 +21,7 @@
 | `cron` / `setInterval` / 启动扫描文件 | 由插件 `Start(ctx)` 启动、`Stop` 取消并等待；限定频率与单轮预算，禁止无界后台 goroutine 与高频磁盘轮询。 |
 | YAML / 环境变量配置与管理面 | 插件声明 `ConfigSchema`，支持在内置回环 Web 控制面（`127.0.0.1:6060`）按全局 / 账号 / 群分层配置并热生效。 |
 
-## 3. 已落地内置插件总览（44 个）
+## 3. 已落地内置插件总览（45 个）
 
 ### 基础与互动插件（16 个 + 可选 `builtin.debug`）
 
@@ -42,7 +42,7 @@
 | `logier.welcome` / `logier.exit` | 入群欢迎 / 退群通知（事件触发） |
 | `deer.core` | 鹿管、补鹿、戒鹿、鹿友与群榜（参考 yunzai-plugin-deer-pipe） |
 | `speech` | 群聊发言次数/字数日周月年与总榜、跨群报告、成就（覆盖 Speech-statistics-plugin） |
-| `builtin.debug` | 仅 `debug.enabled: true` 时加载，不计入默认 44 个运行插件 |
+| `builtin.debug` | 仅 `debug.enabled: true` 时加载，不计入默认 45 个运行插件 |
 
 ### 领域与社区插件（12 个）
 
@@ -57,13 +57,14 @@
 | `stats` | 指令触发统计只读展示（排行 / 全局 / 关键词） |
 | `yenai.assistant` / `yenai.state` / `yenai.nsfw` | 事件通知、申请登记、成员查询、引用撤回、状态卡及默认关闭的双门禁 NSFW 子组 |
 
-### 扩展与游艺插件（16 个）
+### 扩展与游艺插件（17 个）
 
 仅依赖 `pkg/plugin/sdk`、`pkg/plugin/pluginkit` 与 Go 标准库，支持控制面按账号 / 群热开关。
 
 | 插件 | 对应能力 / 迁移来源 |
 | --- | --- |
 | `musiccard` | 网易云音乐 / QQ 音乐 JSON 分享卡片与裸链自动解析 + 760px 磨砂玻璃卡 + 歌词摘录 + 纯文本降级 |
+| `gamecalendar` | 免 Cookie 原神 / 星铁 / 绝区零活动与卡池日历（`#活动日历` / `#二游日历`、`#原神日历` / `#星铁日历` / `#绝区零日历`）+ 760px 玻璃卡 + 纯文本降级 |
 | `gomoku` | 群聊五子棋对局（参考 xianxin-plugin） |
 | `texttools` | 离线文本与进制 / 编码转换工具 |
 | `textplay` | 离线抽象文字、化学元素谐音与拼音转换（净室实现） |
@@ -86,7 +87,7 @@
 | --- | --- |
 | `Guoba-Plugin` | 无需迁移：Otonashi 已内置回环 Web 控制面（`127.0.0.1:6060`），提供向导、分层热配置与一次性 `#音无登录`。 |
 | `TRSS-Plugin` / `xitian-plugin` / `other` / `Yunzai.TRSS.me` | 明确排除：含远程命令、任意脚本、宿主机重启、运行时热装删改插件等高危能力，违反最小权限边界。 |
-| `StarRail-plugin` / `ZZZ-Plugin` / `waves-plugin` / `arknights-plugin` / `ark-plugin` / `mora-plugin` / `genshin` / `phi-plugin` / `Atlas` | 不再整包迁移：重度依赖用户 Cookie / AuthKey / 私有账号数据、数百 MB 受限版权素材或自带 Git 强制更新器，且部分能力已由 `miao.profile`、`xianxin`、`gachasim`、`rhythmsign` 覆盖。 |
+| `StarRail-plugin` / `ZZZ-Plugin` / `waves-plugin` / `arknights-plugin` / `ark-plugin` / `mora-plugin` / `genshin` / `phi-plugin` / `Atlas` | 不再整包迁移：重度依赖用户 Cookie / AuthKey / 私有账号数据、数百 MB 受限版权素材或自带 Git 强制更新器，且部分能力已由 `miao.profile`、`xianxin`、`gamecalendar`、`gachasim`、`rhythmsign` 覆盖。 |
 | `pixiv-plugin` / `nai-plugin` / `San-plugin` / `agent-plugin` / `y-tian-plugin` | 暂不迁移：强依赖付费 API / 账号密钥 / 登录 Cookie、代理抓取或含成人内容与较高 SSRF / 治理风险。 |
 | `memz-plugin` / `flower-plugin`（治理部分） | 明确排除：群发、隐形拉黑、自动撤回禁言等超出群聊治理安全边界；抽卡玩法已由净室 `gachasim` 覆盖。 |
 | `mc-plugin` | 低优搁置：用户面较窄，如未来需要应仅允许管理员配置固定目标地址。 |

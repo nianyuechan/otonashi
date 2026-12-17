@@ -140,13 +140,13 @@ func TestPartyCardBackgroundWiring(t *testing.T) {
 		provider.requests[0].GroupID != 20 || provider.requests[0].UserID != 30 {
 		t.Fatalf("illustration requests = %+v", provider.requests)
 	}
-	// extensionPluginsWith returns sixteen plugins, including party, p520, whoatme, gachasim, textplay, daily and musiccard.
+	// extensionPluginsWith returns seventeen plugins, including party, p520, whoatme, gachasim, textplay, daily, musiccard and gamecalendar.
 	plugins := extensionPluginsWith(deps)
 	seen := map[string]bool{}
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 16 || !seen["party"] || !seen["anime"] || !seen["p520"] || !seen["whoatme"] || !seen["gachasim"] || !seen["textplay"] || !seen["daily"] || !seen["musiccard"] {
+	if len(plugins) != 17 || !seen["party"] || !seen["anime"] || !seen["p520"] || !seen["whoatme"] || !seen["gachasim"] || !seen["textplay"] || !seen["daily"] || !seen["musiccard"] || !seen["gamecalendar"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }
@@ -185,7 +185,7 @@ func TestRhythmsignAndBakeryBackgroundWiring(t *testing.T) {
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 16 || !seen["rhythmsign"] || !seen["bakery"] || !seen["party"] || !seen["anime"] || !seen["musiccard"] {
+	if len(plugins) != 17 || !seen["rhythmsign"] || !seen["bakery"] || !seen["party"] || !seen["anime"] || !seen["musiccard"] || !seen["gamecalendar"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }
@@ -211,7 +211,7 @@ func TestMinigamesCardBackgroundWiring(t *testing.T) {
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 16 || !seen["minigames"] || !seen["musiccard"] {
+	if len(plugins) != 17 || !seen["minigames"] || !seen["musiccard"] || !seen["gamecalendar"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }

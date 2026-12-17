@@ -10,7 +10,7 @@ func TestExtensionPluginsContract(t *testing.T) {
 	want := map[string]bool{
 		"gomoku": true, "texttools": true, "reminder": true, "idiom": true,
 		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true, "p520": true, "whoatme": true,
-		"gachasim": true, "textplay": true, "daily": true, "musiccard": true,
+		"gachasim": true, "textplay": true, "daily": true, "musiccard": true, "gamecalendar": true,
 	}
 	plugins := extensionPlugins()
 	if len(plugins) != len(want) {
