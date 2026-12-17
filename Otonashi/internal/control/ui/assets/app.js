@@ -20,10 +20,21 @@ import {
   clearLogsView, restoreLogsView, copyLogs,
 } from './app-view-logs.js';
 import {
+  loadWizard, renderWizardView, saveWizard, reloadWizard,
+} from './app-view-wizard.js';
+import {
   openConfig, openSuiteConfig, switchConfigSub, configTogglePlugin, setLayer,
   resetConfigLayer, saveConfig, fieldInherit, fieldSwitch, fieldReveal, addTag, removeTag,
   addGroupSelector, closeConfig,
 } from './app-modals.js';
+
+  function updateSetupBanner() {
+    const banner = ROOT.querySelector('#setup-banner');
+    if (!banner) return;
+    const wizard = state.wizard;
+    const show = Boolean(wizard && !wizard.error && wizard.needs_setup && state.view !== 'wizard');
+    banner.hidden = !show;
+  }
 
   function renderShell() {
     document.title = '音无 · 控制面';
@@ -49,6 +60,9 @@ import {
             <span class="nav__label">WORKSPACE</span>
             <button class="nav__item ${state.view === 'overview' ? 'is-active' : ''}" type="button" data-action="view" data-view="overview" title="总览">
               <span class="nav__icon">${ICONS.overview}</span><span class="nav__text">总览</span>
+            </button>
+            <button class="nav__item ${state.view === 'wizard' ? 'is-active' : ''}" type="button" data-action="view" data-view="wizard" title="首次向导">
+              <span class="nav__icon">${ICONS.wizard}</span><span class="nav__text">首次向导</span>
             </button>
             <button class="nav__item ${state.view === 'plugins' ? 'is-active' : ''}" type="button" data-action="view" data-view="plugins" title="插件与配置">
               <span class="nav__icon">${ICONS.plugins}</span><span class="nav__text">插件与配置</span>
@@ -98,6 +112,14 @@ import {
               <button class="icon-btn" type="button" data-action="refresh" aria-label="刷新当前数据" title="刷新当前数据">${ICONS.refresh}</button>
             </div>
           </header>
+          <div class="setup-banner" id="setup-banner" hidden>
+            <div class="setup-banner__copy">
+              <span class="setup-banner__dot" aria-hidden="true"></span>
+              <strong>首次向导尚未完成</strong>
+              <span>OneBot 或渲染服务尚未配置完成，保存后需重启音无生效。</span>
+            </div>
+            <button class="btn btn--small btn--primary" type="button" data-action="view" data-view="wizard">前往首次向导</button>
+          </div>
           <section class="view" id="view-root" aria-live="polite"></section>
           <footer class="footer-note">
             <span><strong>OTONASHI</strong> · <span data-theme-footer>${esc(THEME_META[state.theme].footer)}</span></span>
@@ -157,10 +179,14 @@ import {
         loadOverview({ render: false }),
         loadPlugins({ render: false }),
         loadSystem({ render: false }),
+        loadWizard({ render: false }),
       ]);
     } catch (error) {
       if (error.status === 401) return;
       showToast(error.message || '初始化数据失败。', 'bad');
+    }
+    if (state.wizard && !state.wizard.error && state.wizard.needs_setup) {
+      state.view = 'wizard';
     }
     renderView();
     playViewEnter();
@@ -214,10 +240,12 @@ import {
   function renderView() {
     setViewChrome(state.view);
     if (state.view === 'overview') renderOverview();
+    else if (state.view === 'wizard') renderWizardView();
     else if (state.view === 'plugins') renderPluginsView();
     else if (state.view === 'help') renderHelpView();
     else if (state.view === 'logs') renderLogsView();
     else renderSystemView();
+    updateSetupBanner();
     // A view switch starts at the top; keeping the previous scroll position
     // looked like a missing heading when moving from a long plugin list.
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
@@ -257,6 +285,7 @@ import {
     }, 120);
     try {
       if (view === 'overview') await loadOverview({ render: false });
+      if (view === 'wizard') await loadWizard({ render: false });
       if (view === 'plugins') await loadPlugins({ render: false });
       if (view === 'help') await loadHelp({ render: false });
       if (view === 'system') await loadSystem({ render: false });
@@ -292,6 +321,14 @@ import {
         await reloadHelp();
         return;
       }
+      if (state.view === 'wizard') {
+        const ok = await loadWizard({ render: false });
+        renderView();
+        updateSetupBanner();
+        if (ok) showToast('首次向导配置已刷新。', 'good', 2200);
+        else if (state.wizard && state.wizard.error) showToast(state.wizard.error, 'bad', 4200);
+        return;
+      }
       await Promise.all([
         loadOverview({ render: false }),
         loadPlugins({ render: false }),
@@ -317,6 +354,7 @@ import {
     state.plugins = null;
     state.help = null;
     state.system = null;
+    state.wizard = null;
     state.systemQuery = '';
     state.config = null;
     stopPolling();
@@ -388,6 +426,8 @@ import {
     if (action === 'log-restore') { restoreLogsView(); return; }
     if (action === 'log-copy') { copyLogs(); return; }
     if (action === 'help-refresh') { reloadHelp(); return; }
+    if (action === 'wizard-save') { saveWizard().then(() => updateSetupBanner()); return; }
+    if (action === 'wizard-reload') { reloadWizard().then(() => updateSetupBanner()); return; }
     if (action === 'plugin-filter') {
       state.filters.mode = actionEl.dataset.mode;
       ROOT.querySelectorAll('[data-action="plugin-filter"]').forEach((button) => button.classList.toggle('is-active', button === actionEl));
@@ -503,6 +543,12 @@ import {
   document.addEventListener('input', onRootInput);
   document.addEventListener('change', onRootChange);
   document.addEventListener('keydown', onRootKeydown);
+  document.addEventListener('submit', (event) => {
+    if (event.target && event.target.id === 'setup-form') {
+      event.preventDefault();
+      saveWizard().then(() => updateSetupBanner());
+    }
+  });
 
   function startApp() {
     applyTheme();

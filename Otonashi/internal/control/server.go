@@ -136,6 +136,8 @@ func Start(opts Options) (*Server, error) {
 	mux.HandleFunc("GET /api/plugins/{id}/config", server.authenticated(server.handlePluginConfigGet))
 	mux.HandleFunc("PUT /api/plugins/{id}/config", server.authenticated(server.handlePluginConfigPut))
 	mux.HandleFunc("GET /api/system/config", server.authenticated(server.handleSystemConfig))
+	mux.HandleFunc("GET /api/system/setup", server.authenticated(server.handleSetupConfigGet))
+	mux.HandleFunc("PUT /api/system/setup", server.authenticated(server.handleSetupConfigPut))
 	mux.HandleFunc("GET /api/logs", server.authenticated(server.handleLogs))
 	mux.HandleFunc("GET /api/help/card", server.authenticated(server.handleHelpCard))
 

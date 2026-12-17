@@ -94,6 +94,13 @@ type App struct {
 	backgroundMu     sync.Mutex
 	lastBackgroundID string
 
+	openBrowser      func(string) error
+	renderSupervisor *renderSupervisor
+	// setupMode is resolved once at construction from cfg.NeedsSetup(): the
+	// app starts the control plane and waits for cancellation instead of
+	// running the OneBot loops.
+	setupMode bool
+
 	statusAddr string
 	startedAt  time.Time
 
@@ -148,6 +155,10 @@ type Options struct {
 	// file. Empty keeps in-memory configurations and tests working, with reload
 	// reporting that no path was supplied.
 	ConfigPath string
+	// OpenBrowser overrides launching the default browser for the first-run
+	// setup link. Nil uses the platform command; tests inject a recorder. The
+	// OTONASHI_NO_BROWSER=1 environment variable always disables the launch.
+	OpenBrowser func(string) error
 	// TriggerStatsFlushInterval overrides how often the trigger-statistics engine
 	// merges its in-memory deltas into storage. Zero uses the 30s default; a
 	// negative value disables the periodic sweep (the shutdown flush still runs).
@@ -203,8 +214,12 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 		HandlerTimeout: cfg.Dispatch.HandlerTimeout,
 	})
 	accounts := newAccountRouter(logger, cfg.OneBot.DefaultAccount)
-	connections := cfg.OneBot.Connections()
-	if len(connections) == 0 && !cfg.OneBot.ReverseWS.Enabled {
+	setupMode := cfg.NeedsSetup()
+	var connections []config.OneBotConnection
+	if !setupMode {
+		connections = cfg.OneBot.Connections()
+	}
+	if !setupMode && len(connections) == 0 && !cfg.OneBot.ReverseWS.Enabled {
 		return nil, fmt.Errorf("onebot requires at least one connection")
 	}
 	var defaultClient *onebotv11.Client
@@ -254,7 +269,7 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 	if defaultClient == nil {
 		defaultClient = accounts.firstClient()
 	}
-	if cfg.OneBot.ReverseWS.Enabled {
+	if cfg.OneBot.ReverseWS.Enabled && !setupMode {
 		reverse, err := onebotv11.NewReverseServer(onebotv11.ReverseOptions{
 			Listen:      cfg.OneBot.ReverseWS.EffectiveListen(),
 			Path:        cfg.OneBot.ReverseWS.EffectivePath(),
@@ -401,6 +416,9 @@ func NewWith(cfg config.Config, opts Options) (*App, error) {
 		cfg:         cfg, controlFileStore: control.NewFileStore(opts.ConfigPath),
 		renderURL: cfg.Render.URL, probeClient: &http.Client{Timeout: 2 * time.Second},
 		builtinPluginsDisabled: opts.DisableBuiltinPlugins,
+		openBrowser:            opts.OpenBrowser,
+		renderSupervisor:       newRenderSupervisor(cfg.Render.URL, logger),
+		setupMode:              setupMode,
 	}
 	// The catalogue is assembled before any plugin registers so every successful
 	// registration can be recorded. It owns no plugin logic; it only remembers
@@ -606,7 +624,17 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}()
 	stopTriggerFlush := a.startTriggerStatsFlush(runCtx, a.triggerFlushInterval)
-	runErr := a.safeRun(func() error { return a.accounts.Run(runCtx) })
+	if a.renderSupervisor != nil {
+		a.renderSupervisor.Start(runCtx)
+	}
+	var runErr error
+	if a.setupMode {
+		// Setup mode skips the OneBot loops entirely: the control plane is up
+		// and the process waits here until shutdown.
+		<-runCtx.Done()
+	} else {
+		runErr = a.safeRun(func() error { return a.accounts.Run(runCtx) })
+	}
 	// OneBot.Run returns only after the adapter stops accepting events (its
 	// context ended). The dependency order below is strict: drain the dispatcher
 	// before touching plugin lifecycle, then stop/unload plugins before Close
@@ -789,6 +817,11 @@ func (a *App) Close() error {
 		}
 		if a.illustrationStop != nil {
 			_ = a.illustrationStop()
+		}
+		if a.renderSupervisor != nil {
+			if err := a.renderSupervisor.Close(); err != nil {
+				a.closeErr = errors.Join(a.closeErr, fmt.Errorf("stop render supervisor: %w", err))
+			}
 		}
 		if a.renderer != nil {
 			a.renderer.Close()

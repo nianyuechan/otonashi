@@ -207,6 +207,11 @@ type Options struct {
 	Plugins      PluginCatalog
 	Settings     SettingsService
 	SystemConfig func() []SystemEntry
+	// FileStore optionally supplies the whitelisted top-level configuration
+	// read/write used by the first-run setup wizard. When nil (or configured
+	// without a path), /api/system/setup reports 503 instead of guessing a
+	// filename or panicking.
+	FileStore *FileStore
 }
 
 // Logger is the minimal logging surface used by the control plane. It keeps

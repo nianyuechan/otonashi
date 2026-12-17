@@ -462,6 +462,78 @@ func (s *Server) handleSystemConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+type setupSaveResponse struct {
+	OK              bool   `json:"ok"`
+	RestartRequired bool   `json:"restart_required"`
+	Message         string `json:"message"`
+}
+
+func (s *Server) setupFileStore() *FileStore {
+	if s == nil || s.opts.FileStore == nil || strings.TrimSpace(s.opts.FileStore.Path()) == "" {
+		return nil
+	}
+	return s.opts.FileStore
+}
+
+// handleSetupConfigGet returns only the whitelisted top-level setup fields.
+// The access token is represented by a boolean so the plaintext secret never
+// appears in any admin response.
+func (s *Server) handleSetupConfigGet(w http.ResponseWriter, r *http.Request) {
+	store := s.setupFileStore()
+	if store == nil {
+		writeError(w, http.StatusServiceUnavailable, "setup_unavailable", "当前未提供配置文件，无法读取首次向导配置")
+		return
+	}
+	config, err := store.ReadSetupConfig()
+	if err != nil {
+		s.logger.Warn("control setup config read failed", "error", withoutPath(err))
+		if errors.Is(err, ErrNoConfigFile) {
+			writeError(w, http.StatusServiceUnavailable, "setup_unavailable", "当前未提供配置文件，无法读取首次向导配置")
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, "setup_unavailable", "无法读取当前配置文件")
+		return
+	}
+	writeJSON(w, http.StatusOK, config)
+}
+
+// handleSetupConfigPut validates the three whitelisted fields and atomically
+// writes config.yaml. Saving never hot-applies the connection: the response
+// always asks the operator to restart Otonashi.
+func (s *Server) handleSetupConfigPut(w http.ResponseWriter, r *http.Request) {
+	store := s.setupFileStore()
+	if store == nil {
+		writeError(w, http.StatusServiceUnavailable, "setup_unavailable", "当前未提供配置文件，无法保存首次向导配置")
+		return
+	}
+	var request SetupConfigInput
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxConfigBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "请求体必须是包含 onebot_url、access_token、render_url 的 JSON")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), pluginOpTimeout)
+	defer cancel()
+	if err := store.SaveSetupConfig(ctx, request); err != nil {
+		switch {
+		case errors.Is(err, errSetupInvalid):
+			writeError(w, http.StatusBadRequest, "invalid_setup", err.Error())
+		case errors.Is(err, ErrNoConfigFile):
+			writeError(w, http.StatusServiceUnavailable, "setup_unavailable", "当前未提供配置文件，无法保存首次向导配置")
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			writeError(w, http.StatusGatewayTimeout, "save_timeout", "配置保存超时，请重试")
+		default:
+			s.logger.Error("control setup save failed", "error", withoutPath(err))
+			writeError(w, http.StatusUnprocessableEntity, "save_failed", "配置保存失败，原文件已保留")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, setupSaveResponse{
+		OK: true, RestartRequired: true, Message: "配置已保存，请重启音无生效",
+	})
+}
+
 type helpCardResponse struct {
 	Image     bool   `json:"image"`
 	Text      string `json:"text"`

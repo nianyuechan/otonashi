@@ -8,6 +8,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,6 +21,40 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rhythmsign"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/yenai"
 )
+
+func TestResolveConfigPath(t *testing.T) {
+	exists := func(string) (os.FileInfo, error) { return nil, nil }
+	missing := func(string) (os.FileInfo, error) {
+		return nil, &os.PathError{Op: "stat", Path: "config.yaml", Err: os.ErrNotExist}
+	}
+	otherErr := func(string) (os.FileInfo, error) { return nil, errors.New("permission denied") }
+	exeDir := t.TempDir()
+	exePath := filepath.Join(exeDir, "otonashi.exe")
+	exeOK := func() (string, error) { return exePath, nil }
+	exeFail := func() (string, error) { return "", errors.New("no executable") }
+
+	if got := resolveConfigPath("config.yaml", true, missing, exeOK); got != "config.yaml" {
+		t.Fatalf("explicit -config = %q, want config.yaml", got)
+	}
+	if got := resolveConfigPath("custom.yaml", true, missing, exeOK); got != "custom.yaml" {
+		t.Fatalf("explicit custom -config = %q, want custom.yaml", got)
+	}
+	if got := resolveConfigPath("config.yaml", false, exists, exeOK); got != "config.yaml" {
+		t.Fatalf("existing cwd config = %q, want config.yaml", got)
+	}
+	if got, want := resolveConfigPath("config.yaml", false, missing, exeOK), filepath.Join(exeDir, "config.yaml"); got != want {
+		t.Fatalf("missing cwd config = %q, want executable-dir %q", got, want)
+	}
+	if got := resolveConfigPath("config.yaml", false, otherErr, exeOK); got != "config.yaml" {
+		t.Fatalf("stat error config = %q, want config.yaml", got)
+	}
+	if got := resolveConfigPath("config.yaml", false, missing, exeFail); got != "config.yaml" {
+		t.Fatalf("executable failure config = %q, want config.yaml", got)
+	}
+	if got := resolveConfigPath("config.yaml", false, missing, nil); got != "config.yaml" {
+		t.Fatalf("nil executable resolver config = %q, want config.yaml", got)
+	}
+}
 
 func TestRunSafeRecoversTopLevelPanic(t *testing.T) {
 	err := runSafe(func() error {

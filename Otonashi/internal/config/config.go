@@ -2,6 +2,8 @@ package config
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -47,6 +49,31 @@ type Control struct {
 	Listen     string        `yaml:"listen"`
 	Token      string        `yaml:"token"`
 	SessionTTL time.Duration `yaml:"session_ttl"`
+}
+
+// NeedsSetup reports whether the configuration is in the portable first-run
+// setup mode: the control plane is enabled, but no OneBot connection carries
+// an access token yet. In that mode the application starts the control plane
+// (and skips the OneBot loops) so the operator can finish configuration from
+// the browser. A control-disabled configuration with an empty token never
+// enters setup mode; Validate rejects that combination outright.
+func (c Config) NeedsSetup() bool {
+	if !c.Control.Enabled {
+		return false
+	}
+	if c.OneBot.ReverseWS.Enabled && strings.TrimSpace(c.OneBot.ReverseWS.EffectiveAccessToken(c.OneBot.AccessToken)) != "" {
+		return false
+	}
+	connections := c.OneBot.Connections()
+	if len(connections) == 0 {
+		return true
+	}
+	for _, connection := range connections {
+		if strings.TrimSpace(connection.AccessToken) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 const (
@@ -317,12 +344,19 @@ func Default() Config {
 	}
 }
 
+// controlTokenPlaceholder is replaced with a freshly generated 32-byte random
+// hex token when the first-run configuration template is written.
+const controlTokenPlaceholder = "__CONTROL_TOKEN__"
+
 // defaultConfigTemplate is written when the requested configuration file does
-// not exist. It deliberately leaves access_token empty: the process must stop
-// after creating the file and ask the operator to fill in the secret, rather
-// than silently starting with a guessed or blank credential.
+// not exist. It is a bootable portable template: the loopback control plane is
+// enabled with a freshly generated token while onebot.access_token stays empty,
+// which puts the process into setup mode (Validate accepts it and
+// Config.NeedsSetup reports true) instead of exiting immediately.
 const defaultConfigTemplate = `# Otonashi 首次启动配置模板
-# 填写下面的 onebot.access_token 后，重新运行程序即可。
+# 本模板可立即启动：内置 Web 控制面默认启用并已生成随机登录令牌，
+# 未填写 onebot.access_token 时进入待配模式（只启动控制面，不连接协议端）。
+# 在浏览器完成配置或手动填写下面的 onebot.access_token 后重启即可连接协议端。
 onebot:
   # 协议端（NapCat / Lagrange / SnowLuma 等）正向 WebSocket 地址。
   url: "ws://127.0.0.1:3001/"
@@ -379,11 +413,11 @@ storage:
 observability:
   status_addr: ""
 control:
-  # 内置 Web 控制面：默认关闭，开启后只允许监听回环地址，token 必填。
+  # 内置 Web 控制面：首次启动默认启用，只允许监听回环地址，令牌已完成随机生成。
   # 未启用时不监听端口、不启动协程。详见 docs/adr/0025-builtin-web-control-plane.md。
-  enabled: false
+  enabled: true
   listen: "127.0.0.1:6060"
-  token: ""
+  token: "__CONTROL_TOKEN__"
   session_ttl: 8h
 plugins:
   # 主人权限按机器人账号配置，格式为 {机器人账号: [主人QQ号]}。
@@ -401,11 +435,11 @@ plugins:
   settings: {}
 `
 
-// LoadOrCreate loads path, or creates a commented template when it does not
-// exist. The bool result reports that a template was written; in that case the
-// returned Config is zero and the caller must ask the operator to edit the
-// file instead of starting the bot. Other I/O or validation errors are
-// returned unchanged.
+// LoadOrCreate loads path, or creates a bootable portable template when it does
+// not exist. The bool result reports that a template was written; the returned
+// Config is always loaded and validated from the file, so a freshly created
+// setup-mode template can be run immediately. Other I/O or validation errors
+// are returned unchanged.
 func LoadOrCreate(path string) (Config, bool, error) {
 	cfg, err := Load(path)
 	if err == nil {
@@ -418,11 +452,20 @@ func LoadOrCreate(path string) (Config, bool, error) {
 	if writeErr != nil {
 		return Config{}, false, writeErr
 	}
-	if !created {
-		cfg, err := Load(path)
-		return cfg, false, err
+	cfg, err = Load(path)
+	if err != nil {
+		return Config{}, created, err
 	}
-	return Config{}, true, nil
+	return cfg, created, nil
+}
+
+// generateControlToken returns 32 random bytes encoded as lowercase hex.
+func generateControlToken() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("generate control token: %w", err)
+	}
+	return hex.EncodeToString(raw), nil
 }
 
 func writeDefaultTemplate(path string) (bool, error) {
@@ -432,6 +475,14 @@ func writeDefaultTemplate(path string) (bool, error) {
 			return false, fmt.Errorf("create config directory: %w", err)
 		}
 	}
+	token, err := generateControlToken()
+	if err != nil {
+		return false, err
+	}
+	rendered := strings.Replace(defaultConfigTemplate, controlTokenPlaceholder, token, 1)
+	if rendered == defaultConfigTemplate {
+		return false, errors.New("config template is missing the control token placeholder")
+	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
@@ -439,11 +490,13 @@ func writeDefaultTemplate(path string) (bool, error) {
 		}
 		return false, fmt.Errorf("create config template: %w", err)
 	}
-	if _, err := file.WriteString(defaultConfigTemplate); err != nil {
+	if _, err := file.WriteString(rendered); err != nil {
 		file.Close()
+		_ = os.Remove(path)
 		return false, fmt.Errorf("write config template: %w", err)
 	}
 	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
 		return false, fmt.Errorf("close config template: %w", err)
 	}
 	return true, nil
@@ -499,6 +552,11 @@ func rejectNullEmojiLibraryRoots(data []byte) error {
 
 func (c Config) validateOneBot() error {
 	reverse := c.OneBot.ReverseWS
+	// When the control plane is enabled, an empty OneBot token selects setup
+	// mode: the process starts the control plane and skips OneBot instead of
+	// rejecting the configuration. A control-disabled deployment still requires
+	// a token.
+	setup := c.Control.Enabled
 	if reverse.Enabled {
 		if err := validateReverseWS(reverse, c.OneBot.AccessToken); err != nil {
 			return err
@@ -512,7 +570,7 @@ func (c Config) validateOneBot() error {
 			if strings.TrimSpace(c.OneBot.AccessToken) == "" && strings.TrimSpace(reverse.AccessToken) == "" {
 				return fmt.Errorf("onebot.access_token is required for reverse_ws")
 			}
-		} else if err := validateOneBotEndpoint("onebot", c.OneBot.URL, c.OneBot.AccessToken); err != nil {
+		} else if err := validateOneBotEndpoint("onebot", c.OneBot.URL, c.OneBot.AccessToken, setup); err != nil {
 			return err
 		}
 		if c.OneBot.DefaultAccount < 0 {
@@ -547,7 +605,7 @@ func (c Config) validateOneBot() error {
 			if token == "" {
 				token = c.OneBot.AccessToken
 			}
-			if err := validateOneBotEndpoint(fmt.Sprintf("onebot.accounts[%d]", i), endpoint, token); err != nil {
+			if err := validateOneBotEndpoint(fmt.Sprintf("onebot.accounts[%d]", i), endpoint, token, setup); err != nil {
 				return err
 			}
 		}
@@ -589,7 +647,7 @@ func validateReverseWS(reverse ReverseWS, fallbackToken string) error {
 	return nil
 }
 
-func validateOneBotEndpoint(prefix, rawURL, token string) error {
+func validateOneBotEndpoint(prefix, rawURL, token string, allowEmptyToken bool) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" || (u.Scheme != "ws" && u.Scheme != "wss") {
 		return fmt.Errorf("%s.url must be an absolute ws:// or wss:// URL", prefix)
@@ -600,7 +658,7 @@ func validateOneBotEndpoint(prefix, rawURL, token string) error {
 	if sensitiveQueryValue(u.Query()) {
 		return fmt.Errorf("%s.url must not contain credentials in query parameters", prefix)
 	}
-	if strings.TrimSpace(token) == "" {
+	if strings.TrimSpace(token) == "" && !allowEmptyToken {
 		return fmt.Errorf("%s.access_token is required", prefix)
 	}
 	return nil

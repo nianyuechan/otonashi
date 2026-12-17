@@ -285,6 +285,7 @@ func (a *App) startControlServer() error {
 		Plugins:      a.controlCatalog,
 		Settings:     controlSettingsService{app: a},
 		SystemConfig: a.controlSystemConfig,
+		FileStore:    a.controlFileStore,
 	})
 	if err != nil {
 		return err
@@ -304,7 +305,43 @@ func (a *App) startControlServer() error {
 	}
 	a.controlServer = server
 	a.controlMu.Unlock()
+	if a.cfg.NeedsSetup() {
+		a.prepareSetupBrowser()
+	}
 	return nil
+}
+
+// prepareSetupBrowser issues a one-time control login code for the portable
+// first-run/setup mode, logs the direct loopback URL and opens the default
+// browser asynchronously. Opening failures are logged as warnings only; the
+// URL is also available in the startup log and via the #音无登录 command once a
+// master is configured.
+func (a *App) prepareSetupBrowser() {
+	a.controlMu.Lock()
+	server := a.controlServer
+	a.controlMu.Unlock()
+	if server == nil {
+		return
+	}
+	code, ttl, err := server.IssueLoginCode()
+	if err != nil || strings.TrimSpace(code) == "" || ttl <= 0 {
+		a.logger.Warn("control setup login link unavailable", "error", err)
+		return
+	}
+	link := server.LoginURL(code)
+	a.logger.Info("control setup link ready", "url", link)
+	if browserOpenDisabled() {
+		return
+	}
+	open := a.openBrowser
+	if open == nil {
+		open = openBrowserURL
+	}
+	go func() {
+		if err := open(link); err != nil {
+			a.logger.Warn("open default browser failed", "error", err)
+		}
+	}()
 }
 
 func (a *App) stopControlServer() error {

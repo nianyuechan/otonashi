@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,10 +10,26 @@ import (
 	"time"
 )
 
-func TestLoadOrCreateWritesTemplateThenRequiresToken(t *testing.T) {
+func TestLoadOrCreateWritesBootablePortableTemplate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.yaml")
-	if _, created, err := LoadOrCreate(path); err != nil || !created {
+	cfg, created, err := LoadOrCreate(path)
+	if err != nil || !created {
 		t.Fatalf("LoadOrCreate() created=%v error=%v", created, err)
+	}
+	if !cfg.Control.Enabled || cfg.Control.EffectiveListen() != "127.0.0.1:6060" {
+		t.Fatalf("template control = %+v, want enabled on 127.0.0.1:6060", cfg.Control)
+	}
+	if len(cfg.Control.Token) != 64 {
+		t.Fatalf("template control token length = %d, want 64 hex chars", len(cfg.Control.Token))
+	}
+	if _, err := hex.DecodeString(cfg.Control.Token); err != nil || strings.ToLower(cfg.Control.Token) != cfg.Control.Token {
+		t.Fatalf("template control token = %q, want lowercase 32-byte hex", cfg.Control.Token)
+	}
+	if cfg.OneBot.AccessToken != "" {
+		t.Fatalf("template onebot access_token = %q, want empty setup mode", cfg.OneBot.AccessToken)
+	}
+	if !cfg.NeedsSetup() {
+		t.Fatal("fresh template did not report setup mode")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -27,28 +44,128 @@ func TestLoadOrCreateWritesTemplateThenRequiresToken(t *testing.T) {
 		"request_timeout: 30s",
 		"masters: {}",
 		"主人权限",
+		"enabled: true",
+		`listen: "127.0.0.1:6060"`,
+		`token: "` + cfg.Control.Token + `"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("template missing %q:\n%s", want, text)
 		}
 	}
-	if _, _, err := LoadOrCreate(path); err == nil || !strings.Contains(err.Error(), "access_token is required") {
-		t.Fatalf("second LoadOrCreate() error = %v, want access_token validation", err)
+	if strings.Contains(text, controlTokenPlaceholder) {
+		t.Fatal("template still contains the control token placeholder")
 	}
 
+	// A second call loads the existing setup-mode file without rewriting it.
+	again, rewrote, err := LoadOrCreate(path)
+	if err != nil {
+		t.Fatalf("second LoadOrCreate() error = %v", err)
+	}
+	if rewrote {
+		t.Fatal("second LoadOrCreate() rewrote the portable template")
+	}
+	if again.Control.Token != cfg.Control.Token || !again.NeedsSetup() {
+		t.Fatalf("reloaded template = %+v, want same token and setup mode", again)
+	}
+
+	// Every fresh template gets an independent random token.
+	other, otherCreated, err := LoadOrCreate(filepath.Join(t.TempDir(), "config.yaml"))
+	if err != nil || !otherCreated {
+		t.Fatalf("second template created=%v error=%v", otherCreated, err)
+	}
+	if len(other.Control.Token) != 64 || other.Control.Token == cfg.Control.Token {
+		t.Fatalf("fresh template tokens are not distinct random hex values: %q vs %q", other.Control.Token, cfg.Control.Token)
+	}
+
+	// Filling onebot.access_token leaves setup mode while preserving the rest.
 	replaced := strings.Replace(text, `access_token: ""`, `access_token: "template-test-token"`, 1)
 	if err := os.WriteFile(path, []byte(replaced), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, created, err := LoadOrCreate(path)
+	configured, createdAfter, err := LoadOrCreate(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created {
+	if createdAfter {
 		t.Fatal("LoadOrCreate() rewrote an existing config")
 	}
-	if cfg.OneBot.AccessToken != "template-test-token" {
-		t.Fatal("existing config token was not loaded")
+	if configured.OneBot.AccessToken != "template-test-token" || configured.NeedsSetup() {
+		t.Fatalf("configured template = %+v, want token and no setup mode", configured)
+	}
+}
+
+func TestSetupModeValidationAndNeedsSetup(t *testing.T) {
+	setup := Default()
+	setup.Control.Enabled = true
+	setup.Control.Token = strings.Repeat("a", 64)
+	setup.OneBot.AccessToken = ""
+	if err := setup.Validate(); err != nil {
+		t.Fatalf("setup-mode Validate() error = %v", err)
+	}
+	if !setup.NeedsSetup() {
+		t.Fatal("control-enabled empty token did not report setup mode")
+	}
+
+	// Control disabled keeps the strict token requirement.
+	disabled := Default()
+	if err := disabled.Validate(); err == nil || !strings.Contains(err.Error(), "access_token is required") {
+		t.Fatalf("control-disabled Validate() error = %v, want access_token requirement", err)
+	}
+	if disabled.NeedsSetup() {
+		t.Fatal("control-disabled config reported setup mode")
+	}
+
+	// A configured token ends setup mode.
+	ready := setup
+	ready.OneBot.AccessToken = "bot-token"
+	if err := ready.Validate(); err != nil {
+		t.Fatalf("configured Validate() error = %v", err)
+	}
+	if ready.NeedsSetup() {
+		t.Fatal("configured config still reported setup mode")
+	}
+
+	// Control enabled still requires a control token.
+	noControlToken := setup
+	noControlToken.Control.Token = ""
+	t.Setenv(ControlTokenEnv, "")
+	if err := noControlToken.Validate(); err == nil || !strings.Contains(err.Error(), "control.token is required") {
+		t.Fatalf("missing control token Validate() error = %v", err)
+	}
+
+	// Multi-account tokens also end setup mode.
+	multi := setup
+	multi.OneBot.Accounts = []OneBotAccount{{SelfID: 10001, AccessToken: "account-token"}}
+	multi.OneBot.DefaultAccount = 10001
+	if err := multi.Validate(); err != nil {
+		t.Fatalf("multi-account setup Validate() error = %v", err)
+	}
+	if multi.NeedsSetup() {
+		t.Fatal("multi-account tokens still reported setup mode")
+	}
+
+	// Bad OneBot URL/token fields still fail even in setup mode.
+	badURL := setup
+	badURL.OneBot.URL = "http://127.0.0.1:3001"
+	if err := badURL.Validate(); err == nil {
+		t.Fatal("setup mode accepted a non-websocket OneBot URL")
+	}
+}
+
+func TestGenerateControlTokenEncoding(t *testing.T) {
+	first, err := generateControlToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := generateControlToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 64 || len(second) != 64 || first == second {
+		t.Fatalf("generated tokens = %q, %q; want distinct 64-char hex", first, second)
+	}
+	if _, err := hex.DecodeString(first); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -1,0 +1,149 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-portable:
+    name: Windows portable release (windows-amd64)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: Otonashi/go.mod
+          cache-dependency-path: |
+            Otonashi/go.sum
+            go-render/go.sum
+
+      - name: Resolve version
+        run: |
+          $ref = $env:GITHUB_REF
+          if ($ref -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF_NAME
+            if ($version.StartsWith('v')) { $version = $version.Substring(1) }
+          } else {
+            $version = 'dev-' + $env:GITHUB_SHA.Substring(0, 7)
+          }
+          if ($version -notmatch '^[0-9A-Za-z._-]+$') {
+            throw "invalid version derived from ref: $version"
+          }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Release version: $version"
+
+      - name: Build static Windows binaries
+        run: |
+          $env:CGO_ENABLED = '0'
+          $env:GOOS = 'windows'
+          $env:GOARCH = 'amd64'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Push-Location Otonashi
+          try {
+            go build -trimpath -ldflags "-s -w" -o ../dist/otonashi.exe ./cmd/Otonashi
+            if ($LASTEXITCODE -ne 0) { throw "build otonashi.exe failed" }
+          } finally {
+            Pop-Location
+          }
+          Push-Location go-render
+          try {
+            go build -trimpath -ldflags "-s -w" -o ../dist/go-render.exe ./cmd/renderer
+            if ($LASTEXITCODE -ne 0) { throw "build go-render.exe failed" }
+          } finally {
+            Pop-Location
+          }
+          Get-ChildItem -LiteralPath dist | Format-Table Name, Length
+
+      - name: Assemble portable directory
+        run: |
+          $stage = 'otonashi-windows-amd64'
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath 'dist/otonashi.exe' -Destination "$stage/otonashi.exe"
+          Copy-Item -LiteralPath 'dist/go-render.exe' -Destination "$stage/go-render.exe"
+          Copy-Item -LiteralPath 'Otonashi/config.example.yaml' -Destination "$stage/config.example.yaml"
+          Copy-Item -LiteralPath 'scripts/README-WINDOWS-PORTABLE.txt' -Destination "$stage/README.txt"
+          if (Test-Path -LiteralPath 'LICENSE') {
+            Copy-Item -LiteralPath 'LICENSE' -Destination "$stage/LICENSE"
+          }
+          foreach ($file in 'otonashi.exe', 'go-render.exe', 'config.example.yaml', 'README.txt') {
+            $path = Join-Path $stage $file
+            if (-not (Test-Path -LiteralPath $path)) { throw "staging missing $file" }
+            if ((Get-Item -LiteralPath $path).Length -le 0) { throw "staging file is empty: $file" }
+          }
+          Get-ChildItem -LiteralPath $stage | Format-Table Name, Length
+
+      - name: Create zip and SHA256SUMS.txt
+        run: |
+          $zip = "otonashi-$env:VERSION-windows-amd64.zip"
+          if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+          Compress-Archive -Path 'otonashi-windows-amd64' -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath 'SHA256SUMS.txt' -Value "$hash  $zip" -Encoding ascii
+          Get-Content -LiteralPath 'SHA256SUMS.txt'
+
+      - name: Verify package
+        run: |
+          $zip = "otonashi-$env:VERSION-windows-amd64.zip"
+          $item = Get-Item -LiteralPath $zip
+          if ($item.Length -le 0) { throw "zip is empty: $zip" }
+          $checksum = (Get-Content -LiteralPath 'SHA256SUMS.txt' -Raw).Trim()
+          if ($checksum -notmatch '^([0-9a-f]{64})  (.+)$') { throw "malformed SHA256SUMS.txt: $checksum" }
+          $expected = $Matches[1]
+          $name = $Matches[2]
+          if ($name -ne $zip) { throw "SHA256SUMS.txt names $name, expected $zip" }
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "sha256 mismatch: $actual != $expected" }
+          $verifyDir = Join-Path $env:RUNNER_TEMP 'otonashi-release-verify'
+          if (Test-Path -LiteralPath $verifyDir) { Remove-Item -LiteralPath $verifyDir -Recurse -Force }
+          Expand-Archive -LiteralPath $zip -DestinationPath $verifyDir -Force
+          foreach ($file in 'otonashi.exe', 'go-render.exe', 'config.example.yaml', 'README.txt') {
+            $path = Join-Path $verifyDir "otonashi-windows-amd64/$file"
+            if (-not (Test-Path -LiteralPath $path)) { throw "zip missing $file" }
+            if ((Get-Item -LiteralPath $path).Length -le 0) { throw "zipped file is empty: $file" }
+          }
+          if (Test-Path -LiteralPath 'LICENSE') {
+            if (-not (Test-Path -LiteralPath (Join-Path $verifyDir 'otonashi-windows-amd64/LICENSE'))) { throw "zip missing LICENSE" }
+          }
+          Write-Host "Verified $zip ($($item.Length) bytes, sha256=$actual)"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: otonashi-windows-amd64
+          path: |
+            otonashi-*-windows-amd64.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $zip = "otonashi-$env:VERSION-windows-amd64.zip"
+          gh release view $tag --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip SHA256SUMS.txt --clobber
+          } else {
+            gh release create $tag $zip SHA256SUMS.txt --title $tag --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "gh release failed with exit code $LASTEXITCODE" }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
@@ -325,4 +327,252 @@ func layersNode(layers pluginconfig.Layers) (*yaml.Node, bool, error) {
 		return nil, false, err
 	}
 	return mapping, fields > 0, nil
+}
+
+// errSetupInvalid marks a rejected first-run setup write. The concrete
+// *setupValidationError carries a safe, path-free message for the API.
+var errSetupInvalid = errors.New("invalid setup configuration")
+
+type setupValidationError struct{ message string }
+
+func (e *setupValidationError) Error() string { return e.message }
+func (e *setupValidationError) Unwrap() error { return errSetupInvalid }
+
+func newSetupValidationError(message string) error {
+	return &setupValidationError{message: message}
+}
+
+// SetupConfig is the whitelisted top-level configuration view returned by
+// GET /api/system/setup. It intentionally carries only a boolean for the
+// OneBot credential; the plaintext access token never leaves the process.
+type SetupConfig struct {
+	OneBotURL      string `json:"onebot_url"`
+	HasAccessToken bool   `json:"has_access_token"`
+	RenderURL      string `json:"render_url"`
+	NeedsSetup     bool   `json:"needs_setup"`
+}
+
+// SetupConfigInput is the validated body of PUT /api/system/setup. An empty
+// AccessToken keeps the stored token unchanged. No other configuration key may
+// be written through this path.
+type SetupConfigInput struct {
+	OneBotURL   string `json:"onebot_url"`
+	AccessToken string `json:"access_token"`
+	RenderURL   string `json:"render_url"`
+}
+
+// ReadSetupConfig reads only onebot.url, onebot.access_token (as a presence
+// boolean) and render.url from the configured YAML file. It tolerates missing
+// sections and reports needs_setup when any of the three required values is
+// absent, but never returns the access token itself.
+func (f *FileStore) ReadSetupConfig() (SetupConfig, error) {
+	if f == nil || strings.TrimSpace(f.path) == "" {
+		return SetupConfig{}, ErrNoConfigFile
+	}
+	original, err := os.ReadFile(f.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return SetupConfig{}, ErrNoConfigFile
+		}
+		return SetupConfig{}, fmt.Errorf("read configuration: %w", withoutPath(err))
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(original, &document); err != nil {
+		return SetupConfig{}, fmt.Errorf("parse configuration: %w", err)
+	}
+	root := documentRoot(&document)
+	var config SetupConfig
+	if root != nil {
+		config.OneBotURL = mappingScalar(root, "onebot", "url")
+		config.HasAccessToken = strings.TrimSpace(mappingScalar(root, "onebot", "access_token")) != ""
+		config.RenderURL = mappingScalar(root, "render", "url")
+	}
+	config.NeedsSetup = strings.TrimSpace(config.OneBotURL) == "" ||
+		!config.HasAccessToken ||
+		strings.TrimSpace(config.RenderURL) == ""
+	return config, nil
+}
+
+// SaveSetupConfig validates the whitelisted setup fields, edits only
+// onebot.url, onebot.access_token (when non-empty) and render.url in the YAML
+// node tree, validates the resulting file with config.Load, keeps the previous
+// bytes in <path>.bak and atomically swaps the new file into place. Every
+// other key, comment and control.token stays untouched.
+func (f *FileStore) SaveSetupConfig(ctx context.Context, input SetupConfigInput) error {
+	if f == nil || strings.TrimSpace(f.path) == "" {
+		return ErrNoConfigFile
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	normalized, err := normalizeSetupInput(input)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	original, err := os.ReadFile(f.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrNoConfigFile
+		}
+		return fmt.Errorf("read configuration: %w", withoutPath(err))
+	}
+	updated, err := replaceSetupConfig(original, normalized)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tempName, err := writeTempFile(f.path, updated)
+	if err != nil {
+		return fmt.Errorf("stage configuration: %w", withoutPath(err))
+	}
+	defer os.Remove(tempName)
+	if _, err := config.Load(tempName); err != nil {
+		return newSetupValidationError("配置校验失败：" + withoutPath(err).Error())
+	}
+	if err := writeFileAtomic(f.path+".bak", original); err != nil {
+		return fmt.Errorf("write configuration backup: %w", withoutPath(err))
+	}
+	if err := renameWithRetry(tempName, f.path); err != nil {
+		return fmt.Errorf("replace configuration: %w", withoutPath(err))
+	}
+	return nil
+}
+
+func normalizeSetupInput(input SetupConfigInput) (SetupConfigInput, error) {
+	oneBotURL, err := validateSetupURL(input.OneBotURL, []string{"ws", "wss"}, "OneBot v11 WS 地址必须是 ws:// 或 wss:// 地址")
+	if err != nil {
+		return SetupConfigInput{}, err
+	}
+	renderURL, err := validateSetupURL(input.RenderURL, []string{"http", "https"}, "渲染服务地址必须是 http:// 或 https:// 地址")
+	if err != nil {
+		return SetupConfigInput{}, err
+	}
+	token := strings.TrimSpace(input.AccessToken)
+	if token != "" {
+		if len(token) > 4096 || strings.ContainsAny(token, "\r\n\t") || strings.IndexFunc(token, unicode.IsControl) >= 0 {
+			return SetupConfigInput{}, newSetupValidationError("OneBot Access Token 格式无效")
+		}
+	}
+	return SetupConfigInput{OneBotURL: oneBotURL, AccessToken: token, RenderURL: renderURL}, nil
+}
+
+func validateSetupURL(raw string, allowedSchemes []string, message string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 2048 || strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", newSetupValidationError(message)
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" || parsed.User != nil {
+		return "", newSetupValidationError(message)
+	}
+	for _, scheme := range allowedSchemes {
+		if parsed.Scheme == scheme {
+			return trimmed, nil
+		}
+	}
+	return "", newSetupValidationError(message)
+}
+
+func documentRoot(document *yaml.Node) *yaml.Node {
+	if document == nil || document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+		return nil
+	}
+	root := document.Content[0]
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil
+	}
+	return root
+}
+
+func mappingScalar(parent *yaml.Node, section, key string) string {
+	if parent == nil || parent.Kind != yaml.MappingNode {
+		return ""
+	}
+	sectionNode := mappingValueNode(parent, section)
+	if sectionNode == nil || sectionNode.Kind != yaml.MappingNode {
+		return ""
+	}
+	value := mappingValueNode(sectionNode, key)
+	if value == nil || value.Kind != yaml.ScalarNode || value.ShortTag() == "!!null" {
+		return ""
+	}
+	return strings.TrimSpace(value.Value)
+}
+
+func mappingValueNode(parent *yaml.Node, key string) *yaml.Node {
+	if parent == nil || parent.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(parent.Content); i += 2 {
+		if parent.Content[i].Value == key {
+			return parent.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// replaceSetupConfig edits only onebot.url, onebot.access_token (when a new
+// token is supplied) and render.url in the YAML node tree. Comments, ordering,
+// control.token and every other configuration field stay as written.
+func replaceSetupConfig(original []byte, input SetupConfigInput) ([]byte, error) {
+	var document yaml.Node
+	if err := yaml.Unmarshal(original, &document); err != nil {
+		return nil, newSetupValidationError("配置文件解析失败")
+	}
+	root := documentRoot(&document)
+	if root == nil {
+		return nil, newSetupValidationError("配置文件根节点必须是映射")
+	}
+	onebot, err := ensureMapping(root, "onebot")
+	if err != nil {
+		return nil, newSetupValidationError(err.Error())
+	}
+	render, err := ensureMapping(root, "render")
+	if err != nil {
+		return nil, newSetupValidationError(err.Error())
+	}
+	if err := setMappingScalar(onebot, "url", input.OneBotURL); err != nil {
+		return nil, err
+	}
+	if input.AccessToken != "" {
+		if err := setMappingScalar(onebot, "access_token", input.AccessToken); err != nil {
+			return nil, err
+		}
+	}
+	if err := setMappingScalar(render, "url", input.RenderURL); err != nil {
+		return nil, err
+	}
+	output, err := yaml.Marshal(&document)
+	if err != nil {
+		return nil, newSetupValidationError("配置文件序列化失败")
+	}
+	return output, nil
+}
+
+func setMappingScalar(parent *yaml.Node, key, value string) error {
+	for i := 0; i+1 < len(parent.Content); i += 2 {
+		if parent.Content[i].Value != key {
+			continue
+		}
+		current := parent.Content[i+1]
+		if current == nil || current.Kind != yaml.ScalarNode {
+			return newSetupValidationError(key + " 必须是字符串")
+		}
+		current.Value = value
+		if current.Tag == "" || current.Tag == "!!null" {
+			current.Tag = "!!str"
+		}
+		return nil
+	}
+	parent.Content = append(parent.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: value})
+	return nil
 }

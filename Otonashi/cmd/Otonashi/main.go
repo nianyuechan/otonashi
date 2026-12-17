@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -59,16 +60,22 @@ func runSafe(fn func() error) (err error) {
 }
 
 func run() error {
-	configPath := flag.String("config", "config.yaml", "path to YAML configuration")
+	configFlag := flag.String("config", "config.yaml", "path to YAML configuration")
 	flag.Parse()
+	configExplicit := false
+	flag.Visit(func(parsed *flag.Flag) {
+		if parsed.Name == "config" {
+			configExplicit = true
+		}
+	})
+	configPath := resolveConfigPath(*configFlag, configExplicit, os.Stat, os.Executable)
 
-	cfg, created, err := config.LoadOrCreate(*configPath)
+	cfg, created, err := config.LoadOrCreate(configPath)
 	if err != nil {
 		return err
 	}
 	if created {
-		fmt.Printf("已生成默认配置模板：%s\n请填写 onebot.access_token（协议端 WebSocket 访问令牌）后重新启动 Otonashi。\n", *configPath)
-		return nil
+		slog.Info("created default configuration", "path", configPath, "setup", cfg.NeedsSetup())
 	}
 	pprofStop, err := observability.StartPprofFromEnv()
 	if err != nil {
@@ -78,7 +85,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return app.RunWith(ctx, cfg, app.Options{
-		ConfigPath: *configPath,
+		ConfigPath: configPath,
 		ExtraPluginsWithDeps: func(deps app.ExtraPluginDeps) []sdk.Plugin {
 			plugins := extensionPluginsWith(deps)
 			return append(plugins,
@@ -113,6 +120,29 @@ func run() error {
 			)
 		},
 	})
+}
+
+// resolveConfigPath picks the configuration file. An explicit -config flag is
+// always honored as written. Without it, the historical cwd config.yaml wins
+// when it already exists; when the cwd has no config.yaml the default is
+// anchored next to the Otonashi executable, so a double-clicked portable exe
+// finds or creates its configuration beside itself regardless of the shell or
+// shortcut working directory.
+func resolveConfigPath(flagValue string, explicit bool, stat func(string) (os.FileInfo, error), executable func() (string, error)) string {
+	if explicit {
+		return flagValue
+	}
+	if _, err := stat(flagValue); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return flagValue
+	}
+	if executable == nil {
+		return flagValue
+	}
+	exePath, err := executable()
+	if err != nil || strings.TrimSpace(exePath) == "" {
+		return flagValue
+	}
+	return filepath.Join(filepath.Dir(exePath), "config.yaml")
 }
 
 // extensionPlugins lists the built-in extension plugins with zero-dependency

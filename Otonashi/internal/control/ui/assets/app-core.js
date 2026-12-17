@@ -10,6 +10,7 @@ import { stopLogsPolling, resetLogsState } from './app-view-logs.js';
   const PORTRAIT_EL = document.querySelector('.ambient__portrait');
   const VIEW_META = {
     overview: { title: '总览', sub: '本机回环 · 运行态、账号路由与触发统计', nav: 'overview' },
+    wizard: { title: '首次向导', sub: '配置 OneBot 与渲染服务 · 保存后需重启生效', nav: 'wizard' },
     plugins: { title: '插件与配置', sub: '运行时启停与分组配置', nav: 'plugins' },
     help: { title: '帮助', sub: '指令总览 · 只读渲染', nav: 'help' },
     system: { title: '系统配置', sub: '只读白名单 · 变更需重启生效', nav: 'system' },
@@ -33,6 +34,7 @@ import { stopLogsPolling, resetLogsState } from './app-view-logs.js';
     plugins: null,
     help: null,
     system: null,
+    wizard: null,
     systemQuery: '',
     revision: 0,
     filters: { query: '', mode: 'all', layout: 'suite', expanded: {} },
@@ -498,6 +500,7 @@ import { stopLogsPolling, resetLogsState } from './app-view-logs.js';
     arrow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>',
     help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.2a2.5 2.5 0 1 1 3.8 2.2c-.9.6-1.4 1.1-1.4 2.2"/><path d="M12 17h.01"/></svg>',
+    wizard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.4"/></svg>',
     logs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
     sidebar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/><path d="m15 9-3 3 3 3"/></svg>',
     sidebarOpen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/><path d="m13 9 3 3-3 3"/></svg>',
