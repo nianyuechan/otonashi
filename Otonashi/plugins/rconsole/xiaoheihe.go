@@ -159,7 +159,7 @@ func (x *xhhClient) fetchTree(ctx context.Context, ref xhhRef) (xhhMeta, error) 
 	request.Header.Set("Referer", "https://www.xiaoheihe.cn/")
 	response, err := x.http.Do(request)
 	if err != nil {
-		return xhhMeta{}, errors.New("rconsole: Heybox request failed")
+		return xhhMeta{}, fmt.Errorf("rconsole: Heybox request failed: %s", requestFailureReason(err))
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -630,7 +630,7 @@ func (p *plugin) xhhImage(ctx context.Context, rawURL string) ([]byte, error) {
 	request.Header.Set("Referer", "https://www.xiaoheihe.cn/")
 	response, err := p.http.Do(request)
 	if err != nil {
-		return nil, errors.New("rconsole: Heybox image request failed")
+		return nil, fmt.Errorf("rconsole: Heybox image request failed: %s", requestFailureReason(err))
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

@@ -137,7 +137,7 @@ func (r *shortResolver) resolveUncached(ctx context.Context, ref videoRef) (vide
 		request.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Otonashi/1.0")
 		response, err := r.client.Do(request)
 		if err != nil {
-			return videoRef{}, errors.New("rconsole: short-link request failed")
+			return videoRef{}, fmt.Errorf("rconsole: short-link request failed: %s", requestFailureReason(err))
 		}
 		location := response.Header.Get("Location")
 		_ = response.Body.Close()

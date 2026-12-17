@@ -25,6 +25,12 @@ const (
 
 var autoURLPattern = regexp.MustCompile(`(?i)https?://`)
 
+// defaultAutoBlockedDomains are pages that require a QQ login or only expose a
+// client-side SPA shell to the headless renderer. Automatic link/card
+// processing skips them by default instead of replying with a blank or
+// "loading" skeleton screenshot; explicit #网页截图 commands are unaffected.
+var defaultAutoBlockedDomains = []string{"pd.qq.com", "qun.qq.com"}
+
 type autoSettings struct {
 	settings
 	Mode              sdk.WebpageMode
@@ -46,6 +52,9 @@ func loadAutoSettings(view sdk.ConfigView) autoSettings {
 		ScreenshotQuality: 85,
 	}
 	if view == nil {
+		if result.DomainPolicyErr == nil {
+			result.settings.BlockedDomains = mergeDefaultAutoBlockedDomains(result.settings.BlockedDomains)
+		}
 		return result
 	}
 	if raw, ok := view.Get("mode"); ok {
@@ -87,6 +96,25 @@ func loadAutoSettings(view sdk.ConfigView) autoSettings {
 	}
 	result.ReplyErrors = configBool(view, "reply_errors", false)
 	result.IncludeText = configBool(view, "include_text", false)
+	if result.DomainPolicyErr == nil {
+		result.settings.BlockedDomains = mergeDefaultAutoBlockedDomains(result.settings.BlockedDomains)
+	}
+	return result
+}
+
+func mergeDefaultAutoBlockedDomains(blocked []string) []string {
+	result := append([]string(nil), blocked...)
+	seen := make(map[string]struct{}, len(result)+len(defaultAutoBlockedDomains))
+	for _, domain := range result {
+		seen[domain] = struct{}{}
+	}
+	for _, domain := range defaultAutoBlockedDomains {
+		if _, exists := seen[domain]; exists {
+			continue
+		}
+		seen[domain] = struct{}{}
+		result = append(result, domain)
+	}
 	return result
 }
 
@@ -315,6 +343,7 @@ func autoErrorText(err error) string {
 	case errors.Is(err, sdk.ErrWebpageBlocked):
 		return msgBlocked
 	case errors.Is(err, errTargetTooLarge), errors.Is(err, errScreenshotEmpty), errors.Is(err, errScreenshotBroken),
+		errors.Is(err, errScreenshotBlank),
 		errors.Is(err, sdk.ErrWebpageDisabled), errors.Is(err, sdk.ErrWebpageUnavailable),
 		errors.Is(err, sdk.ErrWebpageTooLarge), errors.Is(err, sdk.ErrCapabilityRequired):
 		// Default-on quiet mode: size/screenshot/service-unavailable failures do

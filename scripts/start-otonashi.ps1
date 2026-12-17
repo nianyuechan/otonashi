@@ -17,6 +17,8 @@
 #   -WebpageConcurrency <N>    网页池并发，-AllowWebpage 时默认 2
 #   -WebpageProxy <URL>        网页出站上游代理，仅 -AllowWebpage 时传递
 #   -NoRender                  不启动 go-render
+#   -KeepEnvironmentProxy      保留继承的失效本机回环代理（默认启动前清除不可达的
+#                              本机 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY）
 #
 # 安全约束：
 #   - 不打印 -WebpageProxy、OneBot / render token 或 config.local.yaml 正文。
@@ -38,6 +40,7 @@ param(
     [string]$WebpageProxy = '',
     [int]$WebpageTimeout = 0,
     [switch]$NoRender,
+    [switch]$KeepEnvironmentProxy,
     [string]$LogDirectory = '',
     [string]$StatusAddr = '',
     [int]$KeepLogFiles = 20
@@ -55,6 +58,92 @@ function Resolve-RepoPath {
         return [System.IO.Path]::GetFullPath($candidate)
     }
     return [System.IO.Path]::GetFullPath((Join-Path $root $candidate))
+}
+
+function Test-TcpEndpointOpen {
+    param([string]$EndpointHost, [int]$Port, [int]$TimeoutMilliseconds = 300)
+    $client = $null
+    try {
+        $client = [System.Net.Sockets.TcpClient]::new()
+        $task = $client.ConnectAsync($EndpointHost, $Port)
+        if (-not $task.Wait($TimeoutMilliseconds)) {
+            return $false
+        }
+        return $client.Connected
+    } catch {
+        return $false
+    } finally {
+        if ($null -ne $client) {
+            $client.Dispose()
+        }
+    }
+}
+
+function Get-LoopbackProxyEndpoint {
+    param([string]$RawValue)
+    if ([string]::IsNullOrWhiteSpace($RawValue)) {
+        return $null
+    }
+    $candidate = $RawValue.Trim()
+    if ($candidate -notmatch '^[A-Za-z][A-Za-z0-9+.-]*://') {
+        $candidate = 'http://' + $candidate
+    }
+    $uri = $null
+    if (-not [System.Uri]::TryCreate($candidate, [System.UriKind]::Absolute, [ref]$uri)) {
+        return $null
+    }
+    if ($uri.Scheme -notin @('http', 'https', 'socks', 'socks5', 'socks5h')) {
+        return $null
+    }
+    $endpointHost = $uri.DnsSafeHost
+    if ($endpointHost -notin @('127.0.0.1', 'localhost', '::1')) {
+        return $null
+    }
+    $defaultPort = switch ($uri.Scheme) {
+        'https' { 443 }
+        'socks' { 1080 }
+        'socks5' { 1080 }
+        'socks5h' { 1080 }
+        default { 80 }
+    }
+    $endpointPort = if ($uri.Port -gt 0) { $uri.Port } else { $defaultPort }
+    return [pscustomobject]@{
+        Host = $endpointHost
+        Port = $endpointPort
+        Name = "${endpointHost}:${endpointPort}"
+    }
+}
+
+# Shell/desktop launchers often leave a loopback proxy variable pointing at a
+# stopped local proxy process (for example 127.0.0.1:7897). Only reject a
+# loopback endpoint that refuses a quick TCP connection: remote proxies and
+# locally configured, listening proxies remain untouched.
+function Clear-DeadLoopbackProxyEnvironment {
+    $deadNames = @()
+    $deadEndpoints = @()
+    $proxyVariables = [Environment]::GetEnvironmentVariables()
+    foreach ($name in @($proxyVariables.Keys)) {
+        if ([string]$name -notmatch '^(?i)(http_proxy|https_proxy|all_proxy)$') {
+            continue
+        }
+        $endpoint = Get-LoopbackProxyEndpoint -RawValue ([string]$proxyVariables[$name])
+        if ($null -eq $endpoint) {
+            continue
+        }
+        if (Test-TcpEndpointOpen -EndpointHost $endpoint.Host -Port $endpoint.Port) {
+            continue
+        }
+        $deadNames += [string]$name
+        $deadEndpoints += $endpoint.Name
+    }
+    if ($deadNames.Count -eq 0) {
+        return
+    }
+    foreach ($name in ($deadNames | Select-Object -Unique)) {
+        Remove-Item -LiteralPath ("Env:" + $name) -ErrorAction SilentlyContinue
+    }
+    $summary = ($deadEndpoints | Select-Object -Unique) -join ', '
+    Write-Host "检测到不可达的本机代理（$summary），已为本次启动清除失效的 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY 环境变量（仅影响当前启动进程，不修改系统设置）。"
 }
 
 function ConvertTo-LoopbackEndpoint {
@@ -565,6 +654,9 @@ if (-not (Test-Path -LiteralPath $configPath)) {
 }
 if ($WebpageTimeout -gt 0) {
     Write-Warning '-WebpageTimeout 为兼容参数；当前 go-render 没有 -webpage-timeout 开关，本次不向子进程传递。'
+}
+if (-not $KeepEnvironmentProxy) {
+    Clear-DeadLoopbackProxyEnvironment
 }
 
 # 先做冲突检测，避免 go build 覆盖正在运行的同路径二进制。

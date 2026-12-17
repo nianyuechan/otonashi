@@ -755,6 +755,7 @@ func TestAutoErrorText(t *testing.T) {
 		{fmt.Errorf("wrap: %w", sdk.ErrWebpageDisabled), ""},
 		{fmt.Errorf("wrap: %w", sdk.ErrWebpageUnavailable), ""},
 		{fmt.Errorf("wrap: %w", errScreenshotBroken), ""},
+		{fmt.Errorf("wrap: %w", errScreenshotBlank), ""},
 		{fmt.Errorf("wrap: %w", errTargetTooLarge), ""},
 		{fmt.Errorf("wrap: %w", errTargetDomainBlocked), msgDomainBlocked},
 		{errors.New("plain"), msgAutoGenericError},

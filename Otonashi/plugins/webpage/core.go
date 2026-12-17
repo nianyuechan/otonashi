@@ -23,6 +23,7 @@ var (
 	errTargetSPAHint    = errors.New("webpage target looks like a single-page application")
 	errScreenshotEmpty  = errors.New("webpage screenshot is empty")
 	errScreenshotBroken = errors.New("webpage screenshot is not a valid PNG/JPEG")
+	errScreenshotBlank  = errors.New("webpage screenshot is blank")
 )
 
 type contentTypeError struct {
@@ -247,7 +248,52 @@ func screenshotDimensions(data []byte) (int, int, string, error) {
 	if format != "png" && format != "jpeg" {
 		return 0, 0, "", errScreenshotBroken
 	}
+	if screenshotIsBlank(data) {
+		return 0, 0, "", errScreenshotBlank
+	}
 	return config.Width, config.Height, format, nil
+}
+
+// screenshotIsBlank conservatively rejects a fully blank, near-white/light-gray
+// capture (for example an SPA waiting on a login redirect). Real pages keep
+// text, borders, images or color variation well beyond these thresholds.
+func screenshotIsBlank(data []byte) bool {
+	picture, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	bounds := picture.Bounds()
+	if bounds.Empty() {
+		return false
+	}
+	width, height := bounds.Dx(), bounds.Dy()
+	step := 1
+	if int64(width)*int64(height) > 4_000_000 {
+		step = 2
+	}
+	var sampled, light int64
+	minLum, maxLum := 255, 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y += step {
+		for x := bounds.Min.X; x < bounds.Max.X; x += step {
+			r, g, b, _ := picture.At(x, y).RGBA()
+			r8, g8, b8 := uint8(r>>8), uint8(g>>8), uint8(b>>8)
+			lum := (int(r8)*299 + int(g8)*587 + int(b8)*114) / 1000
+			if lum < minLum {
+				minLum = lum
+			}
+			if lum > maxLum {
+				maxLum = lum
+			}
+			if r8 >= 235 && g8 >= 235 && b8 >= 235 {
+				light++
+			}
+			sampled++
+		}
+	}
+	if sampled == 0 {
+		return false
+	}
+	return light*1000 >= sampled*995 && maxLum-minLum <= 16
 }
 
 func screenshotSegment(data []byte, format string) sdk.Segment {
@@ -272,6 +318,8 @@ func screenshotErrorText(err error) string {
 		return fmt.Sprintf("网页截图超过 %d MiB，已取消发送。", sdk.MaxRenderImageBytes>>20)
 	case errors.Is(err, errScreenshotBroken):
 		return "网页截图不是有效的 PNG/JPEG，已取消发送。"
+	case errors.Is(err, errScreenshotBlank):
+		return "网页截图为空白图，已取消发送。"
 	default:
 		return "网页截图无效，已取消发送。"
 	}
