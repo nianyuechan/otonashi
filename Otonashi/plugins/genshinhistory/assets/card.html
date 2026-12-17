@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>原史 · 米游社观测枢</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{margin:0;padding:0;background:transparent}
+body{width:760px;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;color:#1b244d;-webkit-font-smoothing:antialiased}
+.card{position:relative;width:760px;padding:24px;background:transparent}
+.glass{position:relative;overflow:hidden;border-radius:28px;border:1px solid rgba(255,255,255,.96);padding:26px 30px 22px;
+background:linear-gradient(158deg,#fcfdff 0%,#f1f6ff 52%,#e6eeff 100%);
+box-shadow:inset 0 0 0 1px rgba(106,133,230,.20),0 18px 46px rgba(48,58,120,.12)}
+.wash{position:absolute;inset:0;pointer-events:none;border-radius:28px;
+background:radial-gradient(circle at 88% 8%,rgba(169,196,255,.36) 0%,rgba(169,196,255,0) 46%),
+radial-gradient(circle at 8% 92%,rgba(135,160,242,.22) 0%,rgba(135,160,242,0) 48%),
+linear-gradient(180deg,rgba(255,255,255,.72) 0%,rgba(246,250,255,.84) 100%)}
+.motif{position:absolute;right:18px;bottom:44px;width:126px;height:126px;opacity:.085;pointer-events:none}
+.glass>*:not(.wash):not(.motif){position:relative;z-index:1}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.head-main{flex:1;min-width:0}
+.kicker-row{display:flex;align-items:center;gap:8px;height:24px}
+.kicker{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 12px;border-radius:999px;
+background:rgba(255,255,255,.82);border:1px solid rgba(255,255,255,.96);box-shadow:0 4px 12px rgba(86,96,170,.08);
+font-size:11px;line-height:24px;font-weight:700;letter-spacing:.14em;color:#4f5e9c;white-space:nowrap}
+.kicker .dot{width:6px;height:6px;border-radius:50%;background:#6a85e6;box-shadow:0 0 0 3px rgba(106,133,230,.14)}
+.category{display:inline-flex;align-items:center;height:24px;padding:0 11px;border-radius:999px;
+background:rgba(106,133,230,.10);border:1px solid rgba(106,133,230,.22);
+font-size:11px;line-height:24px;font-weight:700;letter-spacing:.06em;color:#3f4f8c;white-space:nowrap}
+.title{margin-top:10px;font-size:28px;line-height:36px;font-weight:800;letter-spacing:-.01em;color:#1b244d;word-break:break-word;
+display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.meta{margin-top:8px;font-size:12px;line-height:18px;letter-spacing:.08em;color:#6f7fab;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon-box{flex:0 0 88px;width:88px;height:88px;border-radius:20px;overflow:hidden;
+background:linear-gradient(145deg,#f4f7ff,#e2ebff);border:1px solid rgba(255,255,255,.96);
+box-shadow:0 8px 20px rgba(48,58,120,.10),inset 0 0 0 1px rgba(106,133,230,.16)}
+.icon-box img{display:block;width:88px;height:88px;object-fit:cover}
+.sections{margin-top:18px;display:flex;flex-direction:column;gap:12px}
+.section{padding:16px 20px;border-radius:18px;
+background:linear-gradient(180deg,rgba(255,255,255,.86) 0%,rgba(244,248,255,.78) 100%);
+border:1px solid rgba(118,145,232,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.94),0 6px 16px rgba(31,40,82,.04)}
+.section-heading{margin-bottom:8px;font-size:16px;line-height:24px;font-weight:800;color:#2b386b;letter-spacing:.01em;word-break:break-word}
+.para{font-size:14px;line-height:25px;color:#394062;font-weight:500;word-break:break-word}
+.para + .para{margin-top:8px}
+.excerpt-note{margin-top:14px;padding:10px 14px;border-radius:14px;border:1px dashed rgba(106,133,230,.34);
+background:rgba(255,255,255,.62);font-size:13px;line-height:22px;font-weight:600;color:#4f5e9c}
+.source-row{margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+font-size:12px;line-height:18px;color:#6f7fab;letter-spacing:.06em}
+.source-label{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.source-meta{flex:0 0 auto;font-weight:700;color:#4f5e9c;white-space:nowrap}
+.footer{margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+font-size:11.5px;line-height:18px;font-weight:600;color:#6f7fab;letter-spacing:.11em}
+.footer-brand{display:inline-flex;align-items:center;gap:6px;color:#4f5f91}
+.footer-brand svg{width:14px;height:14px;color:#6a85e6}
+.ready-sentinel{width:0;height:0}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="glass">
+    <div class="wash"></div>
+    <svg class="motif" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+      <path d="M60 12 C69 34, 86 51, 108 60 C86 69, 69 86, 60 108 C51 86, 34 69, 12 60 C34 51, 51 34, 60 12 Z" stroke="#6a85e6" stroke-width="3" fill="rgba(106,133,230,0.16)" />
+      <circle cx="60" cy="60" r="8" fill="#6a85e6" />
+      <path d="M98 18 L101 25 L108 28 L101 31 L98 38 L95 31 L88 28 L95 25 Z" fill="#6a85e6" />
+    </svg>
+    <header class="head">
+      <div class="head-main">
+        <div class="kicker-row">
+          <span class="kicker"><span class="dot"></span>MIYOUSHE · OBC</span>
+          <span class="category">{{.Category}}</span>
+        </div>
+        <h1 class="title">{{.Title}}</h1>
+        <div class="meta">{{.Meta}}</div>
+      </div>
+      {{if .HasIcon}}<div class="icon-box"><img src="{{.IconURI}}" alt="" /></div>{{end}}
+    </header>
+    <section class="sections">
+      {{range .Sections}}
+      <article class="section">
+        {{if .Heading}}<h2 class="section-heading">{{.Heading}}</h2>{{end}}
+        {{range .Paragraphs}}<p class="para">{{.}}</p>{{end}}
+      </article>
+      {{end}}
+    </section>
+    {{if .Truncated}}<div class="excerpt-note">节选，完整词条见米游社观测枢</div>{{end}}
+    <div class="source-row">
+      <span class="source-label">{{.SourceLabel}}</span>
+      <span class="source-meta">{{.SourceMeta}}</span>
+    </div>
+    <footer class="footer">
+      <span class="footer-brand">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2.5 C14.2 7.2, 16.8 9.8, 21.5 12 C16.8 14.2, 14.2 16.8, 12 21.5 C9.8 16.8, 7.2 14.2, 2.5 12 C7.2 9.8, 9.8 7.2, 12 2.5 Z" stroke="currentColor" stroke-width="1.8" fill="rgba(106,133,230,0.16)" />
+          <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+        </svg>
+        <span>{{.FooterLeft}}</span>
+      </span>
+      <span>{{.FooterRight}}</span>
+    </footer>
+  </div>
+  <div id="ready" class="ready-sentinel" aria-hidden="true"></div>
+</main>
+</body>
+</html>

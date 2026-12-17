@@ -1,6 +1,6 @@
 package app
 
-// extensions_e2e_test.go mounts the eleven extension plugins exactly like
+// extensions_e2e_test.go mounts the twelve extension plugins exactly like
 // cmd/Otonashi/main.go (Options.ExtraPlugins), then drives real messages through
 // the dispatcher, plugin manager, SQLite store and fake OneBot. It proves that
 // the control-plane catalogue exposes a valid ConfigSchema for every extension
@@ -39,6 +39,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/reminder"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rhythmsign"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/texttools"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/whoatme"
 )
 
 // animeCalendarTransport keeps the anime extension offline in the app E2E:
@@ -77,6 +78,7 @@ func extensionE2EPlugins() []sdk.Plugin {
 		bakery.New(),
 		party.New(),
 		p520.New(),
+		whoatme.New(),
 	}
 }
 
@@ -132,7 +134,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 	go func() { done <- application.Run(ctx) }()
 	for _, id := range []string{
 		"logier.help", "gomoku", "texttools", "reminder", "idiom",
-		"minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520",
+		"minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520", "whoatme",
 	} {
 		waitForRunningPlugin(t, application, id)
 	}
@@ -140,7 +142,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 
 	// 1. Every extension exposes a valid control-plane ConfigSchema and runs in
 	// the explicit extension priority band 40-49.
-	extensionIDs := []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520"}
+	extensionIDs := []string{"gomoku", "texttools", "reminder", "idiom", "minigames", "rhythmsign", "anime", "notecard", "bakery", "party", "p520", "whoatme"}
 	for _, id := range extensionIDs {
 		schema, ok := application.controlCatalog.Schema(id)
 		if !ok {
@@ -268,6 +270,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 	expectReply(700, 900, "#md 手账测试", "【文字手账】")
 	expectReply(700, 4242, "#买面包", "刚出炉的面包")
 	expectReply(700, 4242, "#派对帮助", "【派对帮助】")
+	expectReply(700, 4242, "谁艾特我", "最近 7 天没人艾特你哦")
 
 	// anime with use_picture switched off still replies with the text calendar
 	// through the real control-plane settings save path.
@@ -356,7 +359,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 		t.Fatalf("#游艺帮助 lost remaining games after party disable: %s", withoutParty)
 	}
 
-	// 5. Disabling all eleven extensions in group 700 silences every command, empties
+	// 5. Disabling all twelve extensions in group 700 silences every command, empties
 	// both directories and removes the 游艺/工具 rows from #音无帮助.
 	for _, id := range extensionIDs {
 		save(id, pluginconfig.Layers{Groups: map[string]map[string]any{"10001:700": {"enabled": false}}})
@@ -371,6 +374,7 @@ func TestExtensionPluginsControlPlaneHotDisable(t *testing.T) {
 	expectSilent(700, 900, "#md 不应渲染")
 	expectSilent(700, 4242, "#买面包")
 	expectSilent(700, 4242, "#派对帮助")
+	expectSilent(700, 4242, "谁艾特我")
 
 	emptyGames := strings.Join(reply(700, 4242, "#游艺帮助"), "\n")
 	if !strings.Contains(emptyGames, "当前没有已运行且启用的功能") {

@@ -24,12 +24,14 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nianyuechan/otonashi/Otonashi/internal/config"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/genshinhistory"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
 	miaoprofile "github.com/nianyuechan/otonashi/Otonashi/plugins/miao/profile"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rconsole"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/xianxin"
 )
 
 // This file is the default-assembly regression slice. The M0 replay suite and
@@ -714,7 +716,7 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 	// 1. The default product set is registered and running, and the disabled
 	// debug catch-all is absent.
 	wantIDs := []string{
-		"builtin.system", "deer.core", rconsole.PluginID,
+		"builtin.system", "deer.core", rconsole.PluginID, xianxin.PluginID,
 		logier.CPMakerPluginID, logier.CustomAPIPluginID, logier.EmojiHubPluginID,
 		logier.ExitPluginID, logier.HelloPluginID, logier.HelpPluginID,
 		logier.FortunePluginID, logier.MarryPluginID, logier.PluginID, // poke exports the unqualified id
@@ -724,6 +726,7 @@ func TestDefaultProductAssemblyRegression(t *testing.T) {
 		miaoprofile.PluginID,
 		webpage.PluginID, webpage.GitHubPluginID, webpage.AutoPluginID,
 		stats.PluginID,
+		genshinhistory.PluginID,
 	}
 	sort.Strings(wantIDs)
 	if got := application.plugins.RunningPluginIDs(); !equalStrings(got, wantIDs) {

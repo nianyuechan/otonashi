@@ -107,11 +107,11 @@ func TestControlCatalogExposesSchemasForBuiltinPlugins(t *testing.T) {
 	defer application.Close()
 
 	required := []string{
-		"rconsole", "logier.poke", "logier.sign", "logier.jrys", "logier.marry",
+		"rconsole", "xianxin", "logier.poke", "logier.sign", "logier.jrys", "logier.marry",
 		"logier.suangua", "logier.tarot", "logier.help", "logier.cpmaker",
 		"logier.welcome", "logier.exit", "logier.hello", "logier.emojihub",
 		"logier.customapi", "deer.core", "webpage", "webpage.auto", "webpage.github",
-		"memes.core", "stats", "miao.profile",
+		"memes.core", "stats", "miao.profile", "genshinhistory",
 		// A registered shared namespace has settings but no sdk.Plugin.
 		"logier.illustration",
 	}

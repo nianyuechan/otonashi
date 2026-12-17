@@ -3,13 +3,10 @@ package rconsole
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
-	cryptorand "crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"html/template"
 	"image"
 	_ "image/gif"
@@ -17,20 +14,16 @@ import (
 	_ "image/png"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
@@ -40,15 +33,17 @@ import (
 
 // Miyoushe mirrors the safety budget of the Xiaohongshu pipeline: one API
 // response and one cover download are capped, one image is capped at 5 MiB, and
-// one video stream is capped at 50 MiB before it can reach a temp file.
+// one video stream is capped at 50 MiB before it can reach a temp file. The
+// transport-level limits and host policy live in pluginkit/miyoushe.go.
 const (
-	miyousheAPIBaseDefault    = "https://bbs-api.miyoushe.com"
-	miyousheAPITimeout        = 8 * time.Second
-	miyousheAPIResponseLimit  = 2 << 20
-	miyousheImageLimit        = 5 << 20
-	miyousheVideoLimit        = 50 << 20
-	miyousheRedirectLimit     = 5
-	miyousheRequestTimeout    = 8 * time.Second
+	miyousheAPIBaseDefault    = pluginkit.MiyousheAPIBaseDefault
+	miyousheAPITimeout        = pluginkit.MiyousheAPITimeout
+	miyousheAPIResponseLimit  = pluginkit.MiyousheAPIResponseLimit
+	miyousheImageLimit        = pluginkit.MiyousheImageLimit
+	miyousheVideoLimit        = pluginkit.MiyousheVideoLimit
+	miyousheRedirectLimit     = pluginkit.MiyousheRedirectLimit
+	miyousheRequestTimeout    = pluginkit.MiyousheRequestTimeout
+	miyousheDSSalt            = pluginkit.MiyousheDSSalt
 	miyousheCoverTimeout      = 2500 * time.Millisecond
 	miyousheVideoTimeout      = 5 * time.Minute
 	miyousheMetadataCacheTTL  = 10 * time.Minute
@@ -58,20 +53,13 @@ const (
 	miyousheGalleryMaxWidth   = 1280
 	miyousheGalleryMaxImages  = 9
 	miyousheGalleryWorkers    = 3
-	miyousheMaxURLLength      = 16384
 	miyousheMinVideoSizeKnown = int64(0)
-	miyousheDSSalt            = "ZSHlXeQUBis52qD1kEgKt5lUYed4b7Bb"
-	miyousheUserAgent         = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-	miyousheReferer           = "https://www.miyoushe.com/"
 )
 
 var (
-	errMiyousheUpstream    = errors.New("rconsole: Miyoushe post is unavailable")
+	errMiyousheUpstream    = pluginkit.ErrMiyousheUpstream
 	errMiyousheVideoTooBig = errors.New("rconsole: Miyoushe video exceeds the size limit")
 	errMiyousheVideoNoURL  = errors.New("rconsole: Miyoushe video direct URL is unavailable")
-
-	miyousheHTMLTagPattern = regexp.MustCompile(`(?s)<[^>]*>`)
-	miyousheSpacePattern   = regexp.MustCompile(`[ \t\r\n\f\v]+`)
 )
 
 // miyousheStats is the post interaction row shown in the 2x2 panel.
@@ -147,48 +135,10 @@ type miyousheClient struct {
 // cannot turn an allowlisted hostname into a loopback or RFC1918 connection.
 var miyousheSharedHTTPClient = newMiyousheHTTPClient()
 
+// newMiyousheHTTPClient is a thin alias for the shared pluginkit pool so the
+// rconsole tests can keep exercising the production transport fields.
 func newMiyousheHTTPClient() *http.Client {
-	jar, _ := cookiejar.New(nil)
-	dialer := &net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control: func(network, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return errors.New("rconsole: Miyoushe dial address is malformed")
-			}
-			ip := net.ParseIP(host)
-			if ip == nil {
-				return errors.New("rconsole: Miyoushe dial address is not an IP")
-			}
-			if !miyoushePublicIP(ip) {
-				return errors.New("rconsole: Miyoushe dial target is not public")
-			}
-			return nil
-		},
-	}
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			DialContext:           dialer.DialContext,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          64,
-			MaxIdleConnsPerHost:   16,
-			IdleConnTimeout:       60 * time.Second,
-			TLSHandshakeTimeout:   5 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		},
-		Jar:           jar,
-		CheckRedirect: miyousheCheckRedirect,
-	}
-}
-
-func miyoushePublicIP(ip net.IP) bool {
-	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-		return false
-	}
-	return ip.IsGlobalUnicast()
+	return pluginkit.NewMiyousheHTTPClient()
 }
 
 func newMiyousheClient(client *http.Client, base string, now func() time.Time) (*miyousheClient, error) {
@@ -228,98 +178,29 @@ func newMiyousheClient(client *http.Client, base string, now func() time.Time) (
 		if parsed.Port() != "" {
 			return nil, errors.New("rconsole: Miyoushe API base must not use an explicit port")
 		}
-		if !isMiyousheOfficialHost(parsed.Hostname()) {
+		if !pluginkit.IsMiyousheOfficialHost(parsed.Hostname()) {
 			return nil, errors.New("rconsole: Miyoushe API base host is not allowlisted")
 		}
 	}
 	return &miyousheClient{http: client, apiBase: parsed, now: now, testMode: testMode}, nil
 }
 
-func isMiyousheDomain(host, domain string) bool {
-	return host == domain || strings.HasSuffix(host, "."+domain)
-}
-
-// isMiyousheOfficialHost accepts the first-party web/API domains using label
-// boundaries, so evilmiyoushe.com and evilmihoyo.com never pass.
-func isMiyousheOfficialHost(host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	return isMiyousheDomain(host, "miyoushe.com") || isMiyousheDomain(host, "mihoyo.com")
-}
-
-// isMiyousheImageHost is the media gate for covers, avatars and inline images.
-func isMiyousheImageHost(host string) bool {
-	return isMiyousheOfficialHost(host)
-}
-
-// isMiyousheVideoHost additionally allows the Tencent VOD hosts observed in
-// Miyoushe vod_list payloads. Domain-label matching keeps evilmyqcloud.com out.
-func isMiyousheVideoHost(host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	return isMiyousheOfficialHost(host) ||
-		isMiyousheDomain(host, "vod2.myqcloud.com") ||
-		isMiyousheDomain(host, "vod.myqcloud.com")
-}
-
 func miyousheCheckRedirect(request *http.Request, via []*http.Request) error {
-	if len(via) > miyousheRedirectLimit {
-		return fmt.Errorf("rconsole: Miyoushe redirect exceeds %d hops", miyousheRedirectLimit)
-	}
-	if request == nil || request.URL == nil {
-		return errors.New("rconsole: Miyoushe redirect target is missing")
-	}
-	if !miyousheRedirectAllowed(request.URL) {
-		return errors.New("rconsole: Miyoushe redirect target rejected")
-	}
-	if request.Header != nil {
-		request.Header.Del("Authorization")
-		request.Header.Del("Proxy-Authorization")
-	}
-	return nil
+	return pluginkit.MiyousheCheckRedirect(request, via)
 }
 
 func miyousheRedirectAllowed(target *url.URL) bool {
-	if target == nil || target.Host == "" || target.User != nil {
-		return false
-	}
-	if target.Scheme != "http" && target.Scheme != "https" {
-		return false
-	}
-	if port := target.Port(); port != "" && port != "80" && port != "443" {
-		return false
-	}
-	host := target.Hostname()
-	return isMiyousheOfficialHost(host) || isMiyousheVideoHost(host)
+	return pluginkit.MiyousheRedirectAllowed(target)
 }
 
 // normalizeMiyousheMediaURL turns protocol-relative links into HTTPS and drops
 // every host outside the media allowlist. Signed query tokens are preserved.
 func normalizeMiyousheMediaURL(raw string) string {
-	return normalizeMiyousheMediaURLWith(raw, isMiyousheImageHost)
+	return pluginkit.NormalizeMiyousheMediaURL(raw)
 }
 
 func normalizeMiyousheVideoURL(raw string) string {
-	return normalizeMiyousheMediaURLWith(raw, isMiyousheVideoHost)
-}
-
-func normalizeMiyousheMediaURLWith(raw string, allowed func(string) bool) string {
-	raw = strings.ReplaceAll(raw, `\/`, "/")
-	raw = html.UnescapeString(strings.TrimSpace(raw))
-	if raw == "" || len(raw) > miyousheMaxURLLength || strings.ContainsAny(raw, " \t\r\n") {
-		return ""
-	}
-	parsed, err := parsePossibleURL(raw)
-	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
-		return ""
-	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return ""
-	}
-	if !allowed(parsed.Hostname()) {
-		return ""
-	}
-	parsed.Scheme = "https"
-	parsed.Fragment = ""
-	return parsed.String()
+	return pluginkit.NormalizeMiyousheVideoURL(raw)
 }
 
 func (m *miyousheClient) bindStore(store sdk.KVStore) {
@@ -434,7 +315,7 @@ func (m *miyousheClient) request(ctx context.Context, method, rawURL, accept str
 		if parsed.Scheme != "http" && parsed.Scheme != "https" {
 			return nil, errors.New("rconsole: Miyoushe URL rejected by host policy")
 		}
-		if !isMiyousheVideoHost(parsed.Hostname()) {
+		if !pluginkit.IsMiyousheVideoHost(parsed.Hostname()) {
 			return nil, errors.New("rconsole: Miyoushe URL rejected by host policy")
 		}
 	}
@@ -442,45 +323,16 @@ func (m *miyousheClient) request(ctx context.Context, method, rawURL, accept str
 	if err != nil {
 		return nil, errors.New("rconsole: build Miyoushe request")
 	}
-	request.Header.Set("Accept", accept)
-	request.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
-	request.Header.Set("User-Agent", miyousheUserAgent)
-	request.Header.Set("Referer", miyousheReferer)
-	if api {
-		request.Header.Set("x-rpc-app_version", "2.87.0")
-		request.Header.Set("x-rpc-client_type", "4")
-		ds, err := miyousheDS(m.now())
-		if err != nil {
-			return nil, err
-		}
-		request.Header.Set("DS", ds)
+	if err := pluginkit.SetMiyousheHeaders(request, accept, api, m.now()); err != nil {
+		return nil, err
 	}
 	return m.http.Do(request)
 }
 
-// miyousheDS builds the standard Miyoushe dynamic signature. The upstream
-// JavaScript helper declared its loop variable without initialising it, so the
-// random suffix was always empty; this implementation fixes that bug and always
-// emits six alphanumeric characters.
+// miyousheDS keeps the package-local seam used by the rconsole tests while the
+// implementation lives in pluginkit.
 func miyousheDS(now time.Time) (string, error) {
-	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-	if now.IsZero() {
-		now = time.Now()
-	}
-	random := make([]byte, 6)
-	if _, err := io.ReadFull(cryptorand.Reader, random); err != nil {
-		return "", errors.New("rconsole: Miyoushe DS randomness is unavailable")
-	}
-	var builder strings.Builder
-	builder.Grow(len(random))
-	for _, value := range random {
-		builder.WriteByte(alphabet[int(value)%len(alphabet)])
-	}
-	r := builder.String()
-	t := now.Unix()
-	sum := md5.Sum([]byte(fmt.Sprintf("salt=%s&t=%d&r=%s", miyousheDSSalt, t, r)))
-	c := fmt.Sprintf("%x", sum)
-	return fmt.Sprintf("%d,%s,%s", t, r, c), nil
+	return pluginkit.MiyousheDS(now)
 }
 
 func decodeMiyousheObject(payload []byte) (map[string]any, error) {
@@ -789,7 +641,7 @@ func miyousheDirectVideoURL(raw string) bool {
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Port() != "" {
 		return false
 	}
-	if !isMiyousheVideoHost(parsed.Hostname()) {
+	if !pluginkit.IsMiyousheVideoHost(parsed.Hostname()) {
 		return false
 	}
 	path := strings.ToLower(parsed.Path)
@@ -958,20 +810,7 @@ func miyousheAnyInt(value any) int64 {
 // cleanMiyousheText strips HTML tags/entities, control characters and repeated
 // whitespace. It never truncates; callers choose their own budget.
 func cleanMiyousheText(value string) string {
-	value = strings.ReplaceAll(value, `\/`, "/")
-	value = html.UnescapeString(value)
-	value = miyousheHTMLTagPattern.ReplaceAllString(value, " ")
-	value = strings.Map(func(r rune) rune {
-		if r == '\u200b' || r == '\ufeff' || (unicode.IsControl(r) && r != '\n' && r != '\t') {
-			return -1
-		}
-		if unicode.IsSpace(r) {
-			return ' '
-		}
-		return r
-	}, value)
-	value = miyousheSpacePattern.ReplaceAllString(value, " ")
-	return strings.TrimSpace(value)
+	return pluginkit.CleanMiyousheText(value)
 }
 
 func truncateMiyousheText(value string, limit int) string {
@@ -1003,27 +842,7 @@ func (m *miyousheClient) downloadImage(ctx context.Context, rawURL string) ([]by
 	if normalizeMiyousheMediaURL(rawURL) == "" {
 		return nil, errors.New("rconsole: Miyoushe image host is not allowlisted")
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, miyousheRequestTimeout)
-	defer cancel()
-	response, err := m.request(requestCtx, http.MethodGet, rawURL, "image/jpeg,image/png,image/webp,image/gif;q=0.9", false)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("rconsole: Miyoushe image status %d", response.StatusCode)
-	}
-	if response.ContentLength > miyousheImageLimit {
-		return nil, errors.New("rconsole: Miyoushe image exceeds 5 MiB")
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, miyousheImageLimit+1))
-	if err != nil {
-		return nil, errors.New("rconsole: Miyoushe image read failed")
-	}
-	if len(data) > miyousheImageLimit {
-		return nil, errors.New("rconsole: Miyoushe image exceeds 5 MiB")
-	}
-	return data, nil
+	return pluginkit.DownloadMiyousheImage(ctx, m.http, rawURL)
 }
 
 func (m *miyousheClient) openVideo(ctx context.Context, rawURL string) (io.ReadCloser, int64, error) {
@@ -1529,28 +1348,11 @@ func (p *miyoushePrefetch) cleanup() {
 }
 
 func buildMiyousheGalleryNodes(title string, frames [][]byte, selfID int64, now time.Time) []sdk.ForwardNode {
-	if len(frames) == 0 {
-		return nil
-	}
-	if selfID <= 0 {
-		selfID = 1
-	}
-	displayTitle := cleanMiyousheText(title)
-	if displayTitle == "" {
-		displayTitle = "米游社图集"
-	}
-	nodes := make([]sdk.ForwardNode, 0, len(frames)+1)
-	nodes = append(nodes, sdk.ForwardNode{
-		Name: "OTONASHI", UserID: selfID, Time: now.Unix(),
-		Content: []sdk.Segment{sdk.Text(fmt.Sprintf("【米游社图集】%s\n共 %d 张", displayTitle, len(frames)))},
+	return pluginkit.BuildMiyousheGalleryNodes(title, frames, selfID, now, pluginkit.MiyousheGalleryOptions{
+		HeaderName:  "OTONASHI",
+		NodeName:    "MIYOUSHE · RCONSOLE",
+		TitlePrefix: "【米游社图集】",
 	})
-	for _, frame := range frames {
-		nodes = append(nodes, sdk.ForwardNode{
-			Name: "MIYOUSHE · RCONSOLE", UserID: selfID, Time: now.Unix(),
-			Content: []sdk.Segment{sdk.ImageJPEG(frame)},
-		})
-	}
-	return nodes
 }
 
 func (p *plugin) enqueueMiyoushe(job miyousheJob) bool {

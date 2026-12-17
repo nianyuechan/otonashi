@@ -5,6 +5,7 @@ import (
 
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/deer"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/genshinhistory"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/memes"
 	miaoprofile "github.com/nianyuechan/otonashi/Otonashi/plugins/miao/profile"
@@ -12,6 +13,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/stats"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/system"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/webpage"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/xianxin"
 )
 
 // registerBuiltinPlugins wires the built-in business plugins. Registration
@@ -140,6 +142,8 @@ func (a *App) registerBuiltinPlugins(emojiTable emojiAccountTable) error {
 				return rconsole.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 			},
 		}),
+		// 米游社社区指令（闲心插件第一期纯 Go 重写）：图片帖、热门话题与文本查询。
+		xianxin.New(xianxin.Options{Logger: logger}),
 		deer.New(deer.Options{
 			BackgroundImageWithOrigin: func(ctx context.Context, request deer.BackgroundImageRequest) deer.BackgroundImage {
 				background := ResolveCardBackground(ctx, illustration, deer.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
@@ -152,5 +156,7 @@ func (a *App) registerBuiltinPlugins(emojiTable emojiAccountTable) error {
 		// The statistics slice only reads the core collector; it declares no
 		// storage capability and never writes plugin state of its own.
 		stats.New(stats.Options{Provider: statsProvider{app: a}}),
+		// 原史：米游社观测枢原神百科词条查询，零本地题库，只访问官方公开接口。
+		genshinhistory.New(genshinhistory.Options{}),
 	})
 }

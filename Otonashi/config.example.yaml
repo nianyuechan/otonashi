@@ -183,6 +183,19 @@ plugins:
         enabled: true
         send_video: true
         max_video_mb: 70
+    # 米游社社区指令（闲心插件第一期纯 Go 重写）：#cos/#cosdby 图片帖、
+    # #同人 图片帖、#热门话题、#cos详情/#同人详情，以及 #wiki/#攻略 文字列表。
+    # 图片下载走米游社官方 CDN 白名单与 5 MiB 上限；群聊单图直发、多图合并转发，
+    # 私聊逐张发送。enabled 可在 groups 分层中按群覆盖作为群开关；
+    # cooldown_seconds 为同一用户在该群（或私聊）的冷却秒数，0 关闭冷却。
+    xianxin:
+      defaults:
+        enabled: true
+        cooldown_seconds: 5
+        is_reply_multi: false
+        is_exact_match: true
+        cos_random_max: 100
+        cos_dby_random_max: 40
     # 网页检查（plain HTTP 静态解析 + go-render 无头浏览器截图/解析）。
     # 默认关闭且仅限主人触发；开启前还需让 go-render 启动参数带
     # -allow-webpage。-allow-webpage=false 或后端不可用时，静态解析与
@@ -290,3 +303,15 @@ plugins:
         window: day
         cooldown_seconds: 3
         show_footnotes: true
+    # 原史（genshinhistory）：查询米游社观测枢原神百科词条（角色、武器、
+    # 圣遗物、书籍、地名等），零本地题库。命令 #原史 关键词（群聊与私聊均生效，
+    # 可带或不带 #）。只访问官方 miHoYo/Miyoushe 域名（api-takumi.mihoyo.com、
+    # api-static.mihoyo.com 及官方图片 CDN），单请求 8 秒超时、响应/图标各
+    # 2 MiB 上限；结果进程内 LRU+TTL 缓存，图片渲染失败自动退回纯文本。
+    genshinhistory:
+      defaults:
+        enabled: true
+        use_picture: true
+        group_enabled: true
+        cooldown_seconds: 5
+        cache_ttl_minutes: 30
