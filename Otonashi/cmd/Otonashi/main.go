@@ -22,6 +22,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/anime"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/bakery"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/daily"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/gachasim"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/gomoku"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/idiom"
@@ -149,14 +150,14 @@ func resolveConfigPath(flagValue string, explicit bool, stat func(string) (os.Fi
 
 // extensionPlugins lists the built-in extension plugins with zero-dependency
 // defaults. It stays the canonical list for tests and offline callers; run()
-// mounts the same fourteen plugins once through extensionPluginsWith so anime,
+// mounts the same fifteen plugins once through extensionPluginsWith so anime,
 // party, rhythmsign, bakery and minigames can receive the shared illustration
 // provider.
 func extensionPlugins() []sdk.Plugin {
 	return extensionPluginsWith(app.ExtraPluginDeps{})
 }
 
-// extensionPluginsWith mounts the same fourteen extension plugins once, wiring
+// extensionPluginsWith mounts the same fifteen extension plugins once, wiring
 // anime, party, rhythmsign, bakery and minigames' optional shared illustration
 // providers when the built-in assembly supplied one. Each plugin reads its own plugins.settings.<id> switches and
 // declares a control-plane ConfigSchema; most share the extension priority band
@@ -196,6 +197,7 @@ func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 		rhythmsign.NewWithOptions(rhythmsignOptions),
 		anime.NewWithOptions(animeOptions),
 		notecard.New(),
+		daily.New(),
 		bakery.NewWithOptions(bakeryOptions),
 		party.NewWithOptions(partyOptions),
 		p520.New(),

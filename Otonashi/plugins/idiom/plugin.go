@@ -1,13 +1,15 @@
-// Package idiom hosts a short emoji riddle in a group. Every command is explicit
-// so unrelated conversations never incur a store lookup.
+// Package idiom hosts the emoji idiom guessing game: a multi-round 60-second
+// streak session with direct four-character answers, cumulative leaderboard
+// and crystal-glass cards, all driven by explicit commands or an active
+// session in the current conversation.
 package idiom
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,129 +17,512 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
-const PluginID = "idiom"
-const window = 2 * time.Minute
+const (
+	PluginID = "idiom"
+	Version  = "2.0.0"
+	Priority = 43
+)
 
-var puzzles = []struct{ clue, answer string }{
-	{"🐍 🖌️ 🦶", "画蛇添足"}, {"🐔 ✈️ 🐶 ⬆️", "鸡飞狗跳"}, {"👂 🐔 💃", "闻鸡起舞"}, {"🐮 🎻", "对牛弹琴"}, {"🦊 🐯", "狐假虎威"}, {"🐑 🏃 🛠️ 🏠", "亡羊补牢"}, {"🌳 ⏳ 🐇", "守株待兔"}, {"🐲 ✍️ 👁️", "画龙点睛"},
-	{"🏹 🦅 🦅", "一箭双雕"}, {"🙉 🔔", "掩耳盗铃"}, {"🐸 🕳️ ⬆️ ☁️", "坐井观天"}, {"🐴 🏁 🏆", "马到成功"}, {"🗻 🌊 🌊", "排山倒海"}, {"🐤 🐤 🦢 🐤", "鹤立鸡群"}, {"🥛 💧 🚗 🔥", "杯水车薪"}, {"🤲 🌙 💧", "水中捞月"},
-	{"🐉 🐯 🐾", "龙腾虎跃"}, {"🎨 🫓 🍽️", "画饼充饥"}, {"🤐 🍶", "守口如瓶"}, {"🔥 ⬆️ 🛢️", "火上浇油"}, {"❄️ 🎁 🪵", "雪中送炭"}, {"🪨 2️⃣ 🐦", "一石二鸟"}, {"3️⃣ ❤️ 2️⃣ 💭", "三心二意"}, {"5️⃣ 🎨 6️⃣ 🌈", "五颜六色"},
-	{"7️⃣ ⬆️ 8️⃣ ⬇️", "七上八下"}, {"9️⃣ 🐂 1️⃣ 🪶", "九牛一毛"}, {"👴 ⛰️ ⛏️", "愚公移山"}, {"🔪 🚣 🗡️", "刻舟求剑"}, {"🙈 🐘 🖐️", "盲人摸象"}, {"👉 🦌 ➡️ 🐴", "指鹿为马"}, {"🌅 3️⃣ 🌆 4️⃣", "朝三暮四"}, {"🛡️ ⚔️", "自相矛盾"},
+const playPattern = `^[#/](?:表情猜成语|猜成语(?:\s*\p{Han}{4})?|成语答案|跳过成语|结束猜成语|成语排行榜)$`
+
+const (
+	commandStart     = "start"
+	commandAnswer    = "answer"
+	commandReveal    = "reveal"
+	commandSkip      = "skip"
+	commandEnd       = "end"
+	commandBoard     = "board"
+	defaultStartNote = "发送四字成语即可抢答，答对自动进入下一轮"
+)
+
+// Random is the minimal deterministic RNG surface used to pick puzzles.
+type Random interface {
+	Intn(n int) int
 }
 
-type round struct {
-	Puzzle int
-	Host   int64
-	ID     uint64
-	Closed bool
+// Options injects the clock and RNG factory for tests and offline callers.
+type Options struct {
+	Now    func() time.Time
+	Random func() Random
 }
-type plugin struct{}
 
-func New() sdk.Plugin { return plugin{} }
+type plugin struct {
+	now    func() time.Time
+	random func() Random
+}
+
+type globalRandom struct{}
+
+func (globalRandom) Intn(n int) int {
+	if n <= 1 {
+		return 0
+	}
+	return rand.IntN(n)
+}
+
+// New builds the plugin with production defaults.
+func New() sdk.Plugin { return NewWithOptions(Options{}) }
+
+// NewWithOptions builds the plugin with an injected clock and RNG factory.
+func NewWithOptions(options Options) sdk.Plugin {
+	now := options.Now
+	if now == nil {
+		now = time.Now
+	}
+	random := options.Random
+	if random == nil {
+		random = func() Random { return globalRandom{} }
+	}
+	return plugin{now: now, random: random}
+}
+
 func (plugin) Descriptor() sdk.Descriptor {
-	return sdk.Descriptor{ID: PluginID, Version: "1.0.0", Priority: 43, Description: "表情猜成语", Events: []string{"message"}, Capabilities: []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityStorage}}
-}
-func (plugin) ConfigSchema() sdk.ConfigSchema {
-	return sdk.ConfigSchema{
-		Description: "表情猜成语",
-		Fields: []sdk.ConfigField{{
-			Key: "enabled", Kind: sdk.ConfigFieldBool, Default: true,
-			Title: "启用", Description: "关闭后该插件不再响应，下一次消息即生效",
-		}},
+	return sdk.Descriptor{
+		ID:           PluginID,
+		Version:      Version,
+		Priority:     Priority,
+		Description:  "表情猜成语：60 秒连答与排行榜",
+		Events:       []string{"message"},
+		Capabilities: []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityStorage, sdk.CapabilityRender},
 	}
 }
+
+func (plugin) ConfigSchema() sdk.ConfigSchema { return configSchema() }
+
 func (plugin) Start(context.Context) error { return nil }
 func (plugin) Stop(context.Context) error  { return nil }
-func (plugin) Register(r sdk.Router) error {
-	return r.Rule(sdk.Rule{ID: "idiom.play", Event: "message", Pattern: `^[#/](?:(?:表情)?猜成语|成语答案|猜成语\s*\p{Han}{4})$`, Description: "发起表情猜成语或抢答", Permission: sdk.PermissionAll}, play)
+
+func (p plugin) Register(router sdk.Router) error {
+	if cardTemplateErr != nil {
+		return cardTemplateErr
+	}
+	if err := router.Rule(sdk.Rule{
+		ID: "idiom.play", Event: "message", Pattern: playPattern,
+		Permission:  sdk.PermissionAll,
+		Description: "发起表情猜成语或抢答（#猜成语 / #成语答案 / #跳过成语 / #结束猜成语 / #成语排行榜）",
+	}, p.play); err != nil {
+		return err
+	}
+	// Direct four-character answers are handled by an accept hook rather than
+	// a broad regex rule: a catch-all rule would enter the command arbiter and
+	// make unrelated four-character commands yield to this plugin.
+	return router.Accept(p.acceptDirectAnswer)
 }
-func play(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
-	reply := func(s string) (sdk.Result, error) { return pluginkit.ReplyText(ctx, c, s) }
-	if c == nil || c.Event == nil {
+
+func (p plugin) currentTime() time.Time {
+	now := p.now
+	if now == nil {
+		now = time.Now
+	}
+	return now()
+}
+
+func (p plugin) newRandom() Random {
+	if p.random == nil {
+		return globalRandom{}
+	}
+	source := p.random()
+	if source == nil {
+		return globalRandom{}
+	}
+	return source
+}
+
+func (p plugin) eligible(c *sdk.Context, cfg Config) (string, bool) {
+	if c == nil || c.Event == nil || c.Sender == nil {
+		return "", false
+	}
+	if !cfg.Enabled {
+		return "", false
+	}
+	if c.Event.SelfID != 0 && c.Event.UserID == c.Event.SelfID {
+		return "", false
+	}
+	text := pluginkit.CommandText(c.Event)
+	if c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
+		return "", false
+	}
+	return text, true
+}
+
+func parsePlayCommand(text string) (string, string) {
+	raw := strings.TrimLeft(strings.TrimSpace(text), "#/")
+	switch raw {
+	case "表情猜成语":
+		return commandStart, ""
+	case "成语答案":
+		return commandReveal, ""
+	case "跳过成语":
+		return commandSkip, ""
+	case "结束猜成语":
+		return commandEnd, ""
+	case "成语排行榜":
+		return commandBoard, ""
+	}
+	if strings.HasPrefix(raw, "猜成语") {
+		rest := strings.TrimSpace(strings.TrimPrefix(raw, "猜成语"))
+		if rest == "" {
+			return commandStart, ""
+		}
+		return commandAnswer, rest
+	}
+	return "", ""
+}
+
+func (p plugin) play(ctx context.Context, c *sdk.Context) (sdk.Result, error) {
+	cfg := configFor(configViewOf(c))
+	text, ok := p.eligible(c, cfg)
+	if !ok {
 		return sdk.Next, nil
 	}
-	if !enabled(c.Config) {
+	command, arg := parsePlayCommand(text)
+	switch command {
+	case commandStart:
+		return p.startSession(ctx, c, cfg)
+	case commandAnswer:
+		return p.answer(ctx, c, cfg, arg, false)
+	case commandReveal:
+		return p.reveal(ctx, c, cfg)
+	case commandSkip:
+		return p.skip(ctx, c, cfg)
+	case commandEnd:
+		return p.end(ctx, c, cfg)
+	case commandBoard:
+		return p.leaderboard(ctx, c, cfg)
+	default:
 		return sdk.Next, nil
 	}
-	if text := pluginkit.CommandText(c.Event); c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
+}
+
+func (p plugin) acceptDirectAnswer(ctx context.Context, c *sdk.Context) (sdk.AcceptDecision, error) {
+	if c == nil || c.Event == nil || c.Sender == nil || c.Store == nil {
+		return sdk.AcceptNextPlugin, nil
+	}
+	cfg := configFor(configViewOf(c))
+	if !cfg.Enabled {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if c.Event.SelfID != 0 && c.Event.UserID == c.Event.SelfID {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if accountIDOf(c) <= 0 || userIDOf(c) <= 0 {
+		return sdk.AcceptNextPlugin, nil
+	}
+	text := pluginkit.CommandText(c.Event)
+	if !isFourHan(text) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	if c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
+		return sdk.AcceptNextPlugin, nil
+	}
+	result, err := p.answer(ctx, c, cfg, text, true)
+	if err != nil {
+		return sdk.AcceptReturn, err
+	}
+	if result == sdk.Stop {
+		return sdk.AcceptReturn, nil
+	}
+	return sdk.AcceptNextPlugin, nil
+}
+
+func configViewOf(c *sdk.Context) sdk.ConfigView {
+	if c == nil {
+		return nil
+	}
+	return c.Config
+}
+
+func replyText(ctx context.Context, c *sdk.Context, text string) (sdk.Result, error) {
+	return pluginkit.ReplyText(ctx, c, text)
+}
+
+func noActiveSessionText(game session, exists bool) string {
+	if exists && game.Closed {
+		return "本局已结束，发送 #猜成语 开启新一局。"
+	}
+	return "当前没有进行中的猜成语局，发送 #猜成语 开启一局。"
+}
+
+func (p plugin) startSession(ctx context.Context, c *sdk.Context, cfg Config) (sdk.Result, error) {
+	if c.Store == nil {
+		return replyText(ctx, c, "猜成语存储暂不可用，请稍后再试。")
+	}
+	account, group, user := accountIDOf(c), groupIDOf(c), userIDOf(c)
+	if account <= 0 || user <= 0 {
 		return sdk.Next, nil
 	}
-	e := c.Event
-	if e.GroupID <= 0 {
-		return reply("请到群里发送 #猜成语，和大家一起猜吧。")
-	}
-	if e.UserID <= 0 || c.Runtime.AccountID <= 0 {
-		return sdk.Next, nil
-	}
-	key := fmt.Sprintf("round:%d:%d", c.Runtime.AccountID, e.GroupID)
-	cmd := strings.TrimLeft(pluginkit.CommandText(e), "#/")
-	start := cmd == "表情猜成语" || cmd == "猜成语"
-	raw, err := c.Store.Get(ctx, key)
-	var game round
-	if errors.Is(err, sdk.ErrKeyNotFound) {
-		raw = nil
-	} else if err != nil {
-		return sdk.Stop, err
-	} else if json.Unmarshal(raw, &game) != nil || game.Puzzle < 0 || game.Puzzle >= len(puzzles) {
-		return reply("这道题暂时读不到，稍后再试吧。")
-	}
-	save := func(ttl time.Duration) (bool, error) {
-		buf, err := json.Marshal(game)
+	now := p.currentTime()
+	key := sessionKey(account, group, user)
+	round := time.Duration(cfg.RoundSeconds) * time.Second
+	rng := p.newRandom()
+	for attempt := 0; attempt < maxCASAttempts; attempt++ {
+		raw, game, exists, err := loadSession(ctx, c.Store, key)
 		if err != nil {
-			return false, err
+			if errors.Is(err, errSessionCorrupt) {
+				return replyText(ctx, c, "这道题暂时读不到，稍后再试吧。")
+			}
+			return sdk.Stop, err
 		}
-		return c.Store.CompareAndSwap(ctx, key, raw, buf, ttl)
-	}
-	if raw == nil || game.Closed {
-		if !start {
-			return reply("本轮已结束，发送 #猜成语 出一道新题。")
+		if sessionActive(game, exists, now) {
+			text := fmt.Sprintf("【表情猜成语】本局正在进行中（第 %d 轮，剩余 %d 秒）。\n%s\n发送四字成语即可抢答。",
+				game.Round, remainingSeconds(now, game.Deadline), puzzles[game.Puzzle].clue)
+			return replyText(ctx, c, text)
 		}
-		game = round{Puzzle: rand.IntN(len(puzzles)), Host: e.UserID, ID: rand.Uint64()}
-		ok, err := save(window)
+		index, used := choosePuzzle(rng, nil)
+		next := session{
+			Version: sessionVersion, Host: user, Puzzle: index, Used: used, Round: 1,
+			Deadline: now.Add(round).UnixMilli(), StartedAt: now.UnixMilli(),
+			Scores: map[string]int{},
+		}
+		ok, err := commitSession(ctx, c.Store, key, raw, next)
 		if err != nil {
 			return sdk.Stop, err
 		}
 		if !ok {
-			return reply("已有群友出题了，发送 #猜成语 查看。")
+			continue
 		}
+		return p.replyRound(ctx, c, cfg, next, user, defaultStartNote, now)
 	}
-	q := puzzles[game.Puzzle]
-	if start {
-		return reply("【表情猜成语】\n" + q.clue + "\n发送 #猜成语 加四字答案。每轮 2 分钟，出题人可发 #成语答案。")
-	}
-	reveal := cmd == "成语答案"
-	if reveal && game.Host != e.UserID {
-		return reply("只有出题人可以提前揭晓答案。")
-	}
-	if !reveal && strings.TrimSpace(strings.TrimPrefix(cmd, "猜成语")) != q.answer {
-		return reply("还差一点，再看看这组表情吧。\n" + q.clue)
-	}
-	game.Closed = true
-	ok, err := save(time.Second)
-	if err != nil {
-		return sdk.Stop, err
-	}
-	if !ok {
-		return reply("这轮已经结束，发送 #猜成语 再试一题。")
-	}
-	if reveal {
-		return reply("本轮答案是「" + q.answer + "」。")
-	}
-	_, err = c.Reply(ctx, sdk.At(e.UserID), sdk.Text(" 答对啦！就是「"+q.answer+"」。"))
-	return sdk.Stop, err
+	return replyText(ctx, c, "开局的人太多了，请稍后再试。")
 }
 
-func enabled(view sdk.ConfigView) bool {
-	if view == nil {
-		return true
+func (p plugin) answer(ctx context.Context, c *sdk.Context, cfg Config, submitted string, direct bool) (sdk.Result, error) {
+	if c.Store == nil {
+		if direct {
+			return sdk.Next, nil
+		}
+		return replyText(ctx, c, "猜成语存储暂不可用，请稍后再试。")
 	}
-	raw, ok := view.Get("enabled")
-	if !ok {
-		return true
+	account, group, user := accountIDOf(c), groupIDOf(c), userIDOf(c)
+	if account <= 0 || user <= 0 {
+		return sdk.Next, nil
 	}
-	var on bool
-	if err := json.Unmarshal(raw, &on); err != nil {
-		return true
+	submitted = strings.TrimSpace(submitted)
+	now := p.currentTime()
+	key := sessionKey(account, group, user)
+	round := time.Duration(cfg.RoundSeconds) * time.Second
+	rng := p.newRandom()
+	seenRound := -1
+	for attempt := 0; attempt < maxCASAttempts; attempt++ {
+		raw, game, exists, err := loadSession(ctx, c.Store, key)
+		if err != nil {
+			if errors.Is(err, errSessionCorrupt) {
+				if direct {
+					return sdk.Next, nil
+				}
+				return replyText(ctx, c, "这道题暂时读不到，稍后再试吧。")
+			}
+			return sdk.Stop, err
+		}
+		if !sessionActive(game, exists, now) {
+			if direct {
+				return sdk.Next, nil
+			}
+			return replyText(ctx, c, noActiveSessionText(game, exists))
+		}
+		if seenRound >= 0 && game.Round != seenRound {
+			// The round moved on while this answer was retrying a CAS, so the
+			// round was already resolved by another message; never score twice.
+			if direct {
+				return sdk.Next, nil
+			}
+			if game.LastAnswer == submitted && game.LastRound == seenRound {
+				return replyText(ctx, c, "这一轮已经被抢答啦，新的一轮已经开始。\n"+puzzles[game.Puzzle].clue)
+			}
+			return replyText(ctx, c, "这道题已经更新啦，新的一题：\n"+puzzles[game.Puzzle].clue)
+		}
+		seenRound = game.Round
+		current := puzzles[game.Puzzle]
+		if submitted != current.answer {
+			if direct {
+				return sdk.Next, nil
+			}
+			return replyText(ctx, c, "还差一点，再看看这组表情吧。\n"+current.clue)
+		}
+		next := game
+		next.Scores = cloneScores(game.Scores)
+		next.Scores[strconv.FormatInt(user, 10)]++
+		next.CorrectTotal++
+		next.LastAnswer = current.answer
+		next.LastRound = game.Round
+		next.LastWinner = user
+		next.Round = game.Round + 1
+		next.Puzzle, next.Used = choosePuzzle(rng, game.Used)
+		next.Deadline = now.Add(round).UnixMilli()
+		ok, err := commitSession(ctx, c.Store, key, raw, next)
+		if err != nil {
+			return sdk.Stop, err
+		}
+		if !ok {
+			continue
+		}
+		if err := addLeaderboardPoint(ctx, c.Store, boardKey(account, group, user), user, now); err != nil {
+			return sdk.Stop, err
+		}
+		notice := fmt.Sprintf("答对啦！「%s」+1 分，进入第 %d 轮", current.answer, next.Round)
+		return p.replyRound(ctx, c, cfg, next, user, notice, now)
 	}
-	return on
+	if direct {
+		return sdk.Next, nil
+	}
+	return replyText(ctx, c, "抢答的人太多了，请稍后再试。")
+}
+
+func (p plugin) reveal(ctx context.Context, c *sdk.Context, cfg Config) (sdk.Result, error) {
+	if c.Store == nil {
+		return replyText(ctx, c, "猜成语存储暂不可用，请稍后再试。")
+	}
+	account, group, user := accountIDOf(c), groupIDOf(c), userIDOf(c)
+	if account <= 0 || user <= 0 {
+		return sdk.Next, nil
+	}
+	now := p.currentTime()
+	_, game, exists, err := loadSession(ctx, c.Store, sessionKey(account, group, user))
+	if err != nil {
+		if errors.Is(err, errSessionCorrupt) {
+			return replyText(ctx, c, "这道题暂时读不到，稍后再试吧。")
+		}
+		return sdk.Stop, err
+	}
+	if !sessionActive(game, exists, now) {
+		return replyText(ctx, c, noActiveSessionText(game, exists))
+	}
+	q := puzzles[game.Puzzle]
+	text := fmt.Sprintf("【表情猜成语 · 成语答案】\n第 %d 轮答案：「%s」\n线索：%s\n释义：%s\n剩余 %d 秒，仍可继续抢答；发送 #跳过成语 可进入下一题。",
+		game.Round, q.answer, q.clue, q.hint, remainingSeconds(now, game.Deadline))
+	return replyText(ctx, c, text)
+}
+
+func (p plugin) skip(ctx context.Context, c *sdk.Context, cfg Config) (sdk.Result, error) {
+	if c.Store == nil {
+		return replyText(ctx, c, "猜成语存储暂不可用，请稍后再试。")
+	}
+	account, group, user := accountIDOf(c), groupIDOf(c), userIDOf(c)
+	if account <= 0 || user <= 0 {
+		return sdk.Next, nil
+	}
+	now := p.currentTime()
+	key := sessionKey(account, group, user)
+	round := time.Duration(cfg.RoundSeconds) * time.Second
+	rng := p.newRandom()
+	seenRound := -1
+	for attempt := 0; attempt < maxCASAttempts; attempt++ {
+		raw, game, exists, err := loadSession(ctx, c.Store, key)
+		if err != nil {
+			if errors.Is(err, errSessionCorrupt) {
+				return replyText(ctx, c, "这道题暂时读不到，稍后再试吧。")
+			}
+			return sdk.Stop, err
+		}
+		if !sessionActive(game, exists, now) {
+			return replyText(ctx, c, noActiveSessionText(game, exists))
+		}
+		if seenRound >= 0 && game.Round != seenRound {
+			return p.replyRound(ctx, c, cfg, game, user, "这一题已被抢先完成，继续当前新题", now)
+		}
+		seenRound = game.Round
+		current := puzzles[game.Puzzle]
+		next := game
+		next.Skipped++
+		next.LastAnswer = current.answer
+		next.LastRound = game.Round
+		next.LastWinner = 0
+		next.Round = game.Round + 1
+		next.Puzzle, next.Used = choosePuzzle(rng, game.Used)
+		next.Deadline = now.Add(round).UnixMilli()
+		ok, err := commitSession(ctx, c.Store, key, raw, next)
+		if err != nil {
+			return sdk.Stop, err
+		}
+		if !ok {
+			continue
+		}
+		notice := fmt.Sprintf("已跳过：答案「%s」（%s）· 进入第 %d 轮", current.answer, current.hint, next.Round)
+		return p.replyRound(ctx, c, cfg, next, user, notice, now)
+	}
+	return replyText(ctx, c, "操作的人太多了，请稍后再试。")
+}
+
+func (p plugin) end(ctx context.Context, c *sdk.Context, cfg Config) (sdk.Result, error) {
+	if c.Store == nil {
+		return replyText(ctx, c, "猜成语存储暂不可用，请稍后再试。")
+	}
+	account, group, user := accountIDOf(c), groupIDOf(c), userIDOf(c)
+	if account <= 0 || user <= 0 {
+		return sdk.Next, nil
+	}
+	now := p.currentTime()
+	key := sessionKey(account, group, user)
+	for attempt := 0; attempt < maxCASAttempts; attempt++ {
+		raw, game, exists, err := loadSession(ctx, c.Store, key)
+		if err != nil {
+			if errors.Is(err, errSessionCorrupt) {
+				return replyText(ctx, c, "这道题暂时读不到，稍后再试吧。")
+			}
+			return sdk.Stop, err
+		}
+		if !exists {
+			return replyText(ctx, c, "当前没有进行中的猜成语局。")
+		}
+		if game.Closed {
+			return p.replySettlement(ctx, c, cfg, game, now)
+		}
+		next := game
+		next.Closed = true
+		ok, err := commitSession(ctx, c.Store, key, raw, next)
+		if err != nil {
+			return sdk.Stop, err
+		}
+		if !ok {
+			continue
+		}
+		return p.replySettlement(ctx, c, cfg, next, now)
+	}
+	return replyText(ctx, c, "结束失败，请稍后再试。")
+}
+
+func (p plugin) leaderboard(ctx context.Context, c *sdk.Context, cfg Config) (sdk.Result, error) {
+	if c.Store == nil {
+		return replyText(ctx, c, "猜成语存储暂不可用，请稍后再试。")
+	}
+	account, group, user := accountIDOf(c), groupIDOf(c), userIDOf(c)
+	if account <= 0 || user <= 0 {
+		return sdk.Next, nil
+	}
+	_, board, err := loadLeaderboard(ctx, c.Store, boardKey(account, group, user))
+	if err != nil {
+		if errors.Is(err, errBoardCorrupt) {
+			return replyText(ctx, c, "排行榜数据暂时读不到，稍后再试吧。")
+		}
+		return sdk.Stop, err
+	}
+	scopeText := "本群"
+	if group <= 0 {
+		scopeText = "私聊"
+	}
+	entries := sortedScores(board.Counts, maxBoardRows, rankBarMaxWidth)
+	view := buildBoardView(entries, scopeText)
+	fallback := boardFallback(view)
+	if !cfg.UsePicture || c.Render == nil || cardTemplate == nil {
+		return replyText(ctx, c, fallback)
+	}
+	return p.sendCard(ctx, c, view, fallback)
+}
+
+func (p plugin) replyRound(ctx context.Context, c *sdk.Context, cfg Config, game session, user int64, notice string, now time.Time) (sdk.Result, error) {
+	view := buildRoundView(cfg, game, user, notice, now)
+	fallback := roundFallback(view)
+	if !cfg.UsePicture || c.Render == nil || cardTemplate == nil {
+		return replyText(ctx, c, fallback)
+	}
+	return p.sendCard(ctx, c, view, fallback)
+}
+
+func (p plugin) replySettlement(ctx context.Context, c *sdk.Context, cfg Config, game session, now time.Time) (sdk.Result, error) {
+	view := buildSettlementView(game, now)
+	fallback := settlementFallback(view)
+	if !cfg.UsePicture || c.Render == nil || cardTemplate == nil {
+		return replyText(ctx, c, fallback)
+	}
+	return p.sendCard(ctx, c, view, fallback)
 }
