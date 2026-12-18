@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=760, initial-scale=1">
+<title>{{.Title}}</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:760px;background:transparent;color:#1b2b59;font:15px "Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+.card{width:760px;padding:24px}
+.glass{position:relative;isolation:isolate;border-radius:30px;padding:20px 14px;overflow:hidden;border:1px solid #fff;
+background:radial-gradient(ellipse at 95% 0%,#c9ddff,transparent 45%),radial-gradient(ellipse at 0 75%,#dce6ff,transparent 55%),linear-gradient(145deg,#fcfdff,#eaf1ff 52%,#f5faff);
+box-shadow:inset 0 0 0 1px #a7c0f966,0 10px 24px #2442831a}
+.ribbon{position:absolute;right:0;top:0;z-index:-1}
+header,.line,.metrics,footer,.brand,.row{display:flex;align-items:center}
+header,.line,footer{justify-content:space-between}
+header{height:92px;padding:0 12px 10px}
+.brand,footer,.eyebrow{color:#6178ae;font:bold 12px Arial,sans-serif;letter-spacing:1.6px}
+.brand{gap:8px}
+h1{font-size:32px;line-height:46px;letter-spacing:1px;color:#172c68}
+time,.tag{font-size:14px;font-weight:700;color:#3858ac;background:#ffffffbb;border:1px solid white;border-radius:22px;padding:7px 13px}
+.metrics{height:72px;padding-bottom:12px;gap:10px}
+.metric{flex:1;display:flex;align-items:center;justify-content:center;gap:12px;border:1px solid white;border-radius:18px;background:#ffffff99;height:60px;color:#526693}
+strong{font:bold 26px Arial,sans-serif;color:#1d387b}
+section{border-radius:22px;background:linear-gradient(135deg,#ffffffed,#f9fbffcc);box-shadow:inset 0 0 0 1px #fff,0 6px 16px #3857a00b}
+.line{height:48px;padding:0 18px}
+h2{font-size:17px;display:flex;align-items:center;gap:10px}
+h2:before{content:"";width:5px;height:17px;border-radius:4px;background:linear-gradient(#76bcff,#3665f2)}
+.cloud{height:404px;background:radial-gradient(ellipse,#eaf2ff,#ffffffdb 72%)}
+.cloud .line{height:44px}
+svg{display:block}
+.hours{height:208px;margin-top:12px;padding-top:4px}
+.tag{font-size:13px;color:#2b5cda;background:#e5efff;padding:5px 12px}
+.hours p{padding-left:20px;line-height:26px;font-size:14px;color:#445d99}
+.chart{margin:auto;font:13px Arial,sans-serif;fill:#6276a1}
+.ranks{margin-top:12px;padding-bottom:8px}
+.row{height:34px;margin:0 18px;gap:12px}
+.index{font:bold 15px Arial;color:#8093b8;width:24px}
+.row:nth-child(-n+4) .index{color:#295fe1}
+.word{flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-weight:600}
+.count{font:bold 16px Arial;width:80px;text-align:right;color:#3855a6}
+footer{height:36px;padding:14px 9px 0;letter-spacing:1px}
+</style>
+</head>
+<body>
+<main class="card">
+<div class="glass">
+<svg class="ribbon" width="425" height="186" viewBox="0 0 425 186" aria-hidden="true">
+ <defs>
+ <linearGradient id="ice" x2="1" y2=".4"><stop stop-color="#aacbff" stop-opacity="0"/><stop offset=".64" stop-color="#779ffd" stop-opacity=".32"/><stop offset="1" stop-color="#edffff"/></linearGradient>
+ <linearGradient id="ink"><stop stop-color="#87baff"/><stop offset="1" stop-color="#3867eb"/></linearGradient>
+ </defs>
+ <path fill="url(#ice)" d="M0 90Q140 35 211 54T425 0V149Q300 99 205 93T0 90"/>
+ <path fill="url(#ice)" d="M0 110C150 125 230 25 425 12V100Q300 60 0 110"/>
+ <path fill="none" stroke="#ffffffbb" d="M0 100Q150 24 244 54T425 10M0 120C170 125 220 0 425 35"/>
+ <path fill="#fff" d="M165 28q2 12 12 12-10 1-12 12-1-11-12-12 11 0 12-12M215 81l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/>
+</svg>
+<header>
+ <div><div class="brand"><svg width="22" height="22" viewBox="0 0 22 22"><path fill="url(#ink)" d="M1 7Q1 2 6 2H16Q21 2 21 7V13Q21 18 16 18H10L5 21V18Q1 17 1 13Z"/><path stroke="#fff" stroke-linecap="round" stroke-width="2" d="M6 10v1m5-5v8m5-6v4"/></svg>OTONASHI · {{if .Digest}}WEEKLY{{else if .Personal}}PERSONAL{{else}}WORD CLOUD{{end}}</div>
+ <h1>{{.Title}}</h1></div>
+ <time>{{.Period}}</time>
+</header>
+<div class="metrics">
+ <div class="metric">{{if .Personal}}我的发言{{else}}群消息{{end}}<strong>{{.Messages}}</strong>条</div>
+ {{if not .Personal}}<div class="metric">参与人数<strong>{{.People}}</strong>人</div>{{end}}
+ <div class="metric">不同词条<strong>{{.Distinct}}</strong>个</div>
+</div>
+<section class="cloud">
+ <div class="line"><h2>话题词云</h2><span class="eyebrow">TOP {{len .Cloud}}</span></div>
+ <svg width="680" height="360" viewBox="0 0 680 360" text-anchor="middle" aria-label="话题词云">
+ {{range .Cloud}}<text transform="translate({{.X}} {{.Y}}){{if .Vertical}} rotate(-90){{end}}" dy=".36em" textLength="{{.Length}}" lengthAdjust="spacingAndGlyphs" font-size="{{.Size}}" font-weight="{{.Weight}}" fill="{{.Color}}">{{.Text}}</text>
+ {{end}}</svg>
+</section>
+{{if .Digest}}
+<section class="hours">
+ <div class="line"><h2>24 小时活跃分布</h2><span class="tag">{{.Tag}}</span></div>
+ <p>近七天最热闹的时段在 <b>{{.Peak}}</b>，共 {{.PeakCount}} 条消息。</p>
+ <svg class="chart" width="648" height="128" viewBox="0 0 648 128" aria-label="每小时消息数">
+ <path stroke="#dae5f7" stroke-dasharray="4 4" d="M0 10H648M0 54H648M0 98H648"/>
+ {{range .Bars}}<rect x="{{.X}}" y="{{.Y}}" width="17" height="{{.Height}}" rx="4" fill="{{if .Peak}}#285bea{{else}}#91b4fa{{end}}"/>{{end}}
+ <text x="5" y="119">00</text><text x="113" y="119">04</text><text x="221" y="119">08</text><text x="329" y="119">12</text><text x="437" y="119">16</text><text x="545" y="119">20</text><text x="626" y="119">23</text>
+ </svg>
+</section>
+{{end}}
+<section class="ranks">
+ <div class="line"><h2>热词榜</h2><span class="eyebrow">TOP {{len .Rows}} · 次数</span></div>
+ {{range .Rows}}<div class="row"><span class="index">{{.Rank}}</span><span class="word">{{.Text}}</span>
+ <svg width="348" height="8"><rect width="348" height="8" rx="4" fill="#e6edfc"/><rect width="{{.Width}}" height="8" rx="4" fill="url(#ink)"/></svg>
+ <span class="count">{{.Count}}</span></div>{{end}}
+</section>
+<footer id="ready"><span>音无 · OTONASHI</span><span>北京时间 · UTC+8</span></footer>
+</div>
+</main>
+</body>
+</html>
