@@ -19,7 +19,7 @@ const (
 	guessRoundSecs  = 90
 )
 
-var guessAnswerPattern = regexp.MustCompile(`^[#/](?:猜|猜测)\s*(.+)$`)
+var guessAnswerPattern = regexp.MustCompile(`^[#/](?:猜测\s*|猜\s+)(.+)$`)
 
 type guessPlayer struct {
 	UserID  int64  `json:"user_id"`

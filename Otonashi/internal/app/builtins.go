@@ -21,6 +21,10 @@ import (
 // same first failing plugin, and help/dispatch ordering stays unchanged. Any
 // registration failure goes through registerPlugins' shared rollback path.
 func (a *App) registerBuiltinPlugins(emojiTable emojiAccountTable) error {
+	return a.registerPlugins(a.builtinPlugins(emojiTable, logier.WelcomeOptions{}))
+}
+
+func (a *App) builtinPlugins(emojiTable emojiAccountTable, welcome logier.WelcomeOptions) []sdk.Plugin {
 	plugins := a.plugins
 	settings := a.settings
 	logger := a.logger
@@ -95,7 +99,7 @@ func (a *App) registerBuiltinPlugins(emojiTable emojiAccountTable) error {
 	if avatars, ok := illustration.(logier.AvatarProvider); ok {
 		signOptions.Avatar = avatars
 	}
-	return a.registerPlugins([]sdk.Plugin{
+	return []sdk.Plugin{
 		system.New(system.Options{Status: a.systemStatus, Help: autoHelp, Reload: a.reloadPluginSettings, ControlLogin: a.controlLogin}),
 		logier.New(pokeOptions),
 		logier.NewFortune(logier.FortuneOptions{Illustration: illustration}),
@@ -107,7 +111,7 @@ func (a *App) registerBuiltinPlugins(emojiTable emojiAccountTable) error {
 		logier.NewCPMaker(logier.CPMakerOptions{}),
 		logier.NewTarot(logier.TarotOptions{}),
 		helpPlugin,
-		logier.NewWelcome(logier.WelcomeOptions{}),
+		logier.NewWelcome(welcome),
 		logier.NewExit(logier.ExitOptions{}),
 		// 土块表情合成：独立领域包，词库内嵌，远程生成走带缓存与并发上限的客户端。
 		memes.New(memes.Options{
@@ -158,5 +162,5 @@ func (a *App) registerBuiltinPlugins(emojiTable emojiAccountTable) error {
 		stats.New(stats.Options{Provider: statsProvider{app: a}}),
 		// 原史：米游社观测枢原神百科词条查询，零本地题库，只访问官方公开接口。
 		genshinhistory.New(genshinhistory.Options{}),
-	})
+	}
 }

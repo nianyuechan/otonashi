@@ -155,6 +155,14 @@ func TestRulePatternsMatchExpectedCommands(t *testing.T) {
 			t.Fatalf("text %q matched %q (%d matches), want %q", testCase.text, matched, count, testCase.want)
 		}
 	}
+	for _, text := range []string{"#猜拳", "/猜成语"} {
+		if guessAnswerPattern.MatchString(text) {
+			t.Fatalf("ambiguous answer %s", text)
+		}
+	}
+	if got := guessAnswerPattern.FindStringSubmatch("#猜测 Apple"); len(got) != 2 || got[1] != "Apple" {
+		t.Fatal("answer prefix included in guess")
+	}
 	// Bare origin form is registered with the shared pattern as well.
 	if !regexp.MustCompile(pluginkit.OriginPattern).MatchString("查看原图") {
 		t.Fatal("shared origin pattern does not match bare 查看原图")

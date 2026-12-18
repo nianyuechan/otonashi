@@ -75,6 +75,8 @@ _pragma=synchronous(NORMAL)
 - 队列满立即丢弃该事件、累加 `DroppedCount()`，并输出受控告警；绝不阻塞 OneBot 读循环。`DeliveredCount()` 与 `DroppedCount()` 之和等于提交给分发器的事件总数，改动必须保持该守恒关系。
 - 丢弃量通过只读 `/status` 的 `dispatcher.dropped_total` 观察；新增指标不得把消息正文、token、路径等敏感信息带出去。
 
+- 显式 `enabled=false` 在会话、Accept、权限提示和规则前生效，当前事件的命令仲裁同步让行。静态目录与后台任务语义见 ADR 0032。
+
 ### 3.2 停机顺序（硬约束）
 
 停机严格按以下逆序执行，各阶段不得交叉：

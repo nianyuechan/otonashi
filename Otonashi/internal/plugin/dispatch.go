@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nianyuechan/otonashi/Otonashi/internal/event"
-	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -23,6 +22,7 @@ var eventDispatchSequence atomic.Uint64
 type eventPlugin struct {
 	plugin *registeredPlugin
 	run    *pluginRun
+	config sdk.ConfigView
 }
 
 // HandleEvent runs sessions, accepts, then ordinary rules. Each invocation is
@@ -57,6 +57,22 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 	}
 	permissions := m.policy.permissions(evt)
 	settings := m.configs.Snapshot()
+	// ADR 0032: filter before session consumption, permission replies and cooldowns.
+	var disabled map[string]bool
+	active := plugins[:0]
+	for _, p := range plugins {
+		id := p.plugin.descriptor.ID
+		p.config = settings.View(id, evt.SelfID, evt.GroupID)
+		if raw, ok := p.config.Get("enabled"); ok && string(raw) == "false" {
+			if disabled == nil {
+				disabled = make(map[string]bool)
+			}
+			disabled[id] = true
+			continue
+		}
+		active = append(active, p)
+	}
+	plugins = active
 	var firstErr error
 	record := func(p eventPlugin, stage string, err error) {
 		if err == nil || p.run.ctx.Err() != nil {
@@ -73,7 +89,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			m.withPlugin(ctx, run, p, evt, permissions, settings, dispatchID, func(ctx context.Context, c *sdk.Context) {
+			m.withPlugin(ctx, run, p, evt, permissions, disabled, dispatchID, func(ctx context.Context, c *sdk.Context) {
 				session := c.Session.(scopedSession)
 				if continuation := p.run.sessions.take(session.key); continuation != nil {
 					started := time.Now()
@@ -94,7 +110,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 			continue
 		}
 		decision := sdk.AcceptNextPlugin
-		m.withPlugin(ctx, run, p, evt, permissions, settings, dispatchID, func(ctx context.Context, c *sdk.Context) {
+		m.withPlugin(ctx, run, p, evt, permissions, disabled, dispatchID, func(ctx context.Context, c *sdk.Context) {
 			started := time.Now()
 			result, err := callAccept(m.logger, p.plugin.descriptor.ID, p.plugin.accept, ctx, c)
 			m.observeStage(evt, p.plugin.descriptor.ID, "accept", started)
@@ -122,7 +138,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 			continue
 		}
 		denied := false
-		m.withPlugin(ctx, run, p, evt, permissions, settings, dispatchID, func(ctx context.Context, c *sdk.Context) {
+		m.withPlugin(ctx, run, p, evt, permissions, disabled, dispatchID, func(ctx context.Context, c *sdk.Context) {
 			for _, rule := range p.plugin.rules {
 				if ctx.Err() != nil {
 					return
@@ -163,7 +179,7 @@ func (m *Manager) HandleEvent(ctx context.Context, evt *event.Event) error {
 	return firstErr
 }
 
-func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin, evt *event.Event, permissions sdk.Permissions, settings *pluginconfig.Snapshot, dispatchID uint64, fn func(context.Context, *sdk.Context)) {
+func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin, evt *event.Event, permissions sdk.Permissions, disabled map[string]bool, dispatchID uint64, fn func(context.Context, *sdk.Context)) {
 	m.mu.RLock()
 	pr := p.run
 	if m.run != run || run.stopping || p.plugin.run != pr || !pr.ready || pr.stopping || pr.ctx.Err() != nil {
@@ -194,12 +210,12 @@ func (m *Manager) withPlugin(ctx context.Context, run *managerRun, p eventPlugin
 	copy(pluginPermissions.Masters, permissions.Masters)
 	pluginCtx := &sdk.Context{
 		Event: publicEvent, Runtime: runtime, Permissions: pluginPermissions,
-		Sender: m.senderFor(pr, p.plugin, evt.SelfID), Commands: m.commandArbiterFor(p.plugin),
+		Sender: m.senderFor(pr, p.plugin, evt.SelfID), Commands: commandArbiter{manager: m, pluginID: p.plugin.descriptor.ID, disabled: disabled},
 		Query:   m.querierFor(pr, p.plugin, evt.SelfID),
 		Render:  m.rendererFor(pr, p.plugin),
 		Webpage: m.webpageFor(pr, p.plugin),
 		Session: pr.sessions.scope(p.plugin.descriptor.ID, publicEvent),
-		Config:  settings.View(p.plugin.descriptor.ID, evt.SelfID, evt.GroupID),
+		Config:  p.config,
 	}
 	if declaresStorage(p.plugin.descriptor.Capabilities) {
 		pluginCtx.Store = m.storeFor(p.plugin.descriptor.ID, pr)

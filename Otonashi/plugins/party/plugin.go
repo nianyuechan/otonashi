@@ -130,7 +130,7 @@ func (p *plugin) Register(r sdk.Router) error {
 		{"party.guess.begin", `^[#/]开始你说我猜$`, "开始你说我猜并私聊发词", p.handleGuessBegin},
 		{"party.guess.peek", `^[#/]看题目$`, "私聊查看自己的出题词", p.handleGuessPeek},
 		{"party.guess.swap", `^[#/]换词$`, "出题人更换本轮题目", p.handleGuessSwap},
-		{"party.guess.answer", `^[#/](?:猜|猜测)\s*(.+)$`, "抢答你说我猜", p.handleGuessAnswer},
+		{"party.guess.answer", guessAnswerPattern.String(), "抢答你说我猜", p.handleGuessAnswer},
 		{"party.guess.skip", `^[#/]跳过本词$`, "跳过当前题目", p.handleGuessSkip},
 		{"party.guess.abort", `^[#/]结束你说我猜$`, "提前结束你说我猜", p.handleGuessAbort},
 

@@ -39,6 +39,7 @@ const (
 	helpCoverMaxDimension = 2048
 	helpCoverReadTimeout  = 250 * time.Millisecond
 	helpCoverCacheTTL     = time.Minute
+	helpLocalCoverLimit   = 64 // 512 KiB per input, at most ~43 MiB of base64.
 )
 
 // helpEmbeddedPluginCovers is built once from the //go:embed directory. It is a
@@ -59,6 +60,7 @@ type helpCoverResolver struct {
 	embedded map[string]string
 
 	mu     sync.Mutex
+	order  *lruIndex
 	local  map[string]helpCoverLocalEntry
 	warned map[string]time.Time
 	now    func() time.Time
@@ -69,6 +71,7 @@ func newHelpCoverResolver(logger *slog.Logger) *helpCoverResolver {
 		logger:   logger,
 		embedded: helpEmbeddedPluginCovers,
 		local:    make(map[string]helpCoverLocalEntry),
+		order:    newLRUIndex(helpLocalCoverLimit),
 		warned:   make(map[string]time.Time),
 		now:      time.Now,
 	}
@@ -291,6 +294,9 @@ func (r *helpCoverResolver) resolveLocal(ctx context.Context, pluginID, raw stri
 	now := r.now()
 	r.mu.Lock()
 	cached, ok := r.local[path]
+	if ok {
+		r.order.touch(path)
+	}
 	r.mu.Unlock()
 	if ok && cached.modTime.Equal(info.ModTime()) && cached.size == info.Size() &&
 		now.Sub(cached.checked) < helpCoverCacheTTL {
@@ -333,6 +339,18 @@ func (r *helpCoverResolver) resolveLocal(ctx context.Context, pluginID, raw stri
 func (r *helpCoverResolver) storeLocal(path string, modTime time.Time, size int64, dataURI, reason string, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for key, entry := range r.local {
+		if now.Sub(entry.checked) >= helpCoverCacheTTL {
+			delete(r.local, key)
+			r.order.remove(key)
+		}
+	}
+	r.order.add(path)
+	if r.order.len() > helpLocalCoverLimit {
+		victim, _ := r.order.front()
+		r.order.remove(victim)
+		delete(r.local, victim)
+	}
 	r.local[path] = helpCoverLocalEntry{
 		modTime: modTime,
 		size:    size,

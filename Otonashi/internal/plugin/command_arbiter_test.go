@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nianyuechan/otonashi/Otonashi/internal/event"
+	"github.com/nianyuechan/otonashi/Otonashi/internal/pluginconfig"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -118,5 +119,34 @@ func TestManagersContextCarriesCommandArbiter(t *testing.T) {
 	}
 	if commands == nil {
 		t.Fatal("sdk.Context.Commands was nil")
+	}
+}
+
+func TestDisabledOwnerYieldsOnlyInEventScope(t *testing.T) {
+	m := newReservationManager(t, &messagePatternPlugin{id: "owner", priority: 10, rules: []sdk.Rule{{ID: "owner.rule", Event: "message", Pattern: "^shared$"}}})
+	var calls int
+	observer := &fakePlugin{descriptor: sdk.Descriptor{ID: "observer", Priority: 20, Version: "1"}, rules: func(r sdk.Router) error {
+		return r.Rule(sdk.Rule{ID: "watch", Event: "message"}, func(_ context.Context, c *sdk.Context) (sdk.Result, error) {
+			calls++
+			if c.Commands.ClaimsHigherPriority("shared") != (c.Event.GroupID != 2) {
+				t.Error("wrong event reservation")
+			}
+			return sdk.Next, nil
+		})
+	}}
+	if err := m.Register(observer); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.configs.Replace(map[string]pluginconfig.Layers{"owner": {Groups: map[string]map[string]any{"1:2": {"enabled": false}}}}); err != nil {
+		t.Fatal(err)
+	}
+	startManager(t, m)
+	for _, group := range []int64{2, 3} {
+		if err := m.HandleEvent(t.Context(), &event.Event{PostType: "message", MessageType: "group", SelfID: 1, GroupID: group, UserID: 4}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 || !m.MessagePatternClaims("shared", "observer") {
+		t.Fatal("observer blocked or static reservation changed")
 	}
 }

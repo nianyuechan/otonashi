@@ -131,7 +131,17 @@ func (p *plugin) lost() {
 
 func (p *plugin) writeLoop(ctx context.Context, q <-chan job) {
 	defer p.workers.Done()
-	for j := range q {
+	for {
+		var j job
+		select {
+		case <-ctx.Done():
+			return
+		case next, ok := <-q:
+			if !ok {
+				return
+			}
+			j = next
+		}
 		if j.barrier != nil {
 			close(j.barrier)
 			continue

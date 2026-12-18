@@ -15,6 +15,7 @@ import (
 type commandArbiter struct {
 	manager  *Manager
 	pluginID string
+	disabled map[string]bool // event snapshot only
 }
 
 var _ sdk.CommandArbiter = commandArbiter{}
@@ -92,7 +93,7 @@ func (a commandArbiter) claimsOrdered(text string, direction int) bool {
 	}
 	patterns := make([]*regexp.Regexp, 0, len(m.plugins))
 	for _, p := range m.plugins {
-		if p == self || (direction < 0 && !runsBefore(p, self)) || (direction > 0 && !runsBefore(self, p)) {
+		if a.disabled[p.descriptor.ID] || p == self || (direction < 0 && !runsBefore(p, self)) || (direction > 0 && !runsBefore(self, p)) {
 			continue
 		}
 		for _, rule := range p.rules {

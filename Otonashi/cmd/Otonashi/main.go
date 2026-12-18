@@ -91,41 +91,43 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return app.RunWith(ctx, cfg, app.Options{
-		ConfigPath: configPath,
-		ExtraPluginsWithDeps: func(deps app.ExtraPluginDeps) []sdk.Plugin {
-			plugins := extensionPluginsWith(deps)
-			return append(plugins,
-				yenai.NewAssistantWithOptions(yenai.AssistantOptions{
-					RecallAvatar: yenaiRecallAvatar,
-					BackgroundImageWithOrigin: func(ctx context.Context, request yenai.BackgroundImageRequest) yenai.BackgroundImage {
-						background := app.ResolveCardBackground(ctx, deps.Illustration, yenai.AssistantID, request.AccountID, request.GroupID, request.UserID, request.Store)
-						return yenai.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
-					},
-				}),
-				yenai.NewStateWithOptions(yenai.StateOptions{
-					RuntimeStatus: func(context.Context) yenai.StateRuntimeStatus {
-						return yenaiStateStatus(deps)
-					},
-					BackgroundImageWithOrigin: func(ctx context.Context, request yenai.BackgroundImageRequest) yenai.BackgroundImage {
-						background := app.ResolveCardBackground(ctx, deps.Illustration, yenai.StateID, request.AccountID, request.GroupID, request.UserID, request.Store)
-						return yenai.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
-					},
-				}),
-				yenai.NewNSFW(),
-				speech.New(speech.Options{
-					BackgroundImageWithOrigin: func(ctx context.Context, request speech.BackgroundImageRequest) speech.BackgroundImage {
-						return speechCardBackground(ctx, deps, request)
-					},
-					Avatar: func(ctx context.Context, request speech.AvatarRequest) speech.AvatarImage {
-						return speechMemberAvatar(ctx, deps, request)
-					},
-					GroupAvatar: func(ctx context.Context, request speech.GroupAvatarRequest) speech.AvatarImage {
-						return speechGroupAvatar(ctx, deps, request)
-					},
-				}),
-			)
-		},
+		ConfigPath:           configPath,
+		ExtraPluginsWithDeps: productPlugins,
 	})
+}
+
+func productPlugins(deps app.ExtraPluginDeps) []sdk.Plugin {
+	plugins := extensionPluginsWith(deps)
+	return append(plugins,
+		yenai.NewAssistantWithOptions(yenai.AssistantOptions{
+			RecallAvatar: yenaiRecallAvatar,
+			BackgroundImageWithOrigin: func(ctx context.Context, request yenai.BackgroundImageRequest) yenai.BackgroundImage {
+				background := app.ResolveCardBackground(ctx, deps.Illustration, yenai.AssistantID, request.AccountID, request.GroupID, request.UserID, request.Store)
+				return yenai.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
+			},
+		}),
+		yenai.NewStateWithOptions(yenai.StateOptions{
+			RuntimeStatus: func(context.Context) yenai.StateRuntimeStatus {
+				return yenaiStateStatus(deps)
+			},
+			BackgroundImageWithOrigin: func(ctx context.Context, request yenai.BackgroundImageRequest) yenai.BackgroundImage {
+				background := app.ResolveCardBackground(ctx, deps.Illustration, yenai.StateID, request.AccountID, request.GroupID, request.UserID, request.Store)
+				return yenai.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
+			},
+		}),
+		yenai.NewNSFW(),
+		speech.New(speech.Options{
+			BackgroundImageWithOrigin: func(ctx context.Context, request speech.BackgroundImageRequest) speech.BackgroundImage {
+				return speechCardBackground(ctx, deps, request)
+			},
+			Avatar: func(ctx context.Context, request speech.AvatarRequest) speech.AvatarImage {
+				return speechMemberAvatar(ctx, deps, request)
+			},
+			GroupAvatar: func(ctx context.Context, request speech.GroupAvatarRequest) speech.AvatarImage {
+				return speechGroupAvatar(ctx, deps, request)
+			},
+		}),
+	)
 }
 
 // resolveConfigPath picks the configuration file. An explicit -config flag is
