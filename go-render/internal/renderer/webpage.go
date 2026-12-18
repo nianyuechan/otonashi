@@ -277,6 +277,12 @@ func (s *WebpageService) closeBrowser() error {
 
 func (s *WebpageService) Done() <-chan struct{} { return s.ctx.Done() }
 
+// WebpageReady samples the existing pool without launching a browser.
+func (s *WebpageService) WebpageReady() bool {
+	_, _, alive := s.currentBrowser()
+	return s.ready.Load() && s.ctx.Err() == nil && alive
+}
+
 func (s *WebpageService) Inspect(ctx context.Context, request api.WebpageRequest) (api.WebpageResponse, error) {
 	// A nil receiver happens when -allow-webpage is off: main passes a typed-nil
 	// *WebpageService into the httpapi.WebpageRenderer interface, so the handler's

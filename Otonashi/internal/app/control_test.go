@@ -438,3 +438,19 @@ func TestControlBackgroundReadsFortuneGalleryAndHotReloads(t *testing.T) {
 		t.Fatalf("empty pool fallback ct=%q len=%d, want embedded webp", ctFallback, len(bodyFallback))
 	}
 }
+
+func TestDiagnosticConfigUsesEffectiveTokens(t *testing.T) {
+	cfg := controlTestConfig(t)
+	cfg.OneBot.URL = "ws://127.0.0.1:1234"
+	cfg.OneBot.AccessToken = "replace-with-onebot-access-token"
+	a := &App{cfg: cfg}
+	if d := a.diagnosticConfig(); !d.Forward || d.TokenConfigured {
+		t.Fatal("placeholder accepted")
+	}
+	a.cfg.OneBot.URL = ""
+	a.cfg.OneBot.ReverseWS.Enabled = true
+	a.cfg.OneBot.ReverseWS.AccessToken = "test-only"
+	if d := a.diagnosticConfig(); d.Forward || !d.Reverse || !d.TokenConfigured {
+		t.Fatal("reverse token not recognized")
+	}
+}

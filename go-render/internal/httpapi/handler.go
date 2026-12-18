@@ -264,7 +264,21 @@ func (h *handler) readyz(w http.ResponseWriter, _ *http.Request) {
 	if !state.Ready {
 		status = http.StatusServiceUnavailable
 	}
-	writeJSON(w, status, state)
+	// The optional webpage pool never gates the main render queue.
+	webpage := "disabled"
+	if h.webpage != nil {
+		webpage = "unknown"
+		if p, ok := h.webpage.(interface{ WebpageReady() bool }); ok {
+			webpage = "not_ready"
+			if p.WebpageReady() {
+				webpage = "ready"
+			}
+		}
+	}
+	writeJSON(w, status, struct {
+		api.Readiness
+		Webpage string `json:"webpage"`
+	}{state, webpage})
 }
 
 func writeError(w http.ResponseWriter, err *api.Error) {

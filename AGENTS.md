@@ -46,6 +46,8 @@ Otonashi（音无）是面向 OneBot v11 的 Go 原生机器人框架，是 TRSS
 - 独立鉴权：短期一次性登录码（`login_code.go`，内存存储、单次消费、短 TTL）+ 基于 `control.token` 域分离密钥的 HMAC 会话 Cookie（`HttpOnly`、`SameSite=Strict`）；非安全方法经 `auth.go` 的 CSRF 边界校验（自定义控制头 + 同源 `Origin`），未鉴权 API 返回 401。
 - 仅提供白名单操作面与 `SettingsService` 热生效的插件配置（`plugins.settings` 的 `defaults`/`user`/`groups` 分层）；系统配置条目由应用侧白名单与脱敏决定，标记 `RestartRequired` 的项只读提示、不能热生效，连接、权限策略与存储仍须重启。日志接口只读内存日志环里已脱敏的条目，不访问文件系统，不泄露凭据、完整账号、密文或本机路径。
 
+- 环境体检 `GET /api/diagnostics` 沿用控制面鉴权。仅直连回环 HTTP 就绪探针及回环代理 TCP 端口，禁止外网访问和重定向。响应与可复制摘要共用脱敏字段，网页池状态不影响主渲染池就绪判定（ADR 0025 §7）。
+
 ## 2. 存储并发规范
 
 默认后端是 SQLite（`Otonashi/internal/storage/sqlite.go`），每个连接 DSN 固定携带：

@@ -77,6 +77,7 @@ func mustLoad() map[string]Asset {
 		"app-view-plugins.js",
 		"app-view-help.js",
 		"app-view-logs.js",
+		"app-view-diagnostics.js",
 		"app-view-system.js",
 		"favicon.svg",
 		"control-bg.webp",

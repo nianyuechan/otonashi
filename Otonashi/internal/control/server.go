@@ -34,14 +34,15 @@ type Server struct {
 	addr string
 	port string
 
-	token    string
-	ttl      time.Duration
-	now      func() time.Time
-	logger   Logger
-	sessions *sessionManager
-	codes    *loginCodeStore
-	limiter  *loginLimiter
-	opts     Options
+	token           string
+	ttl             time.Duration
+	now             func() time.Time
+	logger          Logger
+	sessions        *sessionManager
+	codes           *loginCodeStore
+	limiter         *loginLimiter
+	opts            Options
+	diagnosticSlots chan struct{}
 
 	httpServer *http.Server
 	listener   net.Listener
@@ -97,18 +98,19 @@ func Start(opts Options) (*Server, error) {
 	}
 
 	server := &Server{
-		addr:     listener.Addr().String(),
-		port:     port,
-		token:    opts.Token,
-		ttl:      ttl,
-		now:      now,
-		logger:   logger,
-		sessions: newSessionManager(opts.Token, now, ttl),
-		codes:    newLoginCodeStore(now),
-		limiter:  &loginLimiter{},
-		opts:     opts,
-		listener: listener,
-		done:     make(chan struct{}),
+		addr:            listener.Addr().String(),
+		port:            port,
+		token:           opts.Token,
+		ttl:             ttl,
+		now:             now,
+		logger:          logger,
+		sessions:        newSessionManager(opts.Token, now, ttl),
+		codes:           newLoginCodeStore(now),
+		limiter:         &loginLimiter{},
+		opts:            opts,
+		diagnosticSlots: make(chan struct{}, 32),
+		listener:        listener,
+		done:            make(chan struct{}),
 	}
 	// A single synchronous reading seeds the CPU baseline so the first request
 	// measures a real interval. It costs well under a millisecond and starts
@@ -128,6 +130,7 @@ func Start(opts Options) (*Server, error) {
 	mux.HandleFunc("POST /api/auth/logout", server.authenticated(server.handleLogout))
 	mux.HandleFunc("GET /api/auth/session", server.handleSessionInfo)
 	mux.HandleFunc("GET /api/overview", server.authenticated(server.handleOverview))
+	mux.HandleFunc("GET /api/diagnostics", server.authenticated(server.handleDiagnostics))
 	mux.HandleFunc("GET /api/host", server.authenticated(server.handleHost))
 	mux.HandleFunc("GET /api/background", server.authenticated(server.handleBackground))
 	mux.HandleFunc("GET /api/plugins", server.authenticated(server.handlePlugins))

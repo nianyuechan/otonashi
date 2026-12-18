@@ -12,6 +12,7 @@ import {
 import {
   loadPlugins, renderPluginsView, renderPluginList, flipPluginList, togglePlugin, cssEscape, navPluginCount,
 } from './app-view-plugins.js';
+import { renderDiagnosticsView } from './app-view-diagnostics.js';
 import { loadSystem, renderSystemView, updateSystemGroups } from './app-view-system.js';
 import { loadHelp, renderHelpView, reloadHelp } from './app-view-help.js';
 import {
@@ -108,6 +109,7 @@ import {
             </div>
             <div class="topbar__actions">
               <span class="pill pill--good"><span class="pill__dot"></span>本机回环 · 受控写入</span>
+              <button class="btn btn--small diag-entry" type="button" data-action="view" data-view="diagnostics">环境体检</button>
               <span class="topbar__board" id="topbar-board"></span>
               <button class="icon-btn" type="button" data-action="refresh" aria-label="刷新当前数据" title="刷新当前数据">${ICONS.refresh}</button>
             </div>
@@ -244,6 +246,7 @@ import {
     else if (state.view === 'plugins') renderPluginsView();
     else if (state.view === 'help') renderHelpView();
     else if (state.view === 'logs') renderLogsView();
+    else if (state.view === 'diagnostics') renderDiagnosticsView();
     else renderSystemView();
     updateSetupBanner();
     // A view switch starts at the top; keeping the previous scroll position
@@ -312,6 +315,10 @@ import {
     const button = ROOT.querySelector('[data-action="refresh"]');
     if (button) button.disabled = true;
     try {
+      if (state.view === 'diagnostics') {
+        ROOT.querySelector('#diag-run')?.click();
+        return;
+      }
       if (state.view === 'logs') {
         await reloadLogs();
         showToast('运行日志已刷新。', 'good', 2200);

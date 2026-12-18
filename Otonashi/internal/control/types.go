@@ -1,7 +1,7 @@
 // Package control implements the built-in, opt-in web control plane described
 // by ADR 0025. It owns an HTTP listener on loopback, its own authentication
 // and CSRF boundary, and a small read/write API over state the application
-// already owns. It never opens storage, render or OneBot connections itself.
+// already owns. Diagnostics probe only loopback readiness and local proxy ports.
 package control
 
 import (
@@ -184,6 +184,7 @@ type Options struct {
 	Logger     Logger
 	Now        func() time.Time
 
+	Diagnostics DiagnosticConfig
 	Status      func() observability.StatusSnapshot
 	Accounts    func() []Account
 	RenderProbe func(context.Context) error

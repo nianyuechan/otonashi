@@ -258,6 +258,31 @@ func (a *App) savePluginLayersLocked(ctx context.Context, pluginID string, layer
 
 var errControlPlaneClosed = errors.New("control plane is closed")
 
+// Reduce effective credentials to flags before crossing the control boundary.
+func (a *App) diagnosticConfig() control.DiagnosticConfig {
+	bot := a.cfg.OneBot
+	connections := bot.Connections()
+	valid := func(token string) bool {
+		switch strings.ToLower(strings.TrimSpace(token)) {
+		case "", "replace-with-onebot-access-token", "your-token", "changeme", "change-me":
+			return false
+		}
+		return true
+	}
+	ok := len(connections) > 0 || bot.ReverseWS.Enabled
+	for _, c := range connections {
+		ok = ok && valid(c.AccessToken)
+	}
+	if bot.ReverseWS.Enabled {
+		ok = ok && valid(bot.ReverseWS.EffectiveAccessToken(bot.AccessToken))
+	}
+	return control.DiagnosticConfig{
+		Forward: len(connections) > 0, Reverse: bot.ReverseWS.Enabled,
+		TokenConfigured: ok, MastersConfigured: masterUserCount(a.cfg.Plugins.Masters) > 0,
+		RenderURL: a.renderURL, Backend: a.cfg.Storage.BackendKind(), SQLitePath: a.cfg.Storage.Path,
+	}
+}
+
 func (a *App) startControlServer() error {
 	if !a.cfg.Control.Enabled || a.builtinPluginsDisabled {
 		return nil
@@ -269,6 +294,7 @@ func (a *App) startControlServer() error {
 		return errControlPlaneClosed
 	}
 	server, err := control.Start(control.Options{
+		Diagnostics: a.diagnosticConfig(),
 		Listen:      a.cfg.Control.EffectiveListen(),
 		Token:       a.cfg.Control.Token,
 		SessionTTL:  a.cfg.Control.EffectiveSessionTTL(),

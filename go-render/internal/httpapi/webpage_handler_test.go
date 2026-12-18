@@ -161,3 +161,22 @@ func TestWebpageErrorStatusMapping(t *testing.T) {
 		})
 	}
 }
+
+type diagnosticWebpage struct {
+	webpageFunc
+	ready bool
+}
+
+func (w diagnosticWebpage) WebpageReady() bool { return w.ready }
+
+func TestReadyzIncludesIndependentWebpageState(t *testing.T) {
+	for want, pool := range map[string]WebpageRenderer{"disabled": nil, "ready": diagnosticWebpage{ready: true}, "not_ready": diagnosticWebpage{}} {
+		handler := newWebpageHandler(t, pool, "")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		var got struct{ Webpage string }
+		if recorder.Code != http.StatusServiceUnavailable || json.Unmarshal(recorder.Body.Bytes(), &got) != nil || got.Webpage != want {
+			t.Errorf("readiness = %d / %q, want unavailable / %q", recorder.Code, got.Webpage, want)
+		}
+	}
+}

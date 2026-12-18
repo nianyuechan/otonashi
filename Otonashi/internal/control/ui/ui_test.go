@@ -2379,3 +2379,31 @@ func TestConfigOptimisticLockAndGroupPatchesFrontendContract(t *testing.T) {
 		t.Fatal("layerWorkingCopy lost the selected selector working copy")
 	}
 }
+
+func TestDiagnosticsPanelContract(t *testing.T) {
+	asset, ok := AssetByName("app-view-diagnostics.js")
+	if !ok {
+		t.Fatal("missing diagnostics module")
+	}
+	js := string(asset.Body)
+	for _, want := range []string{"api('/api/diagnostics')", "textContent", "replaceChildren", "diagnosticCard", "check.suggestion", "data.checked_at", "重新体检", "复制脱敏诊断报告", "navigator.clipboard.writeText(report.plain_summary)", "aria-busy", "banner.isConnected"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, unsafe := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "localStorage", "https://", "http://"} {
+		if strings.Contains(js, unsafe) {
+			t.Errorf("unsafe diagnostics module construct %q", unsafe)
+		}
+	}
+	entry, _ := AssetByName("app.js")
+	if !strings.Contains(string(entry.Body), `data-view="diagnostics"`) || !strings.Contains(string(entry.Body), "renderDiagnosticsView()") {
+		t.Fatal("missing diagnostics navigation")
+	}
+	css, _ := AssetByName("app.css")
+	for _, selector := range []string{".diag-grid", ".diag-warn", ".diag-error", ".diag-advice"} {
+		if !strings.Contains(string(css.Body), selector) {
+			t.Errorf("missing %s", selector)
+		}
+	}
+}

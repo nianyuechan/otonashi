@@ -6762,3 +6762,49 @@ html[data-theme="midnight"] :is(
   font-size: 12px;
   line-height: 1.65;
 }
+
+/* Diagnostics inherit both the mist and midnight glass palettes. */
+.diag-entry { white-space: nowrap; }
+.diag-entry.is-active { color: var(--accent-deep); border-color: var(--accent-line); }
+.diag-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.diag-row h2 { margin: 0; font-size: 16px; letter-spacing: -.02em; }
+.diag-banner {
+  background: linear-gradient(112deg, var(--accent-soft), transparent 74%), var(--panel);
+  border-color: var(--accent-line);
+}
+.diag-info { flex: 1 1 280px; }
+.diag-info h2 { font-size: 20px; }
+.diag-summary { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.diag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 14px;
+}
+.diag-card { display: flex; flex-direction: column; }
+.diag-ok { --tone: var(--good); --tint: var(--good-soft); }
+.diag-warn { --tone: var(--warn); --tint: var(--warn-soft); border-color: var(--warn-line); }
+.diag-error { --tone: var(--bad); --tint: var(--bad-soft); border-color: var(--bad-line); }
+.diag-badge {
+  margin-left: auto; padding: 5px 11px; border-radius: 99px;
+  color: var(--tone); background: var(--tint); font-size: 12px; font-weight: 700;
+}
+.diag-badge::before {
+  content: ""; display: inline-block; width: 6px; height: 6px;
+  margin: 0 6px 2px 0; border-radius: 50%; background: currentColor;
+}
+.diag-metrics {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  margin: 15px 0; padding-top: 14px; border-top: 1px solid var(--line-faint);
+  gap: 9px; font-size: 13px; overflow-wrap: anywhere; color: var(--muted);
+}
+.diag-metrics dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+.diag-advice {
+  margin: auto 0 0; padding: 11px 13px; border-radius: 12px; border-left: 3px solid var(--tone);
+  background: var(--tint); color: var(--text-soft); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere;
+}
+.diag-manual { width: 100%; min-height: 150px; color: var(--text); background: var(--panel-solid); }
+@media (max-width: 560px) {
+  .diag-banner .btn { flex: 1 1 auto; min-height: 42px; }
+  .diag-card, .diag-banner { padding: 16px; }
+  .topbar__actions:has(.diag-entry) { flex-wrap: wrap; max-width: 100%; }
+}

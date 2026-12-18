@@ -14,6 +14,7 @@ import { stopLogsPolling, resetLogsState } from './app-view-logs.js';
     plugins: { title: '插件与配置', sub: '运行时启停与分组配置', nav: 'plugins' },
     help: { title: '帮助', sub: '指令总览 · 只读渲染', nav: 'help' },
     system: { title: '系统配置', sub: '只读白名单 · 变更需重启生效', nav: 'system' },
+    diagnostics: { title: '环境体检', sub: '只读检查 · 仅探测本机服务', nav: 'diagnostics' },
     logs: { title: '运行日志', sub: '进程内存运行日志（已脱敏 · 只读）', nav: 'logs' },
   };
   const GROUP_ORDER_NOTE = '覆盖顺序：default → 账号:default → 群号 → 账号:群号';

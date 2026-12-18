@@ -76,6 +76,9 @@ func startFakeWebpageService(t *testing.T, config WebpageServiceConfig, fake *fa
 
 func TestWebpageServiceRequiresStartAndValidatesPorts(t *testing.T) {
 	service := newWebpageService(context.Background(), WebpageServiceConfig{AllowedPorts: []int{8443}}, nil)
+	if service.WebpageReady() {
+		t.Fatal("unstarted webpage pool reported ready")
+	}
 	_, err := service.Inspect(context.Background(), api.WebpageRequest{URL: "https://example.com:8443/"})
 	var apiErr *api.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeUnavailable {
@@ -85,6 +88,9 @@ func TestWebpageServiceRequiresStartAndValidatesPorts(t *testing.T) {
 	fake := newFakeWebpageExecutor()
 	close(fake.release)
 	service = startFakeWebpageService(t, WebpageServiceConfig{AllowedPorts: []int{8443}}, fake)
+	if !service.WebpageReady() {
+		t.Fatal("live webpage pool reported unavailable")
+	}
 	_, err = service.Inspect(context.Background(), api.WebpageRequest{URL: "https://example.com/"})
 	if !errors.As(err, &apiErr) || apiErr.Code != api.CodeInvalidArgument {
 		t.Fatalf("port-whitelist error = %v, want invalid_argument", err)
