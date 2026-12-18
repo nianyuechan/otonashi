@@ -1,5 +1,31 @@
 package logier
 
+// Shared by the two night readings. The optional rainbow palette stays independent.
+const nightReadingCSS = `
+.card:not(.rainbow){
+  --brand-title:#E3F4FF;--brand-sub:#B8CBEB;
+  background:
+    radial-gradient(circle at 84% 10%,rgba(130,192,255,.18),transparent 39%),
+    radial-gradient(ellipse at 8% 82%,rgba(148,166,255,.14),transparent 50%),
+    linear-gradient(158deg,rgba(24,44,83,.78),rgba(11,19,44,.90));
+  border:1px solid rgba(182,218,255,.38);
+  box-shadow:0 18px 44px rgba(2,10,32,.38),inset 0 1px 0 rgba(236,247,255,.26);
+  -webkit-backdrop-filter:blur(18px) saturate(1.22);backdrop-filter:blur(18px) saturate(1.22)
+}
+.card:not(.rainbow) .question,.card:not(.rainbow) .reading-note,.card .yao{
+  background:linear-gradient(180deg,#8FD3FF,#8CA8FF) left center/3px calc(100% - 20px) no-repeat,rgba(214,234,255,.09);
+  box-shadow:inset 0 0 0 1px rgba(182,218,255,.24);border-color:transparent;border-radius:12px
+}
+.card:not(.rainbow) .spacer{
+  background:radial-gradient(circle at center,#DAEFFF 1px,rgba(143,211,255,.42) 2px,transparent 6px),
+    linear-gradient(90deg,transparent,rgba(143,211,255,.4),transparent) center/42% 1px no-repeat
+}
+.card:not(.rainbow) .badge,.card .status{
+  color:#E3F4FF;border-color:rgba(182,218,255,.32);background:rgba(214,234,255,.09);
+  box-shadow:inset 0 1px 0 rgba(236,247,255,.20)
+}
+`
+
 // tarotCardTemplate is a self-contained offline page: system fonts only,
 // inline CSS only, no remote image/script/font, a fixed viewport height derived
 // from each description, and #ready as the render gate. Descriptions use
@@ -29,8 +55,7 @@ const tarotCardTemplate = `<!DOCTYPE html>
     padding: 28px 32px 24px;
     display: flex;
     flex-direction: column;
-    background: linear-gradient(158deg, #14172B 0%, #1D2244 46%, #262A52 100%);
-    border: 1px solid rgba(198, 206, 255, .40);
+    border: 1px solid transparent;
     border-radius: 18px;
     overflow: visible;
     box-shadow: 0 18px 48px rgba(0, 0, 0, .45);
@@ -181,6 +206,15 @@ const tarotCardTemplate = `<!DOCTYPE html>
     letter-spacing: .2em;
     color: #7C84A8;
   }
+  ` + nightReadingCSS + `
+  .card:not(.rainbow)::before { border-color:rgba(182,218,255,.14); }
+  .card:not(.rainbow) .watermark { color:rgba(160,221,255,.12); }
+  .card:not(.rainbow) .title { color:#F2F7FF; text-shadow:0 0 20px rgba(143,211,255,.28); }
+  .card:not(.rainbow) .eyebrow, .card:not(.rainbow) .label { color:#9EDCFF; }
+  .card:not(.rainbow) .header, .card:not(.rainbow) .name-en, .card:not(.rainbow) .notice,
+  .card:not(.rainbow) .question-note { color:#B8CBEB; }
+  .card:not(.rainbow) .description, .card:not(.rainbow) .reading-note { color:#D9E9FF; }
+  .card:not(.rainbow) .meaning, .card:not(.rainbow) .question-text { color:#F2F7FF; }
   .card.rainbow {
     background: linear-gradient(158deg, hsl(var(--hue), 30%, 9%) 0%, hsl(var(--hue), 34%, 19%) 46%, hsl(var(--hue), 26%, 13%) 100%);
     border-color: hsla(var(--hue), 55%, 62%, .52);

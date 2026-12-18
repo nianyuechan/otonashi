@@ -266,7 +266,6 @@ func (p *signPlugin) handle(ctx context.Context, c *sdk.Context) (sdk.Result, er
 		Poster:      poster,
 		ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeWarmLight),
 		DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeWarmLight)),
-		Corners:     template.HTML(pluginkit.JournalCornersHTML()),
 		BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 	}
 	return p.replyCard(ctx, c, data)
@@ -740,12 +739,11 @@ type signCardData struct {
 	// an explicitly enabled, validated QQ avatar.
 	AvatarImage template.URL
 	// Poster carries the full-paper JPEG and the portrait/wide class. Empty
-	// fields mean no picture and the template keeps its warm gradient.
+	// fields mean no picture and the template keeps its ice-blue gradient.
 	Poster CardPoster
 
 	ThemeClass  string
 	DesignCSS   template.CSS
-	Corners     template.HTML
 	BrandFooter template.HTML
 }
 

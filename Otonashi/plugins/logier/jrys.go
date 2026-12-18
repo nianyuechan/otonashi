@@ -341,7 +341,6 @@ func (p *fortunePlugin) apply(ctx context.Context, c *sdk.Context, key string, r
 			Verse:       sign.Verse,
 			ThemeClass:  pluginkit.CardThemeClass(pluginkit.ThemeMysticDark),
 			DesignCSS:   template.CSS(pluginkit.CardDesignCSS(pluginkit.ThemeMysticDark)),
-			Corners:     template.HTML(pluginkit.JournalCornersHTML()),
 			BrandFooter: template.HTML(pluginkit.BrandWatermarkHTML()),
 		}, nil
 	}
@@ -414,7 +413,6 @@ type fortuneCardData struct {
 
 	ThemeClass  string
 	DesignCSS   template.CSS
-	Corners     template.HTML
 	BrandFooter template.HTML
 }
 

@@ -110,12 +110,7 @@ func TestJournalIllustrationLiveRender(t *testing.T) {
 				if got := strings.Count(html, `<span class="brand-title">OTONASHI</span>`); got != 1 {
 					t.Fatalf("%s %s watermark count = %d, want 1", testCase.name, card.kind, got)
 				}
-				for _, corner := range []string{"journal-corner--tl", "journal-corner--tr", "journal-corner--bl", "journal-corner--br"} {
-					needle := `class="journal-corner ` + corner + `"`
-					if got := strings.Count(html, needle); got != 1 {
-						t.Fatalf("%s %s %s count = %d, want 1", testCase.name, card.kind, corner, got)
-					}
-				}
+				assertCrystalPoster(t, html)
 				start := time.Now()
 				rendered, err := client.Render(context.Background(), renderclient.Request{
 					HTML: html,
