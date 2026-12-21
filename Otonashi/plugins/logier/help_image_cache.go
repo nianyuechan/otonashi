@@ -7,10 +7,10 @@ package logier
 // asset, permission or catalogue change therefore changes the HTML and misses
 // the old entry instead of serving a stale menu.
 //
-// Data, index and byte accounting are dropped together: the 2026-11-18 review
-// proved that deleting a map entry while leaving its key in `order` kept a dead
-// key for every eviction, so the index now lives in lruIndex and every removal
-// goes through removeKey.
+// The bounded TTL/LRU storage lives in pluginkit.TTLLRUCache, which keeps data,
+// recency order and byte accounting in one structure. This wrapper only adds
+// the PNG-specific guards (empty/oversize images) and the historical mutable
+// budget fields kept for package tests.
 
 import (
 	"crypto/sha256"
@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/pluginkit"
 	"github.com/nianyuechan/otonashi/Otonashi/pkg/plugin/sdk"
 )
 
@@ -29,34 +30,33 @@ const (
 )
 
 type helpImageCache struct {
-	mu         sync.Mutex
-	entries    map[string]*helpImageEntry
-	index      *lruIndex
-	bytes      int64
-	maxEntries int
-	maxBytes   int64
-	ttl        time.Duration
-	now        func() time.Time
-}
-
-type helpImageEntry struct {
-	image   []byte
-	expires time.Time
-	bytes   int64
+	mu             sync.Mutex
+	core           *pluginkit.TTLLRUCache[string, []byte]
+	maxEntries     int
+	maxBytes       int64
+	ttl            time.Duration
+	appliedEntries int
+	appliedBytes   int64
 }
 
 func newHelpImageCache(now func() time.Time) *helpImageCache {
 	if now == nil {
 		now = time.Now
 	}
-	return &helpImageCache{
-		entries:    map[string]*helpImageEntry{},
-		index:      newLRUIndex(helpImageCacheEntries),
-		maxEntries: helpImageCacheEntries,
-		maxBytes:   helpImageCacheBytes,
-		ttl:        helpImageCacheTTL,
-		now:        now,
+	cache := &helpImageCache{
+		maxEntries:     helpImageCacheEntries,
+		maxBytes:       helpImageCacheBytes,
+		ttl:            helpImageCacheTTL,
+		appliedEntries: helpImageCacheEntries,
+		appliedBytes:   helpImageCacheBytes,
 	}
+	cache.core = pluginkit.NewTTLLRUCache[string, []byte](pluginkit.TTLLRUCacheConfig[[]byte]{
+		MaxEntries: helpImageCacheEntries,
+		MaxBytes:   helpImageCacheBytes,
+		SizeFn:     func(image []byte) int64 { return int64(len(image)) },
+		Now:        now,
+	})
+	return cache
 }
 
 // helpImageKey hashes the finished HTML plus every option that changes the
@@ -73,86 +73,42 @@ func helpImageKey(html string, options sdk.RenderOptions) string {
 
 // get returns one cached PNG and marks it as recently used.
 func (c *helpImageCache) get(key string) ([]byte, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.prune()
-	entry, ok := c.entries[key]
-	if !ok {
-		return nil, false
-	}
-	c.index.touch(key)
-	return entry.image, true
+	return c.core.Get(key)
 }
 
 // add stores one PNG. Oversize images are not cached; they would evict every
 // other page for a single menu.
 func (c *helpImageCache) add(key string, image []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.applyLimitsLocked()
 	if len(image) == 0 || int64(len(image)) > c.maxBytes {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.prune()
-	if existing, ok := c.entries[key]; ok {
-		c.bytes -= existing.bytes
-		existing.image = image
-		existing.bytes = int64(len(image))
-		existing.expires = c.now().Add(c.ttl)
-		c.bytes += existing.bytes
-		c.index.add(key)
-		c.evict()
+	c.core.Set(key, image, c.ttl)
+}
+
+// applyLimitsLocked mirrors direct writes to maxEntries/maxBytes from package
+// tests onto the shared cache, which otherwise keeps fixed budgets.
+func (c *helpImageCache) applyLimitsLocked() {
+	if c.maxEntries == c.appliedEntries && c.maxBytes == c.appliedBytes {
 		return
 	}
-	entry := &helpImageEntry{image: image, expires: c.now().Add(c.ttl), bytes: int64(len(image))}
-	c.entries[key] = entry
-	c.index.add(key)
-	c.bytes += entry.bytes
-	c.evict()
-}
-
-func (c *helpImageCache) prune() {
-	now := c.now()
-	for key, entry := range c.entries {
-		if !now.Before(entry.expires) {
-			c.removeKey(key, entry)
-		}
-	}
-}
-
-func (c *helpImageCache) evict() {
-	for len(c.entries) > c.maxEntries || c.bytes > c.maxBytes {
-		victim, ok := c.index.front()
-		if !ok {
-			return
-		}
-		entry, ok := c.entries[victim]
-		if !ok {
-			// A key without data must not survive in the index; drop it and
-			// retry so a stale index can never pin an eviction loop.
-			c.index.remove(victim)
-			continue
-		}
-		c.removeKey(victim, entry)
-	}
-}
-
-// removeKey drops one entry's data, byte accounting and index slot together.
-func (c *helpImageCache) removeKey(key string, entry *helpImageEntry) {
-	delete(c.entries, key)
-	c.index.remove(key)
-	c.bytes -= entry.bytes
+	c.core.SetLimits(c.maxEntries, c.maxBytes)
+	c.appliedEntries = c.maxEntries
+	c.appliedBytes = c.maxBytes
 }
 
 func (c *helpImageCache) size() (entries int, bytes int64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.entries), c.bytes
+	stats := c.core.Stats()
+	return stats.Entries, stats.Bytes
 }
 
 // metadata reports the data, byte and index sizes so tests can assert that the
-// three stay in step instead of only counting live images.
+// three stay in step instead of only counting live images. TTLLRUCache keeps
+// data and recency order in the same structure, so the index count is always
+// the live entry count.
 func (c *helpImageCache) metadata() (entries int, bytes int64, index int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.entries), c.bytes, c.index.len()
+	stats := c.core.Stats()
+	return stats.Entries, stats.Bytes, stats.Entries
 }

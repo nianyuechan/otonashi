@@ -19,25 +19,39 @@ import (
 
 // Manager owns plugin registration, lifecycle, and rule dispatch.
 type Manager struct {
-	lifecycleMu   sync.Mutex
-	mu            sync.RWMutex
-	plugins       []*registeredPlugin
-	sender        message.Sender
-	querier       sdk.Querier
-	renderer      sdk.Renderer
-	webpage       sdk.WebpageInspector
-	triggerStats  *TriggerStats
-	logger        *slog.Logger
-	run           *managerRun
-	order         uint64
-	policy        policyState
-	stores        StoreProvider
-	configs       *pluginconfig.Registry
-	now           func() time.Time
-	stopTimeout   time.Duration
-	cooldownMu    sync.Mutex
-	cooldowns     map[string]time.Time
-	cooldownSweep time.Time
+	lifecycleMu        sync.Mutex
+	mu                 sync.RWMutex
+	plugins            []*registeredPlugin
+	sender             message.Sender
+	querier            sdk.Querier
+	renderer           sdk.Renderer
+	webpage            sdk.WebpageInspector
+	triggerStats       *TriggerStats
+	logger             *slog.Logger
+	run                *managerRun
+	order              uint64
+	policy             policyState
+	stores             StoreProvider
+	configs            *pluginconfig.Registry
+	now                func() time.Time
+	stopTimeout        time.Duration
+	cooldownMu         sync.Mutex
+	cooldowns          map[string]time.Time
+	cooldownSweep      time.Time
+	cooldownMaxEntries int
+	cooldownEvicted    uint64
+	cooldownExpired    uint64
+}
+
+// defaultMaxCooldownEntries bounds the per-manager cooldown table so a burst of
+// distinct subjects during one cooldown window cannot grow it without bound.
+const defaultMaxCooldownEntries = 4096
+
+// CooldownStats is a read-only snapshot of the manager cooldown table.
+type CooldownStats struct {
+	ActiveEntries int
+	Evictions     uint64
+	Expirations   uint64
 }
 
 // Options configures plugin admission and event filtering.
@@ -120,18 +134,19 @@ func NewWithOptions(sender message.Sender, logger *slog.Logger, options Options)
 		stopTimeout = DefaultShutdownTimeout
 	}
 	return &Manager{
-		sender:       sender,
-		querier:      options.Querier,
-		renderer:     options.Render,
-		webpage:      options.Webpage,
-		triggerStats: options.TriggerStats,
-		logger:       logger,
-		policy:       newPolicyState(options.Policy),
-		stores:       options.Stores,
-		configs:      configs,
-		now:          now,
-		stopTimeout:  stopTimeout,
-		cooldowns:    make(map[string]time.Time),
+		sender:             sender,
+		querier:            options.Querier,
+		renderer:           options.Render,
+		webpage:            options.Webpage,
+		triggerStats:       options.TriggerStats,
+		logger:             logger,
+		policy:             newPolicyState(options.Policy),
+		stores:             options.Stores,
+		configs:            configs,
+		now:                now,
+		stopTimeout:        stopTimeout,
+		cooldowns:          make(map[string]time.Time),
+		cooldownMaxEntries: defaultMaxCooldownEntries,
 	}
 }
 
@@ -455,19 +470,94 @@ func (m *Manager) takeCooldown(pluginID, ruleID string, evt *event.Event, durati
 	now := m.now()
 	m.cooldownMu.Lock()
 	defer m.cooldownMu.Unlock()
+	if m.cooldowns == nil {
+		m.cooldowns = make(map[string]time.Time)
+	}
 	if now.Sub(m.cooldownSweep) >= time.Minute {
-		for staleKey, until := range m.cooldowns {
-			if !until.After(now) {
-				delete(m.cooldowns, staleKey)
-			}
-		}
+		m.sweepExpiredCooldownsLocked(now)
 		m.cooldownSweep = now
 	}
-	if until, ok := m.cooldowns[key]; ok && until.After(now) {
-		return false
+	if until, ok := m.cooldowns[key]; ok {
+		if until.After(now) {
+			return false
+		}
+		// Drop the expired entry before re-inserting it so its old deadline
+		// cannot survive or be mistaken for a live cooldown.
+		delete(m.cooldowns, key)
+		m.cooldownExpired++
+	}
+	if len(m.cooldowns) >= m.cooldownLimitLocked() {
+		m.sweepExpiredCooldownsLocked(now)
+		for len(m.cooldowns) >= m.cooldownLimitLocked() {
+			if !m.evictEarliestCooldownLocked() {
+				break
+			}
+		}
 	}
 	m.cooldowns[key] = now.Add(duration)
 	return true
+}
+
+// cooldownLimitLocked resolves the table bound. A non-positive value falls back
+// to the process default so tests can shrink the table without disabling it.
+func (m *Manager) cooldownLimitLocked() int {
+	if m.cooldownMaxEntries <= 0 {
+		return defaultMaxCooldownEntries
+	}
+	return m.cooldownMaxEntries
+}
+
+// sweepExpiredCooldownsLocked removes every expired cooldown and counts each
+// removal as an expiration.
+func (m *Manager) sweepExpiredCooldownsLocked(now time.Time) {
+	for staleKey, until := range m.cooldowns {
+		if !until.After(now) {
+			delete(m.cooldowns, staleKey)
+			m.cooldownExpired++
+		}
+	}
+}
+
+// evictEarliestCooldownLocked removes the entry whose deadline is earliest.
+// Ties break on the key so tests and diagnostics stay deterministic.
+func (m *Manager) evictEarliestCooldownLocked() bool {
+	var victim string
+	var earliest time.Time
+	found := false
+	for key, until := range m.cooldowns {
+		if !found || until.Before(earliest) || (until.Equal(earliest) && key < victim) {
+			victim, earliest, found = key, until, true
+		}
+	}
+	if !found {
+		return false
+	}
+	delete(m.cooldowns, victim)
+	m.cooldownEvicted++
+	return true
+}
+
+// CooldownStats reports the live cooldown entry count and cumulative eviction
+// and expiration counters. It only reads state under the cooldown lock; it
+// never starts a background sweep.
+func (m *Manager) CooldownStats() CooldownStats {
+	if m == nil {
+		return CooldownStats{}
+	}
+	m.cooldownMu.Lock()
+	defer m.cooldownMu.Unlock()
+	now := m.now()
+	active := 0
+	for _, until := range m.cooldowns {
+		if until.After(now) {
+			active++
+		}
+	}
+	return CooldownStats{
+		ActiveEntries: active,
+		Evictions:     m.cooldownEvicted,
+		Expirations:   m.cooldownExpired,
+	}
 }
 
 type pluginRouter struct {

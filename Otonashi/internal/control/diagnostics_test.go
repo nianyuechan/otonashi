@@ -97,6 +97,15 @@ func TestDiagnosticsAuthAndReport(t *testing.T) {
 	if db["database_bytes"] != float64(2048) || db["wal_bytes"] != float64(513) {
 		t.Fatal("bad file sizes")
 	}
+	runtimeMetrics := checks[4].Metrics
+	if runtimeMetrics["cooldown_entries"] != float64(3) || runtimeMetrics["cooldown_evictions"] != float64(7) {
+		t.Fatalf("runtime cooldown metrics = %v / %v, want 3 / 7", runtimeMetrics["cooldown_entries"], runtimeMetrics["cooldown_evictions"])
+	}
+	for _, want := range []string{"cooldown_entries = 3", "cooldown_evictions = 7"} {
+		if !strings.Contains(report.Plain, want) {
+			t.Fatalf("plain summary missing %q: %s", want, report.Plain)
+		}
+	}
 	if err := os.Remove(opts.Diagnostics.SQLitePath + "-wal"); err != nil {
 		t.Fatal(err)
 	}

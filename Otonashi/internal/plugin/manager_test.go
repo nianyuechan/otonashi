@@ -3,10 +3,14 @@ package plugin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -586,5 +590,156 @@ func TestManagerCooldownSweepsExpiredEntries(t *testing.T) {
 	defer manager.cooldownMu.Unlock()
 	if len(manager.cooldowns) != 1 {
 		t.Fatalf("cooldown table kept %d expired entries, want 1", len(manager.cooldowns)-1)
+	}
+}
+
+func TestManagerCooldownSweepsExpiredBeforeEvictingLive(t *testing.T) {
+	now := time.Unix(100, 0)
+	manager := NewWithOptions(&fakeSender{}, nil, Options{
+		Policy: sdk.Policy{Cooldown: time.Minute},
+		Now:    func() time.Time { return now },
+	})
+	manager.cooldownMaxEntries = 2
+	eventFor := func(userID int64) *event.Event {
+		return &event.Event{PostType: "message", UserID: userID}
+	}
+	keyFor := func(userID int64) string {
+		return fmt.Sprintf("cooldown\x00rule\x00a:0:u:%d", userID)
+	}
+	if !manager.takeCooldown("cooldown", "rule", eventFor(1), 10*time.Second) {
+		t.Fatal("first cooldown was rejected")
+	}
+	if !manager.takeCooldown("cooldown", "rule", eventFor(2), time.Minute) {
+		t.Fatal("second cooldown was rejected")
+	}
+	now = now.Add(20 * time.Second) // entry 1 expired; entry 2 still live; < 1m sweep interval
+	if !manager.takeCooldown("cooldown", "rule", eventFor(3), time.Minute) {
+		t.Fatal("third cooldown was rejected")
+	}
+	stats := manager.CooldownStats()
+	if stats.ActiveEntries != 2 || stats.Expirations != 1 || stats.Evictions != 0 {
+		t.Fatalf("stats = %+v, want 2 active, 1 expiration, 0 evictions", stats)
+	}
+	manager.cooldownMu.Lock()
+	_, keptExpired := manager.cooldowns[keyFor(1)]
+	_, keptLive := manager.cooldowns[keyFor(2)]
+	_, keptNew := manager.cooldowns[keyFor(3)]
+	size := len(manager.cooldowns)
+	manager.cooldownMu.Unlock()
+	if keptExpired || !keptLive || !keptNew || size != 2 {
+		t.Fatalf("expired-first cleanup = expired:%v live:%v new:%v size:%d", keptExpired, keptLive, keptNew, size)
+	}
+
+	// The periodic sweep counts expirations too.
+	now = now.Add(2 * time.Minute)
+	if !manager.takeCooldown("cooldown", "rule", eventFor(4), time.Minute) {
+		t.Fatal("fourth cooldown was rejected")
+	}
+	stats = manager.CooldownStats()
+	if stats.ActiveEntries != 1 || stats.Expirations != 3 || stats.Evictions != 0 {
+		t.Fatalf("stats after periodic sweep = %+v, want 1 active, 3 expirations, 0 evictions", stats)
+	}
+}
+
+func TestManagerCooldownEvictsEarliestExpiryWhenFull(t *testing.T) {
+	now := time.Unix(200, 0)
+	manager := NewWithOptions(&fakeSender{}, nil, Options{
+		Policy: sdk.Policy{Cooldown: time.Minute},
+		Now:    func() time.Time { return now },
+	})
+	manager.cooldownMaxEntries = 2
+	eventFor := func(userID int64) *event.Event {
+		return &event.Event{PostType: "message", UserID: userID}
+	}
+	keyFor := func(userID int64) string {
+		return fmt.Sprintf("cooldown\x00rule\x00a:0:u:%d", userID)
+	}
+	if !manager.takeCooldown("cooldown", "rule", eventFor(1), 5*time.Minute) {
+		t.Fatal("long cooldown was rejected")
+	}
+	if !manager.takeCooldown("cooldown", "rule", eventFor(2), time.Minute) {
+		t.Fatal("short cooldown was rejected")
+	}
+	now = now.Add(10 * time.Second) // neither entry expired; sweep interval not reached
+	if !manager.takeCooldown("cooldown", "rule", eventFor(3), 2*time.Minute) {
+		t.Fatal("replacement cooldown was rejected")
+	}
+	stats := manager.CooldownStats()
+	if stats.ActiveEntries != 2 || stats.Evictions != 1 || stats.Expirations != 0 {
+		t.Fatalf("stats = %+v, want 2 active, 1 eviction, 0 expirations", stats)
+	}
+	manager.cooldownMu.Lock()
+	_, keptEarliest := manager.cooldowns[keyFor(2)]
+	_, keptLong := manager.cooldowns[keyFor(1)]
+	_, keptNew := manager.cooldowns[keyFor(3)]
+	size := len(manager.cooldowns)
+	manager.cooldownMu.Unlock()
+	if keptEarliest || !keptLong || !keptNew || size != 2 {
+		t.Fatalf("earliest-expiry eviction = earliest:%v long:%v new:%v size:%d", keptEarliest, keptLong, keptNew, size)
+	}
+}
+
+func TestManagerCooldownTableStaysBoundedConcurrently(t *testing.T) {
+	now := time.Unix(300, 0)
+	const limit = 32
+	manager := NewWithOptions(&fakeSender{}, nil, Options{
+		Policy: sdk.Policy{Cooldown: time.Minute},
+		Now:    func() time.Time { return now },
+	})
+	manager.cooldownMaxEntries = limit
+	const (
+		workers    = 8
+		iterations = 400
+	)
+	stop := make(chan struct{})
+	var violations atomic.Int64
+	var observer sync.WaitGroup
+	observer.Add(1)
+	go func() {
+		defer observer.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if stats := manager.CooldownStats(); stats.ActiveEntries > limit {
+				violations.Add(1)
+			}
+			manager.cooldownMu.Lock()
+			size := len(manager.cooldowns)
+			manager.cooldownMu.Unlock()
+			if size > limit {
+				violations.Add(1)
+			}
+			runtime.Gosched()
+		}
+	}()
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				evt := &event.Event{PostType: "message", UserID: int64(id*100000 + i)}
+				manager.takeCooldown("cooldown", "rule", evt, time.Minute)
+			}
+		}(worker)
+	}
+	wg.Wait()
+	close(stop)
+	observer.Wait()
+	if violations.Load() != 0 {
+		t.Fatalf("cooldown table exceeded limit %d in %d observations", limit, violations.Load())
+	}
+	stats := manager.CooldownStats()
+	if stats.ActiveEntries > limit || stats.Evictions == 0 {
+		t.Fatalf("stats = %+v, want <= %d active entries and evictions > 0", stats, limit)
+	}
+	manager.cooldownMu.Lock()
+	size := len(manager.cooldowns)
+	manager.cooldownMu.Unlock()
+	if size > limit {
+		t.Fatalf("cooldown map size = %d, want <= %d", size, limit)
 	}
 }

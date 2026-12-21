@@ -160,12 +160,14 @@ func runtimeDiagnostic(s observability.StatusSnapshot) diagnosticCheck {
 		}
 	}
 	return diagnosticCheck{"runtime", "运行状态", "ok", "进程正在运行", map[string]any{
-		"plugins":    s.Plugins.Running,
-		"uptime":     (time.Duration(s.UptimeSeconds) * time.Second).String(),
-		"go":         runtime.Version(),
-		"goroutines": runtime.NumGoroutine(),
-		"alloc_mib":  fmt.Sprintf("%.1f", float64(mem.Alloc)/(1<<20)),
-		"revision":   revision,
+		"plugins":            s.Plugins.Running,
+		"uptime":             (time.Duration(s.UptimeSeconds) * time.Second).String(),
+		"go":                 runtime.Version(),
+		"goroutines":         runtime.NumGoroutine(),
+		"alloc_mib":          fmt.Sprintf("%.1f", float64(mem.Alloc)/(1<<20)),
+		"revision":           revision,
+		"cooldown_entries":   s.Plugins.CooldownEntries,
+		"cooldown_evictions": s.Plugins.CooldownEvictions,
 	}, ""}
 }
 

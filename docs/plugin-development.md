@@ -83,7 +83,7 @@ func (p *SignPlugin) Descriptor() sdk.Descriptor {
 
 ## 8. 有界缓存与并发
 
-- 缓存必须同时有条目上限、字节上限、TTL 与 LRU；三者都要在 `removeKey`/淘汰路径里一起清，避免“entries 删了、order 还在”的无界元数据。`logier/lru_index.go` 是现成实现。
+- 缓存必须同时有条目上限、字节上限、TTL 与 LRU；三者都要在 `removeKey`/淘汰路径里一起清，避免“entries 删了、order 还在”的无界元数据。通用有界缓存的现成实现是 `pkg/plugin/pluginkit/ttl_lru_cache.go` 的 `TTLLRUCache`（`logier/help_image_cache.go` 与 `logier/lru_index.go` 已迁移）。
 - 单路径预算与进程级预算分开：例如本地快照单路径 16 图/16 MiB，整个进程 8 路径/24 MiB。只做单路径预算会让多账号目录相加越界。
 - 同一资源的并发获取用 single-flight；键要包含会影响结果的策略（网络策略、来源、渲染参数），否则一个调用者的权限会泄漏给另一个。
 - 每个下载/渲染都要有独立超时；后台补图要有节流、单飞、可取消，并在 `Close` 时退出。

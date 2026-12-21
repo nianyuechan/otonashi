@@ -691,6 +691,7 @@ func (a *App) statusSnapshot() observability.StatusSnapshot {
 	}
 	renderStats := a.renderer.Stats()
 	ids := a.plugins.RunningPluginIDs()
+	cooldownStats := a.plugins.CooldownStats()
 	triggerSummary := a.triggerStats.Status()
 	if triggerSummary.Plugins == nil {
 		triggerSummary.Plugins = map[string]uint64{}
@@ -715,7 +716,12 @@ func (a *App) statusSnapshot() observability.StatusSnapshot {
 			FailuresTotal:  renderStats.FailuresTotal,
 			FallbacksTotal: renderStats.FallbacksTotal,
 		},
-		Plugins: observability.PluginStatus{Running: len(ids), IDs: ids},
+		Plugins: observability.PluginStatus{
+			Running:           len(ids),
+			IDs:               ids,
+			CooldownEntries:   cooldownStats.ActiveEntries,
+			CooldownEvictions: cooldownStats.Evictions,
+		},
 		TriggerStats: observability.TriggerStatsStatus{
 			TriggeredTotal: triggerSummary.Triggered,
 			FailedTotal:    triggerSummary.Failed,

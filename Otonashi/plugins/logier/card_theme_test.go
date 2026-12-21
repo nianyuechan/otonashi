@@ -77,6 +77,52 @@ func TestCrystalReadings(t *testing.T) {
 	check(gua.HandleEvent(t.Context(), suanGuaGroupEvent(20, "#算一卦 明日出行")), 560)
 }
 
+func TestCPMarryCrystalCards(t *testing.T) {
+	renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
+	fixedNow := func() time.Time { return time.Date(2026, 11, 16, 10, 0, 0, 0, time.Local) }
+	marry := newMarryManager(t, &captureSender{}, logier.MarryOptions{
+		Now: fixedNow, Rand: func(int) int { return 0 },
+	}, nil, renderer, storage.NewMemory(), &fakeMarryQuerier{members: standardMarryMembers()})
+	cp := newCPManager(t, &captureSender{}, logier.CPMakerOptions{
+		Now: fixedNow, Rand: func(int) int { return 0 },
+	}, map[string]any{"enabled": true}, renderer, storage.NewMemory(), &fakeCPQuerier{members: standardCPMembers()})
+	check := func(err error, label string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := renderer.last()
+		if r.Options.Width != 480 || r.Options.Height != 640 || r.Options.DeviceScaleFactor != 2 ||
+			r.Options.WaitUntil != sdk.WaitDocumentStable || r.Options.WaitSelector != "#ready" {
+			t.Fatalf("%s viewport = %+v", label, r.Options)
+		}
+		for _, want := range []string{
+			`id="ready"`,
+			"background:linear-gradient(155deg,#0B132C 0%,#182D54 52%,#101A38 100%)",
+			"radial-gradient(circle at 84% 10%,rgba(130,192,255,.18),transparent 39%)",
+			"radial-gradient(ellipse at 8% 82%,rgba(148,166,255,.14),transparent 50%)",
+			"inset 0 1px 0 rgba(236,247,255,.26)",
+			"-webkit-backdrop-filter:blur(18px) saturate(1.22);backdrop-filter:blur(18px) saturate(1.22)",
+			"linear-gradient(180deg,#8FD3FF,#8CA8FF) left center/3px calc(100% - 20px) no-repeat,rgba(214,234,255,.09)",
+			"box-shadow:inset 0 0 0 1px rgba(182,218,255,.24)",
+			"color:#F2F7FF",
+			"color:#B8CBEB",
+			"color:#9EDCFF",
+		} {
+			if !strings.Contains(r.HTML, want) {
+				t.Errorf("%s card missing %q", label, want)
+			}
+		}
+		for _, banned := range []string{"http://", "https://", "url(", "@font-face", "@import", "<img", "<script", "<link", "ZgotmplZ"} {
+			if strings.Contains(r.HTML, banned) {
+				t.Errorf("%s card contains resource %q", label, banned)
+			}
+		}
+	}
+	check(marry.HandleEvent(context.Background(), marryGroupEvent(10, 100, 20, "#今日老婆")), "marry")
+	check(cp.HandleEvent(context.Background(), cpGroupEvent(10, 100, 20, "#今日CP")), "cp")
+}
+
 func TestSignCardUsesWarmLightPosterTheme(t *testing.T) {
 	renderer := &fakePluginRenderer{image: []byte{0x89, 'P', 'N', 'G'}}
 	manager, _ := newSignManager(t, &captureSender{}, logier.SignOptions{

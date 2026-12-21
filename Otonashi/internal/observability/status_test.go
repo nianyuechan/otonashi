@@ -18,7 +18,12 @@ func testSnapshot() StatusSnapshot {
 		},
 		Dispatcher: DispatcherStatus{DeliveredTotal: 10, DroppedTotal: 1, QueueDepth: 2, MessagesTotal: 6},
 		Render:     RenderStatus{RequestsTotal: 7, FailuresTotal: 1, FallbacksTotal: 1},
-		Plugins:    PluginStatus{Running: 2, IDs: []string{"builtin.debug", "bench.workload"}},
+		Plugins: PluginStatus{
+			Running:           2,
+			IDs:               []string{"builtin.debug", "bench.workload"},
+			CooldownEntries:   5,
+			CooldownEvictions: 2,
+		},
 		TriggerStats: TriggerStatsStatus{
 			TriggeredTotal: 12, FailedTotal: 1, DeniedTotal: 2, CooldownTotal: 3,
 			Plugins: map[string]uint64{"builtin.debug": 9, "bench.workload": 3},
@@ -102,7 +107,7 @@ func TestStartStatusServesHealthAndStatus(t *testing.T) {
 	if snapshot.OneBot != want.OneBot || snapshot.Dispatcher != want.Dispatcher || snapshot.Render != want.Render {
 		t.Fatalf("status counters = %+v", snapshot)
 	}
-	if snapshot.Plugins.Running != 2 || len(snapshot.Plugins.IDs) != 2 {
+	if snapshot.Plugins.Running != 2 || len(snapshot.Plugins.IDs) != 2 || snapshot.Plugins.CooldownEntries != 5 || snapshot.Plugins.CooldownEvictions != 2 {
 		t.Fatalf("plugin status = %+v", snapshot.Plugins)
 	}
 

@@ -5,40 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>网易云点歌 · OTONASHI</title>
   <style>
-    :root {
-      --indigo-900: #1b244d;
-      --indigo-800: #2b386b;
-      --indigo-600: #4f5f91;
-      --indigo-500: #6f7fab;
-      --periwinkle-500: #6a85e6;
-      --periwinkle-400: #87a0f2;
-    }
+    /*__OTONASHI_MEDIA_CARD_BASE_CSS__*/
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    html, body {
-      width: 760px;
-      background: transparent;
-      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      color: var(--indigo-900);
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .oto-card {
-      position: relative;
-      width: 760px;
-      border-radius: 28px;
-      overflow: hidden;
-      background: linear-gradient(158deg, #fcfdff 0%, #f1f6ff 52%, #e6eeff 100%);
-      border: 1px solid rgba(255, 255, 255, 0.96);
-      box-shadow: inset 0 0 0 1px rgba(106, 133, 230, 0.2);
-      isolation: isolate;
-    }
-
+    /* 点歌卡片保留更轻薄的冰蓝纱层，避免盖住模糊封面背景 */
     .oto-glass-wash {
       position: absolute;
       inset: 0;
@@ -62,18 +31,6 @@
       filter: blur(4px) saturate(1.12);
       transform: scale(1.03);
       pointer-events: none;
-    }
-
-    /* 音无四瓣花与星芒极淡底纹 */
-    .oto-motif {
-      position: absolute;
-      right: 18px;
-      bottom: 48px;
-      width: 126px;
-      height: 126px;
-      opacity: 0.085;
-      pointer-events: none;
-      z-index: -1;
     }
 
     .nt-body {
@@ -273,34 +230,19 @@
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85), 0 0 10px rgba(255, 255, 255, 0.75);
     }
 
-    /* 无框页脚 */
+    /* 无框页脚：点歌卡片保留浅色分隔线与 15px 行高 */
+    /*__OTONASHI_MEDIA_CARD_FOOTER_CSS__*/
     .card-footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-top: 11px;
       border-top: 1px solid rgba(255, 255, 255, 0.55);
-      font-size: 11.5px;
       line-height: 15px;
-      font-weight: 600;
-      color: var(--indigo-500);
-      letter-spacing: 0.11em;
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85), 0 0 10px rgba(255, 255, 255, 0.75);
     }
 
     .footer-brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
       line-height: 15px;
-      color: var(--indigo-600);
     }
 
     .footer-brand svg {
-      width: 14px;
-      height: 14px;
-      color: var(--periwinkle-500);
       flex: 0 0 auto;
     }
   </style>
@@ -310,12 +252,7 @@
     <div class="oto-glass-wash"></div>
     {{if .BackdropURI}}<img class="nt-backdrop" src="{{.BackdropURI}}" alt="" aria-hidden="true" />{{end}}
 
-    <!-- 音无四瓣花与星芒极淡底纹 -->
-    <svg class="oto-motif" viewBox="0 0 120 120" fill="none" aria-hidden="true">
-      <path d="M60 12 C69 34, 86 51, 108 60 C86 69, 69 86, 60 108 C51 86, 34 69, 12 60 C34 51, 51 34, 60 12 Z" stroke="#6a85e6" stroke-width="3" fill="rgba(106,133,230,0.16)" />
-      <circle cx="60" cy="60" r="8" fill="#6a85e6" />
-      <path d="M98 18 L101 25 L108 28 L101 31 L98 38 L95 31 L88 28 L95 25 Z" fill="#6a85e6" />
-    </svg>
+    <!--__OTONASHI_MEDIA_CARD_MOTIF__-->
 
     <div class="nt-body">
       <header class="nt-head">

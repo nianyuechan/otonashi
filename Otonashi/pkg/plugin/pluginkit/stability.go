@@ -80,10 +80,21 @@ var stabilityIndex = map[string]Stability{
 	"SlotCache":    sdk.StabilityExperimental,
 	"NewSlotCache": sdk.StabilityExperimental,
 
+	// Generic bounded TTL + LRU cache.
+	"TTLLRUCache":       sdk.StabilityExperimental,
+	"TTLLRUCacheConfig": sdk.StabilityExperimental,
+	"NewTTLLRUCache":    sdk.StabilityExperimental,
+	"CacheStats":        sdk.StabilityExperimental,
+
 	// Shared glass help templates and validated inline backdrops.
 	"PosterBackgroundCSS":   sdk.StabilityExperimental,
 	"PosterCommandHelpHTML": sdk.StabilityExperimental,
 	"GlassHelpHTML":         sdk.StabilityExperimental,
+
+	// Shared rconsole media-card shell, footer and motif fragments.
+	"MediaCardBaseCSS":   sdk.StabilityExperimental,
+	"MediaCardFooterCSS": sdk.StabilityExperimental,
+	"MediaCardMotifSVG":  sdk.StabilityExperimental,
 
 	// Shared card themes and CSS fragments.
 	"CardTheme":          sdk.StabilityStable,

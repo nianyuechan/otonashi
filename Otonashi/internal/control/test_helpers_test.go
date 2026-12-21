@@ -296,6 +296,11 @@ func statusWithCounters() observability.StatusSnapshot {
 	return observability.StatusSnapshot{
 		GeneratedAt:   "2026-12-06T10:00:00Z",
 		UptimeSeconds: 12.5,
-		Plugins:       observability.PluginStatus{Running: 2, IDs: []string{"a", "b"}},
+		Plugins: observability.PluginStatus{
+			Running:           2,
+			IDs:               []string{"a", "b"},
+			CooldownEntries:   3,
+			CooldownEvictions: 7,
+		},
 	}
 }

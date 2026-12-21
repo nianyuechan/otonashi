@@ -43,8 +43,10 @@ type RenderStatus struct {
 
 // PluginStatus 是当前已加载并运行中的插件摘要。
 type PluginStatus struct {
-	Running int      `json:"running"`
-	IDs     []string `json:"ids"`
+	Running           int      `json:"running"`
+	IDs               []string `json:"ids"`
+	CooldownEntries   int      `json:"cooldown_entries"`
+	CooldownEvictions uint64   `json:"cooldown_evictions"`
 }
 
 // TriggerStatsStatus is the global, sanitized trigger summary. It carries only
