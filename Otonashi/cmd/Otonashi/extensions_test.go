@@ -11,6 +11,7 @@ func TestExtensionPluginsContract(t *testing.T) {
 		"gomoku": true, "texttools": true, "reminder": true, "idiom": true,
 		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true, "p520": true, "whoatme": true,
 		"gachasim": true, "textplay": true, "daily": true, "musiccard": true, "gamecalendar": true, "wordcloud": true, "zzzpanel": true,
+		"mcbridge": true,
 	}
 	plugins := extensionPlugins()
 	if len(plugins) != len(want) {
@@ -29,11 +30,17 @@ func TestExtensionPluginsContract(t *testing.T) {
 		bandMax := 49
 		if descriptor.ID == "gachasim" {
 			// gachasim intentionally uses the post-extension slot 52; keep the
-			// rest of the extension list in the 40–49 band.
+			// rest of the extension list in the 40–49 band apart from mcbridge 50.
 			bandMax = 52
+		}
+		if descriptor.ID == "mcbridge" {
+			bandMax = 50
 		}
 		if descriptor.Priority < 40 || descriptor.Priority > bandMax {
 			t.Fatalf("%s priority = %d, want 40..%d", descriptor.ID, descriptor.Priority, bandMax)
+		}
+		if descriptor.ID == "mcbridge" && descriptor.Priority != 50 {
+			t.Fatalf("mcbridge priority = %d, want 50", descriptor.Priority)
 		}
 		if descriptor.ID == "zzzpanel" && descriptor.Priority != 49 {
 			t.Fatalf("zzzpanel priority = %d, want 49", descriptor.Priority)

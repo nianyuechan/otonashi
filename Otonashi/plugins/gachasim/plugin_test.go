@@ -567,9 +567,17 @@ func TestCASConflictRetriesAndConcurrentDraws(t *testing.T) {
 	if final.Today.Pulls != workers || final.Week.Pulls != workers || final.Pink != 100-workers {
 		t.Fatalf("concurrent final state = %+v", final)
 	}
-	if final.Today.Pulls != final.Today.FiveCount+final.Role.Pity5 {
-		// Every draw either produced a 5-star (resetting pity5) or incremented pity5.
-		// This invariant catches lost updates on the pity counter.
+	if final.Today.FiveCount < 0 || final.Today.FiveCount > final.Today.Pulls {
+		// Five stars cannot be negative or exceed the number of pulls.
+		t.Fatalf("pity invariant broken: pulls=%d five=%d pity5=%d", final.Today.Pulls, final.Today.FiveCount, final.Role.Pity5)
+	}
+	if final.Today.FiveCount == 0 {
+		// Without a 5-star every pull increments pity5; this catches lost updates.
+		if final.Role.Pity5 != final.Today.Pulls {
+			t.Fatalf("pity invariant broken: pulls=%d five=%d pity5=%d", final.Today.Pulls, final.Today.FiveCount, final.Role.Pity5)
+		}
+	} else if final.Role.Pity5 < 0 || final.Role.Pity5 > final.Today.Pulls-final.Today.FiveCount {
+		// A 5-star resets pity5, so remaining pulls bound the current pity.
 		t.Fatalf("pity invariant broken: pulls=%d five=%d pity5=%d", final.Today.Pulls, final.Today.FiveCount, final.Role.Pity5)
 	}
 	if env2.store.cas < workers {

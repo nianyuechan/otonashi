@@ -263,6 +263,17 @@ func TestDouyinCardHeightMatchesChromiumLayout(t *testing.T) {
 	if got := douyinCardHeight(noStats); got != 538 {
 		t.Fatalf("no-stats height = %d, want 538", got)
 	}
+
+	wideMeta := buildDouyinCardData(douyinMeta{
+		Title:       "基米斗战斗更新！预计一月上架steam~ #无业游咪 #小游戏开发 #猫咪的迷惑行为 #老吴",
+		Author:      "Kuku裤裤（游戏综艺）",
+		MusicTitle:  "@Kuku裤裤（游戏综艺）创作的原声—Kuku裤裤（游戏综艺）",
+		PublishTime: "2026.12.20",
+	})
+	wideMeta.HasCover = true
+	if got := douyinCardHeight(wideMeta); got != 671 {
+		t.Fatalf("wide meta height = %d, want 671 (2-line title and 2-line meta)", got)
+	}
 }
 
 func TestDouyinCardRenderUsesMeasuredViewport(t *testing.T) {

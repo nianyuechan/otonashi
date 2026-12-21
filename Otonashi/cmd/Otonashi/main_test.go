@@ -140,13 +140,13 @@ func TestPartyCardBackgroundWiring(t *testing.T) {
 		provider.requests[0].GroupID != 20 || provider.requests[0].UserID != 30 {
 		t.Fatalf("illustration requests = %+v", provider.requests)
 	}
-	// extensionPluginsWith returns nineteen plugins, including party, p520, whoatme, gachasim, textplay, daily, musiccard, gamecalendar, wordcloud and zzzpanel.
+	// extensionPluginsWith returns twenty plugins, including party, p520, whoatme, gachasim, textplay, daily, musiccard, gamecalendar, wordcloud, zzzpanel and mcbridge.
 	plugins := extensionPluginsWith(deps)
 	seen := map[string]bool{}
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 19 || !seen["party"] || !seen["anime"] || !seen["p520"] || !seen["whoatme"] || !seen["gachasim"] || !seen["textplay"] || !seen["daily"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] {
+	if len(plugins) != 20 || !seen["party"] || !seen["anime"] || !seen["p520"] || !seen["whoatme"] || !seen["gachasim"] || !seen["textplay"] || !seen["daily"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }
@@ -185,7 +185,7 @@ func TestRhythmsignAndBakeryBackgroundWiring(t *testing.T) {
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 19 || !seen["rhythmsign"] || !seen["bakery"] || !seen["party"] || !seen["anime"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] {
+	if len(plugins) != 20 || !seen["rhythmsign"] || !seen["bakery"] || !seen["party"] || !seen["anime"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }
@@ -211,7 +211,7 @@ func TestMinigamesCardBackgroundWiring(t *testing.T) {
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 19 || !seen["minigames"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] {
+	if len(plugins) != 20 || !seen["minigames"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }

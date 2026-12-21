@@ -965,10 +965,37 @@ func douyinCardPillHeight() float64 {
 	return 2*biliMetaPillBorder + 2*biliMetaPillPadY + math.Max(authorLine, tagLine)
 }
 
+// douyinMetaTextWidth estimates the advance width of Douyin meta text in
+// Chromium. The bold author pill and wider ASCII glyphs such as '@',
+// upper-case letters and tabular digits need a Douyin-specific calibration.
+func douyinMetaTextWidth(text string, fontSize, trackingEm float64) float64 {
+	width := 0.0
+	for _, character := range text {
+		switch {
+		case character == ' ' || character == '\t' || character == '\n':
+			width += 0.24 * fontSize
+		case character == '@' || character == '%' || character == 'W' || character == 'M':
+			width += 0.95 * fontSize
+		case character >= 'A' && character <= 'Z':
+			width += 0.68 * fontSize
+		case character >= '0' && character <= '9':
+			width += 0.60 * fontSize
+		case character < 128:
+			width += 0.55 * fontSize
+		default:
+			width += 1.0 * fontSize
+		}
+	}
+	if trackingEm > 0 {
+		width += float64(utf8.RuneCountInString(text)) * fontSize * trackingEm
+	}
+	return width
+}
+
 func douyinCardPillWidth(author string) float64 {
-	tagText := biliCardMetaTextWidth(douyinMetaTagText, biliMetaTagFontSize, 0.04)
+	tagText := douyinMetaTextWidth(douyinMetaTagText, biliMetaTagFontSize, 0.04)
 	tagWidth := tagText + 2*biliMetaTagPadX
-	contentWidth := tagWidth + biliMetaPillTagGap + biliCardMetaTextWidth(author, biliMetaFontSize, 0)
+	contentWidth := tagWidth + biliMetaPillTagGap + douyinMetaTextWidth(author, biliMetaFontSize, 0)*1.05
 	return contentWidth + biliMetaPillPadLeft + biliMetaPillPadRight + 2*biliMetaPillBorder
 }
 
@@ -987,13 +1014,13 @@ func douyinCardMetaRowHeight(data douyinCardData) (float64, bool) {
 		if author != "" {
 			items = append(items, biliCardMetaItem{width: biliMetaSepWidth, height: douyinMetaTextLine})
 		}
-		items = append(items, biliCardMetaItem{width: biliCardMetaTextWidth("♪ "+music, biliMetaFontSize, 0.01), height: douyinMetaTextLine})
+		items = append(items, biliCardMetaItem{width: douyinMetaTextWidth("♪ "+music, biliMetaFontSize, 0.01), height: douyinMetaTextLine})
 	}
 	if publish != "" {
 		if author != "" || music != "" {
 			items = append(items, biliCardMetaItem{width: biliMetaSepWidth, height: douyinMetaTextLine})
 		}
-		items = append(items, biliCardMetaItem{width: biliCardMetaTextWidth(publish+" 发布", biliMetaFontSize, 0.01), height: douyinMetaTextLine})
+		items = append(items, biliCardMetaItem{width: douyinMetaTextWidth(publish+" 发布", biliMetaFontSize, 0.01), height: douyinMetaTextLine})
 	}
 	return biliMetaRowHeight(items)
 }
@@ -1034,7 +1061,7 @@ func (p *plugin) renderDouyinCard(ctx context.Context, store sdk.KVStore, render
 	}
 	data := buildDouyinCardData(meta)
 	p.bindCardCache(store)
-	key := fmt.Sprintf("rconsole:douyin:card:v13:%d:%s", account, meta.AwemeID)
+	key := fmt.Sprintf("rconsole:douyin:card:v14:%d:%s", account, meta.AwemeID)
 	coverFailed := false
 	var rendered atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, key, func(loadCtx context.Context) ([]byte, error) {
