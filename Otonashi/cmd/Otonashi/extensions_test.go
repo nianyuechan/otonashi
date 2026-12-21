@@ -10,7 +10,7 @@ func TestExtensionPluginsContract(t *testing.T) {
 	want := map[string]bool{
 		"gomoku": true, "texttools": true, "reminder": true, "idiom": true,
 		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true, "p520": true, "whoatme": true,
-		"gachasim": true, "textplay": true, "daily": true, "musiccard": true, "gamecalendar": true, "wordcloud": true,
+		"gachasim": true, "textplay": true, "daily": true, "musiccard": true, "gamecalendar": true, "wordcloud": true, "zzzpanel": true,
 	}
 	plugins := extensionPlugins()
 	if len(plugins) != len(want) {
@@ -34,6 +34,9 @@ func TestExtensionPluginsContract(t *testing.T) {
 		}
 		if descriptor.Priority < 40 || descriptor.Priority > bandMax {
 			t.Fatalf("%s priority = %d, want 40..%d", descriptor.ID, descriptor.Priority, bandMax)
+		}
+		if descriptor.ID == "zzzpanel" && descriptor.Priority != 49 {
+			t.Fatalf("zzzpanel priority = %d, want 49", descriptor.Priority)
 		}
 		if descriptor.ID == "wordcloud" && descriptor.Priority != 48 {
 			t.Fatalf("wordcloud priority = %d, want 48", descriptor.Priority)

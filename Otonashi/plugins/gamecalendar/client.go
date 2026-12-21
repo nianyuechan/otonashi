@@ -357,40 +357,51 @@ func (c *annClient) doFetch(ctx context.Context, game Game) ([]annItemWithCatego
 
 	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return nil, errURLNotAllowed
-	}
-	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
-	req.Header.Set("User-Agent", apiUserAgent)
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, errHTTPStatus
-	}
-	if resp.ContentLength > maxResponseBytes {
-		return nil, errBodyTooLarge
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(body) > maxResponseBytes {
-		return nil, errBodyTooLarge
-	}
 	var payload annListResponse
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, errNotJSON
+	if err := getJSON(reqCtx, c.client, targetURL, "", &payload); err != nil {
+		return nil, err
 	}
 	if payload.Retcode != 0 {
 		return nil, errBadRetcode
 	}
 	return flattenAnnouncements(payload), nil
+}
+
+// getJSON applies the same bounded response policy to both public feeds.
+func getJSON(ctx context.Context, client *http.Client, targetURL, actID string, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return errURLNotAllowed
+	}
+	if actID != "" {
+		req.Header.Set("x-rpc-act_id", actID)
+	}
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	req.Header.Set("User-Agent", apiUserAgent)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errHTTPStatus
+	}
+	if resp.ContentLength > maxResponseBytes {
+		return errBodyTooLarge
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > maxResponseBytes {
+		return errBodyTooLarge
+	}
+	if err := json.Unmarshal(body, dst); err != nil {
+		return errNotJSON
+	}
+	return nil
 }
 
 // fetchGame fetches and classifies a single game's calendar.

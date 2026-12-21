@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-brightgreen)
 ![Pure Go](https://img.shields.io/badge/Pure%20Go-no%20Node.js%20%2F%20Chromium-4B5563)
 
-Otonashi（音无）是一个面向 **OneBot v11** 的纯 Go 原生 QQ 机器人框架与开箱即用发行版。它将原 TRSS-Yunzai / logier / deer / xianxin / yenai / rconsole 等生态中的高频能力以净室方式重写为 **46 个内置纯 Go 插件**，彻底脱离 Node.js 与原版 JS 宿主独立运行。
+Otonashi（音无）是一个面向 **OneBot v11** 的纯 Go 原生 QQ 机器人框架与开箱即用发行版。它将原 TRSS-Yunzai / logier / deer / xianxin / yenai / rconsole 等生态中的高频能力以净室方式重写为 **47 个内置纯 Go 插件**，彻底脱离 Node.js 与原版 JS 宿主独立运行。
 
 主程序负责协议接入、事件分发、插件生命周期、分层配置、Web 控制面与存储，复杂卡片渲染交由独立的 `go-render` 进程处理；不随仓库捆绑 Node.js 或 Chromium，直接复用本机已安装的 Edge / Chrome / Chromium。
 
@@ -13,7 +13,7 @@ Otonashi（音无）是一个面向 **OneBot v11** 的纯 Go 原生 QQ 机器人
 
 - **纯 Go 单二进制，开箱即用**：主程序与 SQLite 引擎（`modernc.org/sqlite`）均为纯 Go 实现，支持零 DLL 静态分发；Windows 提供开箱即用便携包，双击即可通过浏览器向导完成配置。
 - **渲染物理隔离，失败自动降级**：`go-render` 为独立进程，仅通过 HTTP 与主程序通信；浏览器自动探测本机 Edge / Chrome，渲染失败或超时不阻塞消息链路，自动回退为纯文本回复。
-- **46 个内置插件与分层热生效**：覆盖签到运势、游戏游艺、二游活动日历、平台与音乐卡片解析、米游社社区与百科、网页检查、水群统计、群聊词云与周报、椰奶助手与定时日报；每个插件均声明 `ConfigSchema`，支持在 Web 控制面按全局 / 账号 / 群分层开关并热生效。
+- **47 个内置插件与分层热生效**：覆盖签到运势、游戏游艺、二游活动日历、平台与音乐卡片解析、米游社社区与百科、网页检查、水群统计、群聊词云与周报、椰奶助手与定时日报；每个插件均声明 `ConfigSchema`，支持在 Web 控制面按全局 / 账号 / 群分层开关并热生效。
 - **正/反向 WebSocket 与多账号隔离**：兼容 NapCat、Lagrange、SnowLuma 等 OneBot v11 协议端，支持正反向 WS 共存及多账号按 `self_id` 独立路由。
 - **工程级并发与安全边界**：分区保序分发、队列满快速丢弃计数、handler 超时与停机排空；出站请求统一公网 IP 校验、域名白名单与重定向约束；SQLite 默认 WAL + 定时清理，可选 Redis 后端。
 
@@ -24,7 +24,7 @@ OneBot v11 协议端（NapCat / Lagrange / SnowLuma）
         │  正向 WS / 反向 WS
         ▼
 ┌─────────────────────────────────────────┐
-│ Otonashi（纯 Go 主程序 · 46 个内置插件）  │
+│ Otonashi（纯 Go 主程序 · 47 个内置插件）  │
 │ 接入 → 分发 → 插件 → 存储 → Web 控制面   │
 └──────────────────┬──────────────────────┘
                    │ POST /v1/render（HTTP）
@@ -38,7 +38,7 @@ OneBot v11 协议端（NapCat / Lagrange / SnowLuma）
 ## 目录结构
 
 ```text
-Otonashi/                 主程序：协议、分发、46 个内置插件、存储、Web 控制面与渲染客户端
+Otonashi/                 主程序：协议、分发、47 个内置插件、存储、Web 控制面与渲染客户端
 go-render/                独立渲染服务：Chromium 页面池、网页检查池、健康探针与指标
 bench/                    基准测试、压测与 SQLite 诊断工具
 docs/                     设计文档与架构决策记录（docs/adr/）
@@ -200,16 +200,16 @@ control:
 - **一次性直达登录**：主人私聊机器人发送 `#音无登录` 即可获取一次性登录链接，前端自动兑换 HMAC 会话。
 - **安全约束**：`control.listen` 强制仅允许回环地址，`control.token` 必填（支持 `OTONASHI_CONTROL_TOKEN` 覆盖），未鉴权的 `/api/*` 一律返回 `401`。
 
-## 内置插件（46 个）
+## 内置插件（47 个）
 
-默认装配共运行 **46 个**纯 Go 插件（不含仅在 `debug.enabled: true` 时加载的 `builtin.debug`），分为三类：
+默认装配共运行 **47 个**纯 Go 插件（不含仅在 `debug.enabled: true` 时加载的 `builtin.debug`），分为三类：
 
 - **基础与互动插件（16 个）**：`builtin.system`、`logier.*`（13 个）、`deer.core`、`speech`。
 - **领域与社区插件（12 个）**：`memes.core`、`miao.profile`、`rconsole`、`xianxin`、`genshinhistory`、`webpage` / `webpage.github` / `webpage.auto`、`stats`、`yenai.assistant` / `yenai.state` / `yenai.nsfw`。
-- **扩展与游艺插件（18 个）**：`gomoku`、`texttools`、`textplay`、`reminder`、`idiom`、`minigames`、`rhythmsign`、`anime`、`notecard`、`daily`、`musiccard`、`gamecalendar`、`wordcloud`、`bakery`、`party`、`p520`、`whoatme`、`gachasim`。
+- **扩展与游艺插件（19 个）**：`gomoku`、`texttools`、`textplay`、`reminder`、`idiom`、`minigames`、`rhythmsign`、`anime`、`notecard`、`daily`、`musiccard`、`gamecalendar`、`wordcloud`、`zzzpanel`、`bakery`、`party`、`p520`、`whoatme`、`gachasim`。
 
 <details>
-<summary>展开查看全部 46 个内置插件明细</summary>
+<summary>展开查看全部 47 个内置插件明细</summary>
 
 ### 基础与互动插件（16 个 + 可选 `builtin.debug`）
 
@@ -245,14 +245,15 @@ control:
 | `stats` | 指令触发统计只读展示：`#指令排行`、`#全局指令统计`、`#指令统计 <关键词>` |
 | `yenai.assistant` / `yenai.state` / `yenai.nsfw` | 椰奶插件组：事件通知、助手发送、申请登记、成员查询、引用撤回与 `#椰奶帮助`；`#椰奶状态` 状态卡；默认关闭的 NSFW 子组（白名单 + 显式开启双门禁） |
 
-### 扩展与游艺插件（18 个）
+### 扩展与游艺插件（19 个）
 
 仅依赖 `pkg/plugin/sdk`、`pkg/plugin/pluginkit` 与标准库；默认启用，控制面可按账号/群即时开关，关闭后指令静默且帮助目录同步隐藏。
 
 | 插件 | 主要指令与功能 |
 | --- | --- |
 | `musiccard` | 音乐卡片自动解析：网易云音乐 / QQ 音乐 JSON 分享卡片与裸链自动解析，输出 760px 磨砂玻璃音乐卡 + 歌词摘录（失败自动降级纯文本） |
-| `gamecalendar` | 免 Cookie 原神 / 星铁 / 绝区零活动与卡池日历：`#活动日历` / `#二游日历`、`#原神日历` / `#原神活动`、`#星铁日历` / `#星铁活动`、`#绝区零日历` / `#绝区零活动`、`#日历帮助`，输出 760px 玻璃卡（失败自动降级纯文本） |
+| `gamecalendar` | 免 Cookie 原神 / 星铁 / 绝区零活动与卡池日历：`#活动日历` / `#二游日历`、`#原神日历` / `#原神活动`、`#星铁日历` / `#星铁活动`、`#绝区零日历` / `#绝区零活动`、`#日历帮助`，输出 760px 玻璃卡（失败自动降级纯文本）；国服前瞻兑换码（`#兑换码`、`#原神兑换码` / `#星铁兑换码` / `#绝区零兑换码`）支持单条图文复制 |
+| `zzzpanel` | 绝区零 Enka 公开展柜面板（免 Cookie），`#zzz绑定 UID` / `#zzz解绑` / `#zzz展柜` / `#zzz面板 星见雅` / `#zzz面板帮助`。建议私聊绑定，静态数值为估算。 |
 | `wordcloud` | 纯 Go 群聊词云与周报，零新增第三方依赖。`#今日词云` / `#本周词云` / `#我的词云` / `#本周群报` / `#词云帮助`。按北京时间统计，周报展示近七天的阿基米德螺线 SVG 词云和 24 小时活跃时段图。词频保留 14 天，不保存聊天原文。 |
 | `gomoku` | 群聊五子棋：`#五子棋`、`#落子 H8`、`#棋盘`、`#弃子` |
 | `texttools` | 离线文字工具：`#文字工具`、`#进制转换`、`#URL编码/解码`、`#Unicode编码/解码`、`#ASCII编码/解码`、`#HEX编码/解码`、`#去空格` |
@@ -307,7 +308,8 @@ control:
 | `miao.profile` | `#<角色>面板`、`#<角色>伤害`、`#<角色>圣遗物`/`遗器`、`#面板列表`、`#更新面板`、`#面板帮助` |
 | `rconsole` | B 站 / 抖音 / 小红书 / 小黑盒 / 米游社链接与 QQ 卡片自动解析；`#点歌 <歌名>`、`#播放 <歌名>`、`#听N`、`#R帮助` |
 | `musiccard` | 网易云音乐 / QQ 音乐链接与分享卡片自动解析（默认启用，无需额外指令） |
-| `gamecalendar` | `#活动日历` / `#二游日历`、`#原神日历` / `#原神活动`、`#星铁日历` / `#星铁活动`、`#绝区零日历` / `#绝区零活动`、`#日历帮助`（760px 玻璃卡，失败自动降级纯文本） |
+| `gamecalendar` | `#活动日历` / `#二游日历`、`#原神日历` / `#原神活动`、`#星铁日历` / `#星铁活动`、`#绝区零日历` / `#绝区零活动`、`#日历帮助`（760px 玻璃卡，失败自动降级纯文本）；国服前瞻兑换码（`#兑换码`、`#原神兑换码` / `#星铁兑换码` / `#绝区零兑换码`）支持单条图文复制 |
+| `zzzpanel` | 绝区零 Enka 公开展柜面板（免 Cookie），`#zzz绑定 UID` / `#zzz解绑` / `#zzz展柜` / `#zzz面板 星见雅` / `#zzz面板帮助`。建议私聊绑定，静态数值为估算。 |
 | `wordcloud` | `#今日词云` / `#本周词云` / `#我的词云` / `#本周群报` / `#词云帮助`（仅群聊，个人词云也会发到当前群） |
 | `xianxin` | 米游社 cos/同人图、热门话题、`#wiki <关键词>`、`#攻略 <关键词>`、`#大地图 <关键词>` |
 | `genshinhistory` | `#原史 <关键词>`（支持角色、武器、圣遗物、书籍、地名等原神词条） |

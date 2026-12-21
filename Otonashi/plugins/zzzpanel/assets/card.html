@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>绝区零 · 公开展柜</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:17px/1.45 "Microsoft YaHei","PingFang SC",sans-serif;color:#1b2b54}
+.card{width:760px;background:radial-gradient(ellipse at 98% 0,#b7defe,transparent 43%),radial-gradient(ellipse at 0 80%,#d0dcff,transparent 55%),linear-gradient(145deg,#fbfdff,#e3efff);padding:28px;border-radius:32px;overflow-wrap:anywhere}
+header,.line,footer,.tags{display:flex;align-items:center;gap:10px}
+header{justify-content:space-between;padding:5px 4px 12px}
+.right{text-align:right;flex-shrink:0;color:#425e8e}
+h1,h2,h3,p{margin:0}
+h1{font-size:34px;line-height:1.45}
+h2{font-size:24px}
+h3{font-size:19px}
+small,.cap{font:bold 13px Arial;color:#416bc0;letter-spacing:2.4px}
+.cap{display:flex;align-items:center;gap:8px}
+.cap:before{content:"";width:19px;height:14px;transform:skew(-24deg);background:linear-gradient(90deg,#406bea 40%,transparent 40% 56%,#75bafb 56%)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:14px}
+article,section{background:linear-gradient(115deg,#ffffffed,#ffffffa6);border:1px solid white;border-radius:23px;padding:19px;box-shadow:0 7px 22px #3458a610,inset 0 1px 1px white}
+section{margin-top:14px}
+.line{justify-content:space-between}
+.tags{gap:7px;margin:10px 0}
+.tag,.rank{display:inline-flex;gap:5px;align-items:center;font-size:16px;font-weight:bold;padding:4px 11px;border-radius:20px;background:#e2eeff;color:#285ab9}
+.tag+ .tag{background:#eeeaff;color:#584aa6}
+.rank{color:white;background:linear-gradient(120deg,#4371e4,#598ef7);font:700 16px Arial;white-space:nowrap}
+svg{width:18px;height:18px;fill:currentColor}
+.lv{margin-left:auto;font-weight:bold;color:#354b79}
+.note,footer{color:#51688e;font-size:16px}
+.engine{padding-top:13px;border-top:1px dashed #bed0ef;margin:14px 0 6px;font-weight:600;color:#334f83}
+.values{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:12px}
+.cell{background:#ebf3ff;border-radius:13px;text-align:center;padding:9px 0;color:#47618b;font-size:15px}
+.cell b{display:block;font:700 23px/1.3 Arial;color:#183e8d}
+.slots{margin-top:13px;display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;color:#42587f;font-size:15px}
+.slots div{display:flex;justify-content:space-between;gap:4px}
+.main{margin-top:12px;padding:8px 11px;background:#e4efff;border-radius:11px;color:#214fa6;font-weight:bold}
+.level{color:#436bc1;font-weight:700}
+footer{justify-content:space-between;margin:22px 4px 0}
+</style>
+{{define "badges"}}<div class="tags">
+<span class="tag"><svg viewBox="0 0 24 24">
+{{if or (eq .Element "冰") (eq .Element "烈霜")}}<path stroke="currentColor" stroke-width="2" fill="none" d="M12 0V24M2 6L22 18M2 18L22 6M8 3L12 7 16 3M8 21L12 17 16 21M2 11L7 9 6 4M18 20L17 15 22 13M2 13L7 15 6 20M18 4L17 9 22 11"/>
+{{else if eq .Element "电"}}<path d="M12 1H20L14 9H22L5 24 10 14H3Z"/>
+{{else if eq .Element "火"}}<path d="M11 1Q14 8 5 12Q2 23 12 23Q24 22 20 9L17 12Q18 6 11 1Z"/>
+{{else}}<path d="M12 0 15 9 24 12 15 15 12 24 9 15 0 12 9 9Z"/>{{end}}</svg>{{.Element}}</span>
+<span class="tag"><svg viewBox="0 0 24 24">
+{{if eq .Role "强攻"}}<path d="M20 1 23 1 22 6 11 17 7 13ZM2 10 14 22 11 23 7 19 3 23 1 21 5 17 1 13Z"/>
+{{else if eq .Role "支援"}}<path d="M8 2H16V8H22V16H16V22H8V16H2V8H8Z"/>
+{{else if eq .Role "击破"}}<path d="M2 2 10 6 14 1 16 9 23 8 19 15 23 21 14 19 9 24 7 17 0 15 6 10Z"/>
+{{else}}<path fill-rule="evenodd" d="M12 0 23 6V18L12 24 1 18V6ZM12 5 6 9V15L12 19 18 15V9Z"/>{{end}}</svg>{{.Role}}</span>
+<span class="lv">Lv.{{.Level}}</span></div>{{end}}
+<main id="ready" class="card crystal-light">
+<header><div><div class="cap">OTONASHI　/　ZZZ</div>
+<h1>{{if .Detail}}{{.Detail.Name}} · 代理人面板{{else}}{{.Name}} · 公开展柜{{end}}</h1>
+<div class="note">{{if .Detail}}{{.Name}}　{{end}}绳网 Lv.{{.Level}}　·　UID {{.UID}}</div></div>
+<div class="right"><small>ENKA NETWORK</small><br>{{.Updated}} 更新</div></header>
+{{with .Detail}}
+<section><div class="line">{{template "badges" .}}<b class="rank">M{{.Mind}}　核心技 {{.Core}}</b></div>
+<div class="values">{{range .Skills}}<div class="cell">{{.Label}}<b>{{.Value}}</b></div>{{end}}</div></section>
+<section><div class="line"><h3>静态属性</h3><div class="note">约值 · 不含条件触发效果</div></div>
+<div class="values">{{range .Stats}}<div class="cell">{{.Label}}<b>{{.Value}}</b></div>{{end}}</div></section>
+<section><div class="line"><h3>音擎　{{.Engine}}</h3><b class="level">{{.EngineInfo}}</b></div>
+{{if .EngineStats}}<div class="main">约　{{range .EngineStats}}{{.Label}} {{.Value}}　　 {{end}}</div>{{end}}</section>
+<section class="line"><h3>驱动盘</h3><b class="level">{{.Sets}}</b></section>
+<div class="grid">{{range .Discs}}<article>
+<div class="line"><span class="rank">0{{.Slot}}</span><h3>{{if .Name}}{{.Name}}{{else}}未装备{{end}}</h3>{{if .Name}}<b class="level">+{{.Level}}</b>{{end}}</div>
+{{range .Main}}<div class="main line">{{.Label}}<b>{{.Value}}</b></div>{{end}}
+<div class="slots">{{range .Subs}}<div>{{.Label}}<b>{{.Value}}</b></div>{{end}}</div>
+</article>{{end}}</div>
+{{else}}
+<div class="grid">{{range .Agents}}<article>
+<div class="line"><h2>{{.Name}}</h2><span class="rank">M{{.Mind}}</span></div>
+{{template "badges" .}}
+<div class="engine">◎　{{.Engine}}</div><p class="note">{{.Sets}}</p>
+</article>{{end}}</div>
+<section class="line"><b>查看代理人详情</b><span class="level">#zzz面板 代理人名</span></section>
+{{end}}
+<footer><span>仅展示公开数据 · 北京时间</span><b>音无 / Otonashi</b></footer>
+</main></html>

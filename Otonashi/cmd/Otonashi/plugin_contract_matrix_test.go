@@ -100,7 +100,7 @@ func newMatrix(t *testing.T) *matrix {
 			t.Fatal(err)
 		}
 	}
-	if len(list) < 46 {
+	if len(list) < 47 {
 		t.Fatalf("product assembly shrank to %d", len(list))
 	}
 	t.Logf("%d registered plugins", len(list))
@@ -133,7 +133,7 @@ func corpus() []*event.Event {
 	missing := chat("边界")
 	missing.GroupID = 0
 	missing.UserID = 0
-	events := []*event.Event{chat("群聊 词云 音乐 周末 游戏 电影"), empty, missing, chat(strings.Repeat("z", 16384)), chat("𠮷\u200d🌙\x00<script>alert(1)</script>"), chat("#词云帮助"), chat("#文字工具")}
+	events := []*event.Event{chat("群聊 词云 音乐 周末 游戏 电影"), empty, missing, chat(strings.Repeat("z", 16384)), chat("𠮷\u200d🌙\x00<script>alert(1)</script>"), chat("#词云帮助"), chat("#文字工具"), chat("#zzz面板帮助"), chat("#绝区零展柜")}
 	for _, data := range []string{`{"app":"com.tencent.music","meta":{}}`, `{"app":`} {
 		e := chat("")
 		e.Message = []message.Segment{{Type: "json", Data: map[string]any{"data": data}}, {Type: "text"}}

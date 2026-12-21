@@ -1,4 +1,4 @@
-// Package gamecalendar fetches cookie-free public CN announcement lists for
+// Package gamecalendar fetches cookie-free public CN announcements and preview codes for
 // Genshin Impact, Honkai: Star Rail, and Zenless Zone Zero, filters noise,
 // classifies gacha banners vs. timed events, and replies with a 760 px
 // crystal-light glass card or a clean plain-text fallback.
@@ -39,8 +39,10 @@ const helpText = `【二游公共活动日历】
 #原神日历 / #原神活动：原神当前卡池与限时活动
 #星铁日历 / #星铁活动：崩坏：星穹铁道当前跃迁与活动
 #绝区零日历 / #绝区零活动 / #zzz日历：绝区零当前频段与活动
+#前瞻兑换码 / #二游兑换码 / #兑换码：三游国服前瞻兑换码
+#原神兑换码 / #星铁兑换码 / #绝区零兑换码 / #zzz兑换码：单游查询，也可用「游戏名+前瞻兑换码」
 #日历帮助 / #活动日历帮助：查看本说明
-数据来源：米哈游国服公开公告接口（免 Cookie / 仅展示官方公开信息）。`
+数据来源：米哈游国服公开公告与米游社前瞻直播（免 Cookie）。`
 
 var (
 	aggregateRe = regexp.MustCompile(aggregatePattern)
@@ -53,16 +55,18 @@ var (
 // Options injects test seams (clock, HTTP client, custom endpoints, logger, timeout).
 // Production callers use New().
 type Options struct {
-	Now        func() time.Time
-	HTTPClient *http.Client
-	Endpoints  map[Game]string
-	Logger     *slog.Logger
-	Timeout    time.Duration
+	Now           func() time.Time
+	HTTPClient    *http.Client
+	Endpoints     map[Game]string
+	CodeEndpoints *CodeEndpoints
+	Logger        *slog.Logger
+	Timeout       time.Duration
 }
 
 type plugin struct {
 	nowFn  func() time.Time
 	client *annClient
+	codes  *codeClient
 	logger *slog.Logger
 }
 
@@ -79,9 +83,11 @@ func NewWithOptions(options Options) sdk.Plugin {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	client := newAnnClient(options, logger, now)
 	return &plugin{
 		nowFn:  now,
-		client: newAnnClient(options, logger, now),
+		client: client,
+		codes:  newCodeClient(client, options),
 		logger: logger,
 	}
 }
@@ -98,7 +104,7 @@ func (*plugin) Descriptor() sdk.Descriptor {
 		ID:           PluginID,
 		Version:      Version,
 		Priority:     Priority,
-		Description:  "二游公共活动日历：原神 / 星铁 / 绝区零免 Cookie 卡池与活动倒计时",
+		Description:  "二游活动日历与前瞻兑换码：原神 / 星铁 / 绝区零免 Cookie 卡池、活动倒计时与国服直播奖励",
 		Events:       []string{"message"},
 		Capabilities: []sdk.Capability{sdk.CapabilityMessages, sdk.CapabilityRender},
 	}
@@ -113,6 +119,7 @@ func (p *plugin) Stop(context.Context) error {
 		return nil
 	}
 	p.client.clearCache()
+	p.codes.clear()
 	p.client.closeIdle()
 	return nil
 }
@@ -123,6 +130,14 @@ func (p *plugin) Register(router sdk.Router) error {
 	}
 	if cardTemplateErr != nil {
 		return cardTemplateErr
+	}
+	if codeTemplateErr != nil {
+		return codeTemplateErr
+	}
+	for _, r := range codeRules {
+		if err := router.Rule(sdk.Rule{ID: "gamecalendar.codes." + r.id, Event: "message", Pattern: r.pattern.String(), Permission: sdk.PermissionAll, Description: r.desc}, p.handleMessage); err != nil {
+			return err
+		}
 	}
 	rules := []struct {
 		id      string
@@ -186,6 +201,11 @@ func (p *plugin) handleMessage(ctx context.Context, c *sdk.Context) (sdk.Result,
 	}
 	if c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
 		return sdk.Next, nil
+	}
+	for _, r := range codeRules {
+		if r.pattern.MatchString(text) {
+			return p.replyCodes(ctx, c, p.codes.fetch(ctx, r.games))
+		}
 	}
 	switch {
 	case helpRe.MatchString(text):

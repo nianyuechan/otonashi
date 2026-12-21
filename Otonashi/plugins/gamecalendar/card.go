@@ -207,11 +207,15 @@ func (p *plugin) sendCard(ctx context.Context, c *sdk.Context, view cardView, fa
 	if err != nil {
 		return pluginkit.ReplyText(ctx, c, fallback)
 	}
+	return sendGlass(ctx, c, page, view.Height, fallback, "")
+}
+
+func sendGlass(ctx context.Context, c *sdk.Context, page string, height int, fallback, copyText string) (sdk.Result, error) {
 	outcome := c.Render.RenderWithFallback(ctx, sdk.RenderRequest{
 		HTML: page,
 		Options: sdk.RenderOptions{
 			Width:             cardWidth,
-			Height:            view.Height,
+			Height:            height,
 			DeviceScaleFactor: cardScale,
 			WaitUntil:         sdk.WaitDocumentStable,
 			WaitSelector:      "#ready",
@@ -226,7 +230,11 @@ func (p *plugin) sendCard(ctx context.Context, c *sdk.Context, view cardView, fa
 	if err != nil {
 		return pluginkit.ReplyText(ctx, c, fallback)
 	}
-	if _, err := c.Reply(ctx, segment); err != nil {
+	segments := []sdk.Segment{segment}
+	if copyText != "" {
+		segments = append(segments, sdk.Text("\n"+copyText))
+	}
+	if _, err := c.Reply(ctx, segments...); err != nil {
 		return sdk.Stop, err
 	}
 	return sdk.Stop, nil
