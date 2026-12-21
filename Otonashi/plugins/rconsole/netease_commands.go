@@ -112,7 +112,7 @@ func (p *plugin) handleNeteasePick(ctx context.Context, c *sdk.Context) (sdk.Res
 	}
 
 	background := ""
-	if c.Render != nil && buildNeteaseCardData(query, tracks).Cover == "" {
+	if c.Render != nil {
 		background = p.helpBackground(ctx, c).URI
 	}
 	fallback := neteaseFallback(query, tracks)
@@ -350,7 +350,7 @@ func (p *plugin) renderNeteaseCard(ctx context.Context, store sdk.KVStore, rende
 		return pluginkit.CardResult{Text: fallback, Err: sdk.ErrRenderUnavailable}
 	}
 	data := buildNeteaseCardData(query, tracks)
-	if data.Cover == "" {
+	if background != "" {
 		data.Background = template.URL(background)
 	}
 	if store != nil {

@@ -512,6 +512,91 @@ func TestNeteasePickWithoutCoverUsesBackgroundAndCacheSeparatesIt(t *testing.T) 
 	}
 }
 
+// TestNeteasePickWithCoverPrefersBackgroundWallpaperAndFallsBackToCover pins
+// the backdrop priority: a resolved external wallpaper wins even when the
+// first candidate has a cover, and an empty wallpaper falls back to that cover.
+func TestNeteasePickWithCoverPrefersBackgroundWallpaperAndFallsBackToCover(t *testing.T) {
+	payload := neteaseSongDocument(neteaseSong(101, "天之弱", []string{"164"}, "天之弱", "https://p1.music.126.net/cover.jpg", 184000, 8))
+	png := testCardPNG(t)
+	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Host == "music.163.com" {
+			return neteaseHTTPResponse(request, http.StatusOK, "application/json", payload), nil
+		}
+		return neteaseHTTPResponse(request, http.StatusOK, "image/png", png), nil
+	})}
+	const wallpaper = "data:image/png;base64,V0FMTFBBUEVS"
+	pick := func(t *testing.T, options Options) string {
+		t.Helper()
+		options.HTTPClient = client
+		options.NeteaseAPIBase = "https://music.163.com"
+		options.TempDir = t.TempDir()
+		options.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+		options.Workers = 1
+		options.QueueSize = 8
+		renderer := &recordingRenderer{image: png}
+		sender := newNeteaseSender()
+		cmdCtx := newNeteaseContext(sender, renderer, newTestStore(), 10001, 20001, 30001, "#点歌 天之弱")
+		instance, ok := New(options).(*plugin)
+		if !ok {
+			t.Fatal("New did not return *plugin")
+		}
+		if result, err := instance.handleNeteasePick(context.Background(), cmdCtx); err != nil || result != sdk.Stop {
+			t.Fatalf("pick = %v, %v", result, err)
+		}
+		if outgoing := sender.next(t); !neteaseHasSegment(outgoing, "image") {
+			t.Fatalf("pick outbound = %#v", outgoing.Message)
+		}
+		return renderer.html()
+	}
+
+	var backgroundCalls atomic.Int32
+	withWallpaper := pick(t, Options{
+		BackgroundImageWithOrigin: func(context.Context, BackgroundImageRequest) BackgroundImage {
+			backgroundCalls.Add(1)
+			return BackgroundImage{URI: wallpaper}
+		},
+	})
+	if backgroundCalls.Load() != 1 {
+		t.Fatalf("background provider calls = %d, want 1 even with a first-song cover", backgroundCalls.Load())
+	}
+	if got := neteaseBackdropSrc(t, withWallpaper); got != wallpaper {
+		t.Fatalf("backdrop src = %q, want the external wallpaper", got)
+	}
+	if strings.Count(withWallpaper, wallpaper) != 1 {
+		t.Fatalf("wallpaper occurrences = %d, want 1 (backdrop only)", strings.Count(withWallpaper, wallpaper))
+	}
+	if !strings.Contains(withWallpaper, `class="nt-cover"`) || !strings.Contains(withWallpaper, "data:image/jpeg;base64,") {
+		t.Fatal("song cover missing when the external wallpaper is used as backdrop")
+	}
+
+	withoutWallpaper := pick(t, Options{})
+	backdrop := neteaseBackdropSrc(t, withoutWallpaper)
+	if !strings.HasPrefix(backdrop, "data:image/jpeg;base64,") {
+		t.Fatalf("fallback backdrop src = %q, want the first-song cover data URI", backdrop)
+	}
+	if count := strings.Count(withoutWallpaper, backdrop); count != 2 {
+		t.Fatalf("first-song cover occurrences = %d, want 2 (backdrop + song row)", count)
+	}
+	if strings.Contains(withoutWallpaper, "p1.music.126.net") {
+		t.Fatal("raw cover URL leaked into rendered HTML")
+	}
+}
+
+func neteaseBackdropSrc(t *testing.T, html string) string {
+	t.Helper()
+	const marker = `class="nt-backdrop" src="`
+	start := strings.Index(html, marker)
+	if start < 0 {
+		t.Fatalf("rendered HTML has no nt-backdrop image: %s", html)
+	}
+	rest := html[start+len(marker):]
+	end := strings.IndexByte(rest, '"')
+	if end < 0 {
+		t.Fatalf("malformed nt-backdrop src attribute: %s", html)
+	}
+	return rest[:end]
+}
+
 func TestNeteasePickWithoutRendererDoesNotResolveBackground(t *testing.T) {
 	payload := neteaseSongDocument(neteaseSong(101, "天之弱", []string{"164"}, "天之弱", "", 184000, 8))
 	client := &http.Client{Transport: neteaseRoundTripFunc(func(request *http.Request) (*http.Response, error) {
