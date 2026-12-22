@@ -277,7 +277,7 @@ func TestDescriptorAndConfigSchema(t *testing.T) {
 		"mcbridge.status":    `(?i)^[#/]?mc状态\s*$`,
 		"mcbridge.title":     `(?i)^[#/]?mcst\s+([\s\S]+)$`,
 		"mcbridge.actionbar": `(?i)^[#/]?mcsa\s+([\s\S]+)$`,
-		"mcbridge.rcon":      `.*`,
+		"mcbridge.rcon":      ``,
 	}
 	for _, entry := range router.rules {
 		if entry.rule.Event != "message" {

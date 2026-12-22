@@ -272,6 +272,9 @@ func TestXHHCardTextOnlyHTMLHasNoCoverContainer(t *testing.T) {
 	if strings.Contains(html, `<div class="cover-wrap">`) || strings.Contains(html, `<figure class="xhh-hero">`) {
 		t.Fatal("text-only card left a cover placeholder")
 	}
+	if strings.Contains(html, `<img`) || strings.Contains(html, `class="ambient-cover"`) || strings.Contains(html, `has-ambient"`) {
+		t.Fatal("text-only card rendered an ambient cover backdrop")
+	}
 	for _, want := range []string{
 		`id="ready"`, `class="oto-card xhh-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
 		`class="xhh-title"`, `class="Text"`, `class="author-pill"`, `class="card-footer"`,
@@ -284,6 +287,36 @@ func TestXHHCardTextOnlyHTMLHasNoCoverContainer(t *testing.T) {
 	for _, unwanted := range []string{"by Rukawa", "HEYBOX · RCONSOLE", "（暂无正文摘要）"} {
 		if strings.Contains(html, unwanted) {
 			t.Fatalf("text card contains forbidden marker %q", unwanted)
+		}
+	}
+}
+
+func TestXHHCardTemplateAmbientCoverBackdrop(t *testing.T) {
+	instance := New(Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).(*plugin)
+	noCover := buildXhhCardData(xhhMeta{Title: "无封面帖子", Author: "作者", LinkID: "ambient-none"})
+	noCoverHTML, err := instance.xhhTemplate.Render(noCover)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(noCoverHTML, `<img`) || strings.Contains(noCoverHTML, `class="ambient-cover"`) || strings.Contains(noCoverHTML, `has-ambient"`) {
+		t.Fatal("no-cover xhh card rendered an ambient cover backdrop")
+	}
+	if !strings.Contains(noCoverHTML, `class="oto-card xhh-card"`) {
+		t.Fatal("no-cover xhh card lost the default glass article")
+	}
+	covered := buildXhhCardData(xhhMeta{
+		Title: "有封面帖子", Author: "作者", LinkID: "ambient-cover", Cover: liveCover(t),
+	})
+	coveredHTML, err := instance.xhhTemplate.Render(covered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`class="oto-card xhh-card xhh-card--cover has-ambient"`,
+		`class="ambient-cover"`, `src="data:image/`,
+	} {
+		if !strings.Contains(coveredHTML, want) {
+			t.Fatalf("covered xhh card missing %q", want)
 		}
 	}
 }
@@ -474,8 +507,11 @@ func TestXHHHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaoheiheMessage = %v, %v", result, err)
 	}
-	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v7:10001:197821301"); err != nil {
-		t.Fatalf("v6 card cache key missing: %v", err)
+	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v8:10001:197821301"); err != nil {
+		t.Fatalf("v8 card cache key missing: %v", err)
+	}
+	if _, err := store.Get(context.Background(), "rconsole:xhh:card:v7:10001:197821301"); err == nil {
+		t.Fatal("xhh card cache still wrote old v7 key")
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {

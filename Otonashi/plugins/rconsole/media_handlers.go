@@ -704,7 +704,7 @@ func biliCardCacheKey(account int64, meta videoMeta) string {
 		videoKey = strconv.FormatInt(meta.AID, 10)
 	}
 	titleHash := sha256.Sum256([]byte(meta.Title))
-	return fmt.Sprintf("rconsole:card:v20:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
+	return fmt.Sprintf("rconsole:card:v22:%d:%s:%d:%x", account, videoKey, meta.Page, titleHash[:4])
 }
 
 func (p *plugin) bindBiliCardCache(store sdk.KVStore) {
@@ -738,7 +738,7 @@ func (p *plugin) renderXhhCard(ctx context.Context, store sdk.KVStore, renderer 
 	}
 	data := buildXhhCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhh:card:v7:%d:%s", account, meta.LinkID)
+	cacheKey := fmt.Sprintf("rconsole:xhh:card:v8:%d:%s", account, meta.LinkID)
 	coverFailed := false
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {
 		hasCover := data.Cover != ""

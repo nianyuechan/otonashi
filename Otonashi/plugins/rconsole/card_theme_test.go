@@ -38,7 +38,7 @@ func TestRConsoleCardUsesCrystalGlassPoster(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`class="oto-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
+		`class="oto-card has-ambient"`, `class="ambient-cover"`, `class="oto-glass-wash"`, `class="oto-motif"`,
 		`class="cover-wrap"`, `class="cover-frame"`, `class="cover-scrim"`,
 		`class="cover-badge badge-platform"`, `class="cover-badge badge-watching"`,
 		`class="cover-badge badge-duration"`, `class="card-body"`, `class="header-block"`,
@@ -101,6 +101,9 @@ func TestRConsoleCardUsesCrystalGlassPoster(t *testing.T) {
 	}
 	if strings.Contains(blankHTML, `class="cover-wrap"`) || strings.Contains(blankHTML, `<img`) {
 		t.Fatal("no-cover card still rendered a cover frame")
+	}
+	if strings.Contains(blankHTML, `class="oto-card has-ambient"`) || strings.Contains(blankHTML, `class="ambient-cover"`) {
+		t.Fatal("no-cover card still enabled the ambient cover backdrop")
 	}
 	if !strings.Contains(blankHTML, `class="oto-glass-wash"`) || !strings.Contains(blankHTML, `class="oto-motif"`) {
 		t.Fatal("no-cover card lost the crystal-glass background layers")

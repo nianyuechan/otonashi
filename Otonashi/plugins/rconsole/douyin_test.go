@@ -468,7 +468,7 @@ func TestDouyinCardTemplateCrystalGlass(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`class="oto-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
+		`class="oto-card has-ambient"`, `class="ambient-cover"`, `class="oto-glass-wash"`, `class="oto-motif"`,
 		`class="cover-wrap"`, `class="cover-frame"`,
 		`class="cover-badge badge-platform"`, `>DOUYIN<`, `class="cover-badge badge-duration">00:21<`,
 		`class="card-body"`, `class="header-block"`, `class="video-title"`, `class="meta-row"`,
@@ -542,7 +542,7 @@ func TestDouyinCardTemplateCrystalGlass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, absent := range []string{`class="cover-wrap"`, `class="cover-frame"`, `<img`, `class="cover-badge badge-platform"`} {
+	for _, absent := range []string{`class="cover-wrap"`, `class="cover-frame"`, `<img`, `class="oto-card has-ambient"`, `class="ambient-cover"`, `class="cover-badge badge-platform"`} {
 		if strings.Contains(noCoverHTML, absent) {
 			t.Fatalf("no-cover card still rendered %q", absent)
 		}
@@ -692,7 +692,7 @@ func TestDouyinCoverDataURIReportsDimensions(t *testing.T) {
 	}
 }
 
-func TestDouyinCardCacheKeyV14(t *testing.T) {
+func TestDouyinCardCacheKeyV15(t *testing.T) {
 	store := newTestStore()
 	plugin := newDouyinTestPlugin(t, nil, "", t.TempDir())
 	renderer := &douyinDelayedRenderer{
@@ -712,11 +712,12 @@ func TestDouyinCardCacheKeyV14(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:douyin:card:v14:10001:7388149561765760266"
+	want := "rconsole:douyin:card:v15:10001:7388149561765760266"
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("Douyin card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
 	for _, old := range []string{
+		"rconsole:douyin:card:v14:10001:7388149561765760266",
 		"rconsole:douyin:card:v13:10001:7388149561765760266",
 		"rconsole:douyin:card:v12:10001:7388149561765760266",
 		"rconsole:douyin:card:v11:10001:7388149561765760266",

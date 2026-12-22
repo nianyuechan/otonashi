@@ -164,9 +164,11 @@ func (p *plugin) Register(router sdk.Router) error {
 		},
 		{
 			rule: sdk.Rule{
-				ID:          "mcbridge.rcon",
-				Event:       "message",
-				Pattern:     ".*",
+				ID:    "mcbridge.rcon",
+				Event: "message",
+				// Pattern 必须留空：高优先级通配正则会让 commandArbiter.ClaimsHigherPriority
+				// 误判并拦截 rconsole 等下游插件；空 Pattern 仍由规则调度器匹配所有消息。
+				Pattern:     "",
 				Description: "执行已绑定服务器的 RCON 命令并同步群聊消息到游戏",
 				Permission:  sdk.PermissionAll,
 			},

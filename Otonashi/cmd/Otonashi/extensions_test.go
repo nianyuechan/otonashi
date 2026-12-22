@@ -182,3 +182,19 @@ func TestExtensionPluginsContract(t *testing.T) {
 		}
 	}
 }
+
+func TestHighPriorityRulesDoNotShadowLowerPriorityCommands(t *testing.T) {
+	m := newMatrix(t)
+	arbiter := m.manager.CommandArbiterFor("rconsole")
+	if arbiter == nil {
+		t.Fatal("CommandArbiterFor(rconsole) returned nil")
+	}
+	for _, text := range []string{
+		"https://www.bilibili.com/video/BV1xx411c7mD",
+		"普通群聊消息",
+	} {
+		if arbiter.ClaimsHigherPriority(text) {
+			t.Fatalf("rconsole ClaimsHigherPriority(%q) = true, want false", text)
+		}
+	}
+}

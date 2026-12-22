@@ -211,7 +211,8 @@
   </style>
 </head>
 <body>
-  <article class="oto-card">
+  <article class="oto-card{{if .HasCover}} has-ambient{{end}}">
+    {{if .HasCover}}<img class="ambient-cover" src="{{.Cover}}" alt="" aria-hidden="true" />{{end}}
     <div class="oto-glass-wash"></div>
 
     <!--__OTONASHI_MEDIA_CARD_MOTIF__-->

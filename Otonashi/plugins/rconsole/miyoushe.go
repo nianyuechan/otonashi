@@ -1216,7 +1216,7 @@ func (p *plugin) renderMiyousheCardWithMeta(ctx context.Context, store sdk.KVSto
 	}
 	data := buildMiyousheCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:miyoushe:card:v4:%d:%s", account, meta.PostID)
+	cacheKey := fmt.Sprintf("rconsole:miyoushe:card:v5:%d:%s", account, meta.PostID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {

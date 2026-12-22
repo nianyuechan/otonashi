@@ -29,6 +29,17 @@ func TestMediaCardBaseCSSMatchesCrystalGlassShell(t *testing.T) {
 		"opacity: 0.085",
 		"width: 126px",
 		"height: 126px",
+		".ambient-cover",
+		"filter: blur(46px) saturate(1.72) brightness(1.06)",
+		"opacity: 0.78",
+		".oto-card.has-ambient .oto-glass-wash",
+		"linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(252, 253, 255, 0.58) 48%, rgba(248, 251, 255, 0.68) 100%)",
+		".oto-card.has-ambient .up-pill,",
+		".oto-card.has-ambient .author-pill",
+		".oto-card.has-ambient .desc-card,",
+		".oto-card.has-ambient .summary-card",
+		".oto-card.has-ambient .stats-strip",
+		".oto-card.has-ambient .cover-frame",
 	} {
 		if !strings.Contains(string(css), want) {
 			t.Fatalf("MediaCardBaseCSS missing %q", want)

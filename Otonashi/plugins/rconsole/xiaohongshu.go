@@ -2245,7 +2245,7 @@ func (p *plugin) renderXhsCardWithMeta(ctx context.Context, store sdk.KVStore, r
 	}
 	data := buildXhsCardData(meta)
 	p.bindCardCache(store)
-	cacheKey := fmt.Sprintf("rconsole:xhs:card:v6:%d:%s", account, meta.NoteID)
+	cacheKey := fmt.Sprintf("rconsole:xhs:card:v7:%d:%s", account, meta.NoteID)
 	coverFailed := false
 	var renderedFlag atomic.Bool
 	payload, err := p.cardCache.LoadWithCachePolicy(ctx, cacheKey, func(loadCtx context.Context) ([]byte, error) {

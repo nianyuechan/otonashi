@@ -576,6 +576,9 @@ func TestXhsCardTemplateOmitsHeroWithoutCover(t *testing.T) {
 	if strings.Contains(page, `class="cover-wrap"`) || strings.Contains(page, "<img") {
 		t.Fatal("no-cover card still contains a cover placeholder")
 	}
+	if strings.Contains(page, `class="oto-card has-ambient"`) || strings.Contains(page, `class="ambient-cover"`) {
+		t.Fatal("no-cover card still enabled the ambient cover backdrop")
+	}
 	for _, marker := range []string{
 		`class="oto-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
 		`OTONASHI · 音无`, `XIAOHONGSHU · NOTE`, `class="author-pill"`,
@@ -603,6 +606,7 @@ func TestXhsCardTemplateOmitsHeroWithoutCover(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
+		`class="oto-card has-ambient"`, `class="ambient-cover"`,
 		`class="cover-wrap"`, `class="cover-frame"`, `XIAOHONGSHU · 小红书`,
 		`class="cover-badge badge-type">图文<`, `aspect-ratio: 16 / 8.2`,
 	} {
@@ -673,11 +677,11 @@ func TestXhsHandlerSendsCardThenGallery(t *testing.T) {
 	if err != nil || result != sdk.Stop {
 		t.Fatalf("handleXiaohongshuMessage = %v, %v", result, err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v6:10001:"+xhsTestNoteID); err != nil {
-		t.Fatalf("XHS card v6 cache key missing: %v", err)
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v7:10001:"+xhsTestNoteID); err != nil {
+		t.Fatalf("XHS card v7 cache key missing: %v", err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v5:10001:"+xhsTestNoteID); err == nil {
-		t.Fatal("XHS card cache still wrote old v5 key")
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:xhs:card:v6:10001:"+xhsTestNoteID); err == nil {
+		t.Fatal("XHS card cache still wrote old v6 key")
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {
@@ -711,7 +715,7 @@ func TestXhsHTTPClientPoolSettings(t *testing.T) {
 	}
 }
 
-func TestXhsCardCacheKeyV6(t *testing.T) {
+func TestXhsCardCacheKeyV7(t *testing.T) {
 	store := newTestStore()
 	instance := newXhsTestPlugin(t, nil, nil)
 	renderer := &douyinDelayedRenderer{
@@ -731,12 +735,12 @@ func TestXhsCardCacheKeyV6(t *testing.T) {
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	want := "rconsole:xhs:card:v6:10001:" + xhsTestNoteID
+	want := "rconsole:xhs:card:v7:10001:" + xhsTestNoteID
 	if _, ok := store.data[want]; !ok {
 		t.Fatalf("XHS card cache key missing %q; keys = %v", want, storeKeys(store.data))
 	}
-	if _, ok := store.data["rconsole:xhs:card:v5:10001:"+xhsTestNoteID]; ok {
-		t.Fatal("XHS card cache still wrote old v5 key")
+	if _, ok := store.data["rconsole:xhs:card:v6:10001:"+xhsTestNoteID]; ok {
+		t.Fatal("XHS card cache still wrote old v6 key")
 	}
 }
 

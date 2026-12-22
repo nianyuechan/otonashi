@@ -33,6 +33,14 @@ func TestMediaCardTemplatesInjectSharedPluginkitFragments(t *testing.T) {
 		".card-footer",
 		".footer-brand",
 		"border-top: 1px solid rgba(106, 133, 230, 0.14)",
+		".ambient-cover",
+		".oto-card.has-ambient .oto-glass-wash",
+		".oto-card.has-ambient .up-pill,",
+		".oto-card.has-ambient .author-pill",
+		".oto-card.has-ambient .desc-card,",
+		".oto-card.has-ambient .summary-card",
+		".oto-card.has-ambient .stats-strip",
+		".oto-card.has-ambient .cover-frame",
 	}
 	for _, item := range templates {
 		for _, want := range shared {

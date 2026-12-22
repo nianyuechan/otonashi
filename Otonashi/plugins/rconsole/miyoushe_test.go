@@ -569,6 +569,9 @@ func TestMiyousheCardTemplateStates(t *testing.T) {
 	if strings.Contains(page, `class="cover-wrap"`) {
 		t.Fatal("no-cover card still renders a cover block")
 	}
+	if strings.Contains(page, `<img`) || strings.Contains(page, `class="oto-card has-ambient"`) || strings.Contains(page, `class="ambient-cover"`) {
+		t.Fatal("no-cover card still rendered an img or ambient cover backdrop")
+	}
 	for _, marker := range []string{
 		`class="oto-card"`, `class="oto-glass-wash"`, `class="oto-motif"`,
 		`class="post-title"`, `class="meta-row"`,
@@ -620,6 +623,7 @@ func TestMiyousheCardTemplateStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, marker := range []string{
+		`class="oto-card has-ambient"`, `class="ambient-cover"`,
 		`class="cover-wrap"`, `class="cover-frame"`,
 		`class="cover-badge badge-platform"`, "MIYOUSHE · 米游社",
 		`class="badge-source">绝区零 · 官方发布</span>`,
@@ -731,8 +735,11 @@ func TestMiyousheCardCoverFailureBypassesCache(t *testing.T) {
 	if strings.Contains(renderer.html(), `class="cover-wrap"`) {
 		t.Fatalf("failed cover still rendered a cover block: %s", renderer.html())
 	}
-	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v4:10001:"+miyousheTestPostID); err == nil {
+	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v5:10001:"+miyousheTestPostID); err == nil {
 		t.Fatal("cover failure card was cached")
+	}
+	if _, err := store.Get(context.Background(), "rconsole:miyoushe:card:v4:10001:"+miyousheTestPostID); err == nil {
+		t.Fatal("cover failure card wrote the old v4 key")
 	}
 	second, _, _ := instance.renderMiyousheCardWithMeta(context.Background(), store, renderer, 10001, meta, "fallback")
 	if !second.Image || renderer.calls.Load() < 2 {
@@ -767,8 +774,11 @@ func TestMiyousheHandlerSendsCardThenGallery(t *testing.T) {
 	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:meta:v1:10001:"+miyousheTestPostID); err != nil {
 		t.Fatalf("metadata cache key missing: %v", err)
 	}
-	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v4:10001:"+miyousheTestPostID); err != nil {
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v5:10001:"+miyousheTestPostID); err != nil {
 		t.Fatalf("card cache key missing: %v", err)
+	}
+	if _, err := eventContext.Store.Get(context.Background(), "rconsole:miyoushe:card:v4:10001:"+miyousheTestPostID); err == nil {
+		t.Fatal("card cache still wrote old v4 key")
 	}
 	card := sender.next(t)
 	if len(card.Message) != 1 || card.Message[0].Type != "image" {
