@@ -374,6 +374,98 @@ func TestHelpAndDisabled(t *testing.T) {
 	}
 }
 
+func TestHelpCardRendersGlassPoster(t *testing.T) {
+	for _, testCase := range []struct {
+		name      string
+		options   Options
+		ctxRender sdk.Renderer
+	}{
+		{"options-renderer", Options{Renderer: &fakeRenderer{outcome: sdk.RenderOutcome{Image: &sdk.RenderImage{Data: []byte("fake-png-help"), Width: 760, Height: 960, Format: "png"}}}}, nil},
+		{"context-renderer", Options{}, &fakeRenderer{outcome: sdk.RenderOutcome{Image: &sdk.RenderImage{Data: []byte("fake-png-help"), Width: 760, Height: 960, Format: "png"}}}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			instance, _ := newRegisteredPlugin(t, testCase.options)
+			sender := &captureSender{}
+			result, err := instance.handleHelp(context.Background(), newTestContext("#mc帮助", 100, 1, false, nil, testCase.ctxRender, sender))
+			if err != nil || result != sdk.Stop {
+				t.Fatalf("result=%v err=%v, want Stop nil", result, err)
+			}
+			if sender.count() != 1 {
+				t.Fatalf("replies = %d, want 1", sender.count())
+			}
+			outgoing := sender.last()
+			if len(outgoing.Message) != 1 || outgoing.Message[0].Type != "image" {
+				t.Fatalf("help reply = %#v, want one image card", outgoing.Message)
+			}
+			renderer := testCase.options.Renderer
+			if renderer == nil {
+				renderer = testCase.ctxRender
+			}
+			fake, ok := renderer.(*fakeRenderer)
+			if !ok || fake.requestCount() != 1 {
+				t.Fatalf("render requests = %v, want 1", renderer)
+			}
+			request := fake.lastRequest()
+			options := request.Options
+			if options.Width != 760 || options.Height != 960 || options.DeviceScaleFactor != 2 ||
+				options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" ||
+				options.CaptureSelector != "body" || !options.OmitBackground {
+				t.Fatalf("help options = %+v", options)
+			}
+			for _, want := range []string{
+				`<div class="backdrop" aria-hidden="true"></div>`,
+				`class="container"`, `class="header"`, `class="stats"`, `class="section-title"`,
+				`class="row command-row"`, `class="usage"`, `class="footer" id="ready"`,
+				`--glass-edge:rgba(226,232,255,.30)`,
+				`<div class="title">Minecraft 桥接</div>`,
+				`<div class="subtitle">MCBRIDGE MENU · 状态查询与双向互通 · v1.0.0</div>`,
+				`#mcping &lt;地址&gt;`, `#mc状态`, `#mc帮助 / #mchelp`,
+				`#mcst &lt;主标题&gt;`, `#mcsa &lt;文本&gt;`, `/mc &lt;命令&gt;`, `双向聊天互通`,
+				`OTONASHI · 音无`, `MCBRIDGE MENU · v1.0.0`, `1/1`,
+			} {
+				if !strings.Contains(request.HTML, want) {
+					t.Fatalf("help card HTML missing %q", want)
+				}
+			}
+			if strings.Contains(request.HTML, "http://") || strings.Contains(request.HTML, "https://") {
+				t.Fatal("help card HTML leaks an external URL")
+			}
+		})
+	}
+}
+
+func TestHelpCardFallsBackToText(t *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		renderer sdk.Renderer
+	}{
+		{"nil renderer", nil},
+		{"render error", &fakeRenderer{outcome: sdk.RenderOutcome{Err: errors.New("render failed")}}},
+		{"empty image", &fakeRenderer{outcome: sdk.RenderOutcome{Image: &sdk.RenderImage{}}}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			instance, _ := newRegisteredPlugin(t, Options{Renderer: testCase.renderer})
+			sender := &captureSender{}
+			result, err := instance.handleHelp(context.Background(), newTestContext("#mchelp", 100, 1, false, nil, nil, sender))
+			if err != nil || result != sdk.Stop {
+				t.Fatalf("result=%v err=%v, want Stop nil", result, err)
+			}
+			if sender.count() != 1 {
+				t.Fatalf("replies = %d, want 1", sender.count())
+			}
+			if outgoing := sender.last(); len(outgoing.Message) != 1 || outgoing.Message[0].Type != "text" {
+				t.Fatalf("fallback reply = %#v, want plain text", outgoing.Message)
+			}
+			reply := sender.lastText()
+			for _, want := range []string{"【Minecraft 服务器桥接】", "#mcping", "#mc状态", "#mc帮助 / #mchelp", "/mc <命令>", "双向互通"} {
+				if !strings.Contains(reply, want) {
+					t.Fatalf("fallback help text missing %q: %q", want, reply)
+				}
+			}
+		})
+	}
+}
+
 func TestEmptyConfigStartStopAndStatusNoNetwork(t *testing.T) {
 	var pingCalls, rconCalls int
 	instance, _ := newRegisteredPlugin(t, Options{

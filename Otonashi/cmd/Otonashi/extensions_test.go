@@ -11,7 +11,7 @@ func TestExtensionPluginsContract(t *testing.T) {
 		"gomoku": true, "texttools": true, "reminder": true, "idiom": true,
 		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true, "p520": true, "whoatme": true,
 		"gachasim": true, "textplay": true, "daily": true, "musiccard": true, "gamecalendar": true, "wordcloud": true, "zzzpanel": true,
-		"mcbridge": true,
+		"mcbridge": true, "pixiv": true,
 	}
 	plugins := extensionPlugins()
 	if len(plugins) != len(want) {
@@ -36,11 +36,28 @@ func TestExtensionPluginsContract(t *testing.T) {
 		if descriptor.ID == "mcbridge" {
 			bandMax = 50
 		}
+		if descriptor.ID == "pixiv" {
+			// pixiv intentionally uses slot 51, between mcbridge (50) and the
+			// post-extension gachasim slot (52).
+			bandMax = 51
+		}
 		if descriptor.Priority < 40 || descriptor.Priority > bandMax {
 			t.Fatalf("%s priority = %d, want 40..%d", descriptor.ID, descriptor.Priority, bandMax)
 		}
 		if descriptor.ID == "mcbridge" && descriptor.Priority != 50 {
 			t.Fatalf("mcbridge priority = %d, want 50", descriptor.Priority)
+		}
+		if descriptor.ID == "pixiv" {
+			if descriptor.Priority != 51 {
+				t.Fatalf("pixiv priority = %d, want 51", descriptor.Priority)
+			}
+			capabilities := map[sdk.Capability]bool{}
+			for _, capability := range descriptor.Capabilities {
+				capabilities[capability] = true
+			}
+			if len(descriptor.Capabilities) != 2 || !capabilities[sdk.CapabilityMessages] || !capabilities[sdk.CapabilityRender] {
+				t.Fatalf("pixiv capabilities = %v, want messages/render", descriptor.Capabilities)
+			}
 		}
 		if descriptor.ID == "zzzpanel" && descriptor.Priority != 49 {
 			t.Fatalf("zzzpanel priority = %d, want 49", descriptor.Priority)

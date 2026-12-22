@@ -34,6 +34,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/notecard"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/p520"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/party"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/pixiv"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/reminder"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rhythmsign"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/speech"
@@ -157,18 +158,18 @@ func resolveConfigPath(flagValue string, explicit bool, stat func(string) (os.Fi
 
 // extensionPlugins lists the built-in extension plugins with zero-dependency
 // defaults. It stays the canonical list for tests and offline callers; run()
-// mounts the same twenty plugins once through extensionPluginsWith so anime,
+// mounts the same twenty-one plugins once through extensionPluginsWith so anime,
 // party, rhythmsign, bakery and minigames can receive the shared illustration
 // provider.
 func extensionPlugins() []sdk.Plugin {
 	return extensionPluginsWith(app.ExtraPluginDeps{})
 }
 
-// extensionPluginsWith mounts the same twenty extension plugins once, wiring
+// extensionPluginsWith mounts the same twenty-one extension plugins once, wiring
 // anime, party, rhythmsign, bakery and minigames' optional shared illustration
 // providers when the built-in assembly supplied one. Each plugin reads its own plugins.settings.<id> switches and
 // declares a control-plane ConfigSchema; most share the extension priority band
-// 40–49, mcbridge uses slot 50, and gachasim uses the post-extension slot 52 so
+// 40–49, mcbridge uses slot 50, pixiv uses slot 51, and gachasim uses the post-extension slot 52 so
 // its explicit wish commands sit after the established extensions, and the
 // plugins with a help entry are grouped in #游艺帮助 / #工具帮助.
 func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
@@ -210,6 +211,7 @@ func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 		wordcloud.New(),
 		zzzpanel.New(),
 		mcbridge.New(),
+		pixiv.New(),
 		bakery.NewWithOptions(bakeryOptions),
 		party.NewWithOptions(partyOptions),
 		p520.New(),

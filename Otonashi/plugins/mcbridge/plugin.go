@@ -105,6 +105,9 @@ func (p *plugin) Register(router sdk.Router) error {
 	if cardTemplateErr != nil {
 		return cardTemplateErr
 	}
+	if mcbridgeHelpTemplateErr != nil {
+		return mcbridgeHelpTemplateErr
+	}
 	if router == nil {
 		return errors.New("mcbridge: missing router")
 	}
@@ -203,7 +206,7 @@ func (p *plugin) handleHelp(ctx context.Context, c *sdk.Context) (sdk.Result, er
 	if c.Commands != nil && c.Commands.ClaimsHigherPriority(text) {
 		return sdk.Next, nil
 	}
-	return pluginkit.ReplyText(ctx, c, helpText)
+	return p.renderHelpCard(ctx, c)
 }
 
 func (p *plugin) handlePing(ctx context.Context, c *sdk.Context) (sdk.Result, error) {

@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pixiv 小说</title>
+  <style>
+    /*__OTONASHI_MEDIA_CARD_BASE_CSS__*/
+
+    /* 顶部封面区：横图直接铺满，竖图模糊铺底 + 居中前景 */
+    .cover-wrap {
+      padding: 14px 14px 0;
+    }
+
+    .cover-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 20px;
+      overflow: hidden;
+      background: #dfe8fc;
+      box-shadow:
+        0 8px 22px rgba(31, 40, 82, 0.1),
+        inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+    }
+
+    .cover-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .cover-frame.is-portrait img.cover-bg {
+      object-fit: cover;
+      filter: blur(22px) saturate(1.15);
+      transform: scale(1.12);
+      opacity: 0.82;
+    }
+
+    .cover-frame.is-portrait img.cover-fg {
+      position: absolute;
+      inset: 0;
+      object-fit: contain;
+    }
+
+    .cover-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(24, 32, 68, 0.24) 0%,
+        rgba(24, 32, 68, 0) 30%,
+        rgba(24, 32, 68, 0) 62%,
+        rgba(24, 32, 68, 0.48) 100%
+      );
+      pointer-events: none;
+    }
+
+    .cover-badge {
+      position: absolute;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .badge-platform {
+      top: 12px;
+      left: 12px;
+      background: rgba(255, 255, 255, 0.86);
+      color: var(--indigo-900);
+      border: 1px solid rgba(255, 255, 255, 0.92);
+      letter-spacing: 0.06em;
+    }
+
+    .badge-ai {
+      top: 12px;
+      right: 12px;
+      background: rgba(106, 133, 230, 0.82);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      letter-spacing: 0.04em;
+    }
+
+    /* 主体区 */
+    .card-body {
+      padding: 20px 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .header-block {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .video-title {
+      font-size: 26px;
+      font-weight: 700;
+      line-height: 1.32;
+      color: var(--indigo-900);
+      letter-spacing: -0.015em;
+      word-break: break-word;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 9px;
+      font-size: 13px;
+      color: var(--indigo-500);
+    }
+
+    .up-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px 3px 5px;
+      border-radius: 999px;
+      background: rgba(106, 133, 230, 0.11);
+      border: 1px solid rgba(106, 133, 230, 0.22);
+      color: var(--indigo-800);
+      font-weight: 600;
+    }
+
+    .up-tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--periwinkle-500);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .meta-sep {
+      color: rgba(106, 133, 230, 0.42);
+    }
+
+    .meta-mono {
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+    }
+
+    /* 标签条 */
+    .tags-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tag-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(106, 133, 230, 0.1);
+      border: 1px solid rgba(106, 133, 230, 0.2);
+      color: var(--indigo-600);
+      font-size: 12px;
+      line-height: 1.4;
+      font-weight: 600;
+    }
+
+    /* 简介卡片（无简介时不渲染） */
+    .desc-card {
+      padding: 13px 16px;
+      border-radius: 6px 16px 16px 6px;
+      border: 1px solid rgba(118, 145, 232, 0.22);
+      border-left: 3.5px solid var(--periwinkle-500);
+      background: rgba(255, 255, 255, 0.78);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.94),
+        0 6px 16px rgba(31, 40, 82, 0.04);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .desc-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--periwinkle-500);
+    }
+
+    .desc-text {
+      color: var(--indigo-900);
+      font-size: 15px;
+      font-weight: 500;
+      line-height: 1.6;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+    }
+
+    /* 4 列统计条：字数 / 阅读 / 浏览 / 收藏 */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-radius: 14px;
+      background: rgba(106, 133, 230, 0.055);
+      border: 1px solid rgba(118, 145, 232, 0.16);
+      overflow: hidden;
+    }
+
+    .stat-cell {
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      text-align: center;
+    }
+
+    .stat-cell:not(:last-child) {
+      border-right: 1px solid rgba(106, 133, 230, 0.12);
+    }
+
+    .stat-val {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--indigo-800);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+
+    .stat-head {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--indigo-500);
+    }
+
+    /* 无框贴底页脚 */
+    /*__OTONASHI_MEDIA_CARD_FOOTER_CSS__*/
+  </style>
+</head>
+<body>
+  <article class="oto-card{{if .HasCover}} has-ambient{{end}}">
+    {{if .HasCover}}<img class="ambient-cover" src="{{.Cover}}" alt="" aria-hidden="true" />{{end}}
+    <div class="oto-glass-wash"></div>
+
+    <!--__OTONASHI_MEDIA_CARD_MOTIF__-->
+
+    {{if .HasCover}}
+    <div class="cover-wrap">
+      <div class="cover-frame{{if .IsPortrait}} is-portrait{{end}}">
+        {{if .IsPortrait}}
+        <img class="cover-bg" src="{{.Cover}}" alt="" aria-hidden="true" />
+        <img class="cover-fg" src="{{.Cover}}" alt="小说封面" />
+        {{else}}
+        <img src="{{.Cover}}" alt="小说封面" />
+        {{end}}
+        <div class="cover-scrim"></div>
+        <span class="cover-badge badge-platform">PIXIV NOVEL</span>
+        {{if .AIGenerated}}<span class="cover-badge badge-ai">AI 生成</span>{{end}}
+      </div>
+    </div>
+    {{end}}
+
+    <div class="card-body">
+      <div class="header-block">
+        <h1 class="video-title">{{.Title}}</h1>
+        {{if or .Author .NID}}
+        <div class="meta-row">
+          {{if .Author}}<span class="up-pill">
+            <span class="up-tag">作者</span>
+            <span>{{.Author}}</span>
+          </span>{{end}}
+          {{if .NID}}<span class="meta-mono">NID {{.NID}}</span>{{end}}
+          {{if .PubDate}}{{if .NID}}<span class="meta-sep">·</span>{{end}}<span class="meta-mono">{{.PubDate}}</span>{{end}}
+        </div>
+        {{end}}
+      </div>
+
+      {{if .Tags}}<div class="tags-row">{{range .Tags}}<span class="tag-chip">{{.}}</span>{{end}}</div>{{end}}
+
+      {{if .HasDesc}}<div class="desc-card">
+        <div class="desc-label"><span>简介</span></div>
+        <div class="desc-text">{{.Desc}}</div>
+      </div>{{end}}
+
+      {{if .Stats}}<div class="stats-strip">
+        {{range .Stats}}<div class="stat-cell">
+          <div class="stat-val">{{.Value}}</div>
+          <div class="stat-head"><span>{{.Label}}</span></div>
+        </div>{{end}}
+      </div>{{end}}
+
+      <footer class="card-footer" id="ready">
+        <div class="footer-brand">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 2.5 C14.2 7.2, 16.8 9.8, 21.5 12 C16.8 14.2, 14.2 16.8, 12 21.5 C9.8 16.8, 7.2 14.2, 2.5 12 C7.2 9.8, 9.8 7.2, 12 2.5 Z" stroke="currentColor" stroke-width="1.8" fill="rgba(106,133,230,0.16)" />
+            <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+          </svg>
+          <span>OTONASHI · 音无</span>
+        </div>
+        <span>PIXIV · NOVEL</span>
+      </footer>
+    </div>
+  </article>
+</body>
+</html>
