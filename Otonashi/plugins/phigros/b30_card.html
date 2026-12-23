@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phigros B30 查分</title>
+  <style>
+    {{.PosterCSS}}
+    body { min-height: 0; padding: 0; }
+    .poster-frame { position: relative; width: 760px; padding: 0; overflow: hidden; }
+    .backdrop {
+      inset: 0;
+      border-radius: 0;
+      background-size: cover;
+      background-position: center center;
+      filter: blur(22px) saturate(1.12);
+      transform: scale(1.08);
+      background-image: linear-gradient(160deg, rgba(14, 18, 42, .56) 0%, rgba(12, 16, 38, .62) 55%, rgba(14, 18, 42, .68) 100%), {{.BackgroundCSS}}, linear-gradient(160deg, #242e64 0%, #2f3c7d 52%, #3b4b96 100%);
+    }
+    .container { min-height: 0; padding: 18px 20px; gap: 12px; border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .42);
+      border: 1px solid var(--glass-edge);
+      font-variant-numeric: tabular-nums;
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+    .pill-platform { color: #FFFFFF; }
+
+    .player-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: rgba(14, 20, 48, .48);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(4px) saturate(1.1);
+      -webkit-backdrop-filter: blur(4px) saturate(1.1);
+    }
+    .player-main { flex: 1; min-width: 0; }
+    .player-name {
+      font-size: 22px;
+      font-weight: 750;
+      line-height: 1.22;
+      color: #FFFFFF;
+      letter-spacing: 0.01em;
+      word-break: break-word;
+    }
+    .player-meta {
+      margin-top: 4px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #DCE5FF;
+      word-break: break-word;
+    }
+    .player-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+    .player-rks { flex: 0 0 auto; text-align: right; }
+    .rks-label { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: #DCE5FF; }
+    .rks-value {
+      margin-top: 2px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 34px;
+      font-weight: 750;
+      line-height: 1;
+      color: #FFFFFF;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+    .rks-sub { margin-top: 4px; font-size: 11px; color: #DCE5FF; font-variant-numeric: tabular-nums; }
+
+    .section-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
+    .section-title { font-size: 12px; font-weight: 700; letter-spacing: 0.14em; color: #DCE5FF; }
+    .section-count { font-size: 11px; color: #BFCAF2; }
+
+    .entry-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .entry {
+      display: flex;
+      flex-direction: column;
+      border-radius: 12px;
+      overflow: hidden;
+      background: rgba(14, 20, 48, .34);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+    }
+    .entry.placeholder { opacity: .72; }
+    .entry-cover { position: relative; width: 100%; aspect-ratio: 16 / 9; background: rgba(14, 20, 48, .24); }
+    .entry-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .cover-empty {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      color: #BFCAF2;
+      background: linear-gradient(160deg, rgba(36, 46, 100, .55), rgba(59, 75, 150, .55));
+    }
+    .slot-tag {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .58);
+      border: 1px solid var(--glass-edge);
+      font-variant-numeric: tabular-nums;
+    }
+    .grade-tag { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; gap: 4px; }
+    .grade-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #FFFFFF;
+      text-shadow: 0 1px 2px rgba(8, 12, 34, .48);
+    }
+    .grade-phi { background: linear-gradient(135deg, #f0b93d 0%, #cc8818 100%); }
+    .grade-v { background: #4778d9; }
+    .grade-s { background: #5f72e0; }
+    .grade-a { background: #3b9d73; }
+    .grade-b { background: #4e8ea8; }
+    .grade-c { background: #8c7aa9; }
+    .grade-f { background: #6b768e; }
+    .grade-over { background: #d45b6f; }
+    .fc-tag {
+      display: inline-flex;
+      align-items: center;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #FFE9A8;
+      background: rgba(14, 20, 48, .58);
+      border: 1px solid var(--glass-edge);
+    }
+    .diff-chip {
+      position: absolute;
+      bottom: 6px;
+      left: 6px;
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #FFFFFF;
+      text-shadow: 0 1px 2px rgba(8, 12, 34, .45);
+      font-variant-numeric: tabular-nums;
+    }
+    .diff-ez { background: #3b9d73; }
+    .diff-hd { background: #4778d9; }
+    .diff-in { background: #d45b6f; }
+    .diff-at { background: #2c3556; border: 1px solid rgba(226, 232, 255, .36); }
+    .diff-na { background: rgba(14, 20, 48, .58); border: 1px solid var(--glass-edge); }
+    .entry-body { padding: 8px 10px 9px; display: flex; flex-direction: column; gap: 4px; }
+    .entry-title { font-size: 13px; font-weight: 700; line-height: 1.32; color: #FFFFFF; word-break: break-word; }
+    .entry-stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 10px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: #DCE5FF;
+      font-variant-numeric: tabular-nums;
+    }
+    .entry-stats .score { color: #FFFFFF; font-weight: 600; }
+    .entry-stats .rks { color: #FFFFFF; font-weight: 700; }
+
+    .footer {
+      margin-top: 2px;
+      align-items: center;
+      padding: 10px 14px;
+      min-height: 42px;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .36);
+    }
+    .footer span { transform: none; }
+    .footer .index { color: #DCE5FF; }
+  </style>
+</head>
+<body>
+  <div class="poster-frame">
+    <div class="backdrop" aria-hidden="true"></div>
+    <div class="container">
+      <div class="player-bar">
+        <div class="player-main">
+          <div class="player-name">{{.Nickname}}</div>
+          <div class="player-meta">Data {{.DataText}} · 存档时间 {{.UpdatedAt}}</div>
+          <div class="player-badges">
+            <span class="pill-badge pill-platform">PHIGROS · B30</span>
+            <span class="pill-badge">挑战模式 {{.ChallengeBadge}}</span>
+          </div>
+        </div>
+        <div class="player-rks">
+          <div class="rks-label">总 RKS</div>
+          <div class="rks-value">{{.TotalRKS}}</div>
+          <div class="rks-sub">P3 {{.P3Mean}} · B27 {{.B27Mean}}</div>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <span class="section-title">PHI 3 · 满分曲目</span>
+        <span class="section-count">共 {{.RecordCount}} 条有效成绩</span>
+      </div>
+      <div class="entry-grid">
+        {{range .Phi}}
+        {{if .Placeholder}}
+        <div class="entry placeholder">
+          <div class="entry-cover">
+            <div class="cover-empty">EMPTY</div>
+            <span class="slot-tag">{{.Slot}}</span>
+          </div>
+          <div class="entry-body">
+            <div class="entry-title">—</div>
+            <div class="entry-stats"><span>暂无 100% ACC 成绩</span></div>
+          </div>
+        </div>
+        {{else}}
+        <div class="entry">
+          <div class="entry-cover">
+            {{if .HasCover}}<img class="entry-img" src="{{.CoverURI}}" alt="{{.Title}}" />{{else}}<div class="cover-empty">NO ART</div>{{end}}
+            <span class="slot-tag">{{.Slot}}</span>
+            <span class="grade-tag"><span class="grade-badge grade-{{.GradeTone}}">{{.Grade}}</span>{{if .FCTag}}<span class="fc-tag">{{.FCTag}}</span>{{end}}</span>
+            <span class="diff-chip diff-{{.DiffTone}}">{{.Difficulty}} {{.ConstantText}}</span>
+          </div>
+          <div class="entry-body">
+            <div class="entry-title">{{.Title}}</div>
+            <div class="entry-stats"><span class="score">{{.ScoreText}}</span><span>{{.AccText}}</span><span class="rks">{{.RKSText}}</span></div>
+          </div>
+        </div>
+        {{end}}
+        {{end}}
+      </div>
+
+      <div class="section-head">
+        <span class="section-title">BEST 27 · 最优成绩</span>
+        <span class="section-count">{{.BestCountText}}</span>
+      </div>
+      <div class="entry-grid">
+        {{range .Best}}
+        <div class="entry">
+          <div class="entry-cover">
+            {{if .HasCover}}<img class="entry-img" src="{{.CoverURI}}" alt="{{.Title}}" />{{else}}<div class="cover-empty">NO ART</div>{{end}}
+            <span class="slot-tag">{{.Slot}}</span>
+            <span class="grade-tag"><span class="grade-badge grade-{{.GradeTone}}">{{.Grade}}</span>{{if .FCTag}}<span class="fc-tag">{{.FCTag}}</span>{{end}}</span>
+            <span class="diff-chip diff-{{.DiffTone}}">{{.Difficulty}} {{.ConstantText}}</span>
+          </div>
+          <div class="entry-body">
+            <div class="entry-title">{{.Title}}</div>
+            <div class="entry-stats"><span class="score">{{.ScoreText}}</span><span>{{.AccText}}</span><span class="rks">{{.RKSText}}</span></div>
+          </div>
+        </div>
+        {{end}}
+      </div>
+
+      <div class="footer" id="ready"><span>OTONASHI · 音无</span><span class="index">PHIGROS · B30</span></div>
+    </div>
+  </div>
+</body>
+</html>

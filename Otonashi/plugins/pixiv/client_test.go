@@ -577,3 +577,193 @@ func TestConfigParsing(t *testing.T) {
 		t.Fatalf("wrong-type fallback = %+v", parsed)
 	}
 }
+
+func clearProxyEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"HTTP_PROXY", "http_proxy",
+		"HTTPS_PROXY", "https_proxy",
+		"ALL_PROXY", "all_proxy",
+		"NO_PROXY", "no_proxy",
+	} {
+		t.Setenv(key, "")
+	}
+}
+
+func TestClientForEnvProxyFallback(t *testing.T) {
+	request, err := http.NewRequest(http.MethodGet, defaultAPIBase, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("inherits HTTPS_PROXY when proxy_url is empty", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7897")
+		client := newPixivClient(Options{})
+		defer client.close()
+
+		httpClient := client.clientFor(defaultConfig())
+		transport, ok := httpClient.Transport.(*http.Transport)
+		if !ok || transport.Proxy == nil {
+			t.Fatalf("expected proxied transport, got %#v", httpClient.Transport)
+		}
+		got, proxyErr := transport.Proxy(request)
+		if proxyErr != nil || got == nil || got.String() != "http://127.0.0.1:7897" {
+			t.Fatalf("proxy = %v, err = %v, want http://127.0.0.1:7897", got, proxyErr)
+		}
+		if err := httpClient.CheckRedirect(request, nil); !errors.Is(err, http.ErrUseLastResponse) {
+			t.Fatalf("CheckRedirect err = %v, want ErrUseLastResponse", err)
+		}
+	})
+
+	t.Run("honours scheme-less and fallback candidate order", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTPS_PROXY", "127.0.0.1:7897")
+		t.Setenv("HTTP_PROXY", "http://127.0.0.1:7898")
+		if got := resolveEnvProxy(""); got == nil || got.String() != "http://127.0.0.1:7897" {
+			t.Fatalf("default target proxy = %v, want http://127.0.0.1:7897", got)
+		}
+		if got := resolveEnvProxy("http://example.com"); got == nil || got.String() != "http://127.0.0.1:7898" {
+			t.Fatalf("http target proxy = %v, want http://127.0.0.1:7898", got)
+		}
+	})
+
+	t.Run("skips env proxy when NO_PROXY matches", func(t *testing.T) {
+		for _, noProxy := range []string{"pixiv.net", ".pixiv.net", "*"} {
+			t.Run(noProxy, func(t *testing.T) {
+				clearProxyEnv(t)
+				t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7897")
+				t.Setenv("NO_PROXY", noProxy)
+				client := newPixivClient(Options{})
+				defer client.close()
+
+				httpClient := client.clientFor(defaultConfig())
+				transport, ok := httpClient.Transport.(*http.Transport)
+				if !ok || transport.Proxy != nil {
+					t.Fatalf("NO_PROXY=%q: expected direct transport (Proxy==nil), got %#v", noProxy, httpClient.Transport)
+				}
+			})
+		}
+		t.Run("lowercase no_proxy", func(t *testing.T) {
+			clearProxyEnv(t)
+			t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7897")
+			t.Setenv("no_proxy", "pixiv.net")
+			client := newPixivClient(Options{})
+			defer client.close()
+
+			transport, ok := client.clientFor(defaultConfig()).Transport.(*http.Transport)
+			if !ok || transport.Proxy != nil {
+				t.Fatalf("expected direct transport with lowercase no_proxy, got %#v", transport)
+			}
+		})
+	})
+
+	t.Run("explicit proxy_url takes precedence over env proxy", func(t *testing.T) {
+		clearProxyEnv(t)
+		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7897")
+		client := newPixivClient(Options{})
+		defer client.close()
+
+		cfg := defaultConfig()
+		cfg.ProxyURL = "http://127.0.0.1:7890"
+		transport, ok := client.clientFor(cfg).Transport.(*http.Transport)
+		if !ok || transport.Proxy == nil {
+			t.Fatalf("expected proxied transport, got %#v", transport)
+		}
+		got, proxyErr := transport.Proxy(request)
+		if proxyErr != nil || got == nil || got.String() != "http://127.0.0.1:7890" {
+			t.Fatalf("proxy = %v, err = %v, want http://127.0.0.1:7890", got, proxyErr)
+		}
+	})
+
+	t.Run("direct transport keeps guardedDialContext when both are empty", func(t *testing.T) {
+		clearProxyEnv(t)
+		client := newPixivClient(Options{})
+		defer client.close()
+
+		httpClient := client.clientFor(defaultConfig())
+		transport, ok := httpClient.Transport.(*http.Transport)
+		if !ok || transport.Proxy != nil {
+			t.Fatalf("expected direct transport (Proxy==nil), got %#v", httpClient.Transport)
+		}
+		if transport.DialContext == nil {
+			t.Fatal("direct transport DialContext is nil")
+		}
+		if _, dialErr := transport.DialContext(context.Background(), "tcp", "127.0.0.1:443"); !errors.Is(dialErr, errBlockedIP) {
+			t.Fatalf("loopback dial err = %v, want errBlockedIP", dialErr)
+		}
+	})
+
+	t.Run("ignores invalid env proxy and falls back safely", func(t *testing.T) {
+		for _, invalid := range []string{
+			"ftp://127.0.0.1:21",
+			"http://127.0.0.1:7897 bad",
+			"http://127.0.0.1:7897\nextra",
+			"http://",
+			strings.Repeat("a", 513),
+		} {
+			t.Run(fmt.Sprintf("len-%d", len(invalid)), func(t *testing.T) {
+				clearProxyEnv(t)
+				t.Setenv("HTTPS_PROXY", invalid)
+				client := newPixivClient(Options{})
+				defer client.close()
+
+				httpClient := client.clientFor(defaultConfig())
+				transport, ok := httpClient.Transport.(*http.Transport)
+				if !ok || transport.Proxy != nil {
+					t.Fatalf("invalid HTTPS_PROXY=%q: expected direct transport, got %#v", invalid, httpClient.Transport)
+				}
+				if _, dialErr := transport.DialContext(context.Background(), "tcp", "127.0.0.1:443"); !errors.Is(dialErr, errBlockedIP) {
+					t.Fatalf("invalid HTTPS_PROXY=%q: loopback dial err = %v, want errBlockedIP", invalid, dialErr)
+				}
+			})
+		}
+
+		t.Run("skips invalid candidate to next valid one", func(t *testing.T) {
+			clearProxyEnv(t)
+			t.Setenv("HTTPS_PROXY", "ftp://127.0.0.1:21")
+			t.Setenv("HTTP_PROXY", "socks5h://127.0.0.1:1080")
+			got := resolveEnvProxy(defaultAPIBase)
+			if got == nil || got.String() != "socks5h://127.0.0.1:1080" {
+				t.Fatalf("proxy = %v, want socks5h://127.0.0.1:1080", got)
+			}
+		})
+	})
+}
+
+func TestHostMatchesNoProxy(t *testing.T) {
+	cases := []struct {
+		name       string
+		host       string
+		rawNoProxy string
+		want       bool
+	}{
+		{"empty no_proxy", "www.pixiv.net", "", false},
+		{"empty host", "", "*", false},
+		{"wildcard", "www.pixiv.net", "localhost, * ,example.com", true},
+		{"exact match", "pixiv.net", "pixiv.net", true},
+		{"subdomain match", "www.pixiv.net", "pixiv.net", true},
+		{"leading dot matches apex", "pixiv.net", ".pixiv.net", true},
+		{"leading dot matches subdomain", "www.pixiv.net", ".pixiv.net", true},
+		{"case whitespace trailing dot", "WWW.Pixiv.NET.", " , .PIXIV.NET. , ", true},
+		{"no partial label match", "notpixiv.net", "pixiv.net", false},
+		{"no reverse subdomain match", "pixiv.net", "www.pixiv.net", false},
+		{"optional port", "www.pixiv.net", "pixiv.net:443", true},
+		{"ipv4 cidr match", "127.0.0.1", "127.0.0.0/8", true},
+		{"ipv4 cidr miss", "8.8.8.8", "127.0.0.0/8", false},
+		{"hostname vs cidr", "www.pixiv.net", "127.0.0.0/8", false},
+		{"ipv6 bare literal", "::1", "::1", true},
+		{"ipv6 bracketed host", "[::1]", "::1", true},
+		{"ipv6 bracketed entry with port", "::1", "[::1]:8080", true},
+		{"ipv6 cidr match", "2001:db8::5", "2001:db8::/32", true},
+		{"ipv6 cidr miss", "2606:4700::1", "2001:db8::/32", false},
+		{"dot only ignored", "www.pixiv.net", ".", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hostMatchesNoProxy(tc.host, tc.rawNoProxy); got != tc.want {
+				t.Fatalf("hostMatchesNoProxy(%q, %q) = %v, want %v", tc.host, tc.rawNoProxy, got, tc.want)
+			}
+		})
+	}
+}

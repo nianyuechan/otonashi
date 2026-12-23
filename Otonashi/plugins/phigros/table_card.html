@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phigros 定数表</title>
+  <style>
+    {{.PosterCSS}}
+    body { min-height: 0; padding: 0; }
+    .poster-frame { position: relative; width: 760px; padding: 0; }
+    .backdrop {
+      inset: 0;
+      border-radius: 0;
+      background-position: center center;
+      background-image: linear-gradient(160deg, rgba(22, 28, 64, .18) 0%, rgba(16, 22, 54, .10) 55%, rgba(22, 28, 64, .22) 100%), {{.BackgroundCSS}}, linear-gradient(160deg, #242e64 0%, #2f3c7d 52%, #3b4b96 100%);
+    }
+    .container { min-height: 0; gap: 12px; border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+    .top-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .30);
+      border: 1px solid var(--glass-edge);
+      font-variant-numeric: tabular-nums;
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+    }
+
+    .pill-platform {
+      background: rgba(14, 20, 48, .30);
+      color: #FFFFFF;
+    }
+
+    .glass-panel {
+      padding: 12px 16px;
+      border-radius: 16px;
+      background: rgba(14, 20, 48, .24);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+    }
+
+    .table-title {
+      font-size: 26px;
+      font-weight: 750;
+      line-height: 1.26;
+      color: #FFFFFF;
+      letter-spacing: 0.01em;
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .rows-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .section-label {
+      padding: 0 4px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #DCE5FF;
+    }
+
+    .table-row {
+      display: grid;
+      grid-template-columns: 32px 54px 62px minmax(0, 1.35fr) minmax(0, 0.85fr);
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: rgba(14, 20, 48, .24);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+    }
+
+    .row-index {
+      font-size: 12px;
+      font-weight: 700;
+      color: #DCE5FF;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .diff-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 24px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #FFFFFF;
+      text-shadow: 0 1px 2px rgba(8, 12, 34, .45);
+    }
+
+    .diff-EZ { background: #3b9d73; }
+    .diff-HD { background: #4778d9; }
+    .diff-IN { background: #d45b6f; }
+    .diff-AT { background: #2c3556; border: 1px solid rgba(226, 232, 255, .36); }
+
+    .row-const {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 15px;
+      font-weight: 700;
+      color: #FFFFFF;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .row-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #FFFFFF;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+
+    .row-composer {
+      font-size: 12px;
+      font-weight: 500;
+      color: #DCE5FF;
+      text-align: right;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+
+    .hint-note,
+    .fallback-note {
+      padding: 8px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--glass-edge);
+      border-left: 3px solid rgba(226, 232, 255, .65);
+      background: rgba(14, 20, 48, .24);
+      font-size: 12px;
+      font-weight: 600;
+      color: #DCE5FF;
+      line-height: 1.45;
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+    }
+
+    .footer {
+      margin-top: 2px;
+      align-items: center;
+      padding: 10px 14px;
+      min-height: 42px;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .26);
+    }
+    .footer span { transform: none; }
+    .footer .index { color: #DCE5FF; }
+  </style>
+</head>
+<body>
+  <div class="poster-frame">
+    <div class="backdrop" aria-hidden="true"></div>
+    <div class="container">
+      <div class="top-badges">
+        <span class="pill-badge pill-platform">PHIGROS</span>
+        <span class="pill-badge">CONSTANT TABLE</span>
+        {{if .CountBadge}}<span class="pill-badge">{{.CountBadge}}</span>{{end}}
+      </div>
+
+      <section class="glass-panel">
+        <h1 class="table-title">{{.Title}}</h1>
+      </section>
+
+      <div class="rows-wrap">
+        <span class="section-label">谱面列表 CHARTS</span>
+        {{range .Rows}}
+        <div class="table-row">
+          <span class="row-index">{{.Index}}</span>
+          <span class="diff-badge diff-{{.Difficulty}}">{{.Difficulty}}</span>
+          <span class="row-const">{{.ConstantText}}</span>
+          <span class="row-title">{{.Title}}</span>
+          <span class="row-composer">{{.Composer}}</span>
+        </div>
+        {{end}}
+      </div>
+
+      {{if .RemainingHint}}
+      <div class="hint-note">{{.RemainingHint}}</div>
+      {{end}}
+
+      {{if .FallbackNotice}}
+      <div class="fallback-note">{{.FallbackNotice}}</div>
+      {{end}}
+
+      <div class="footer" id="ready"><span>OTONASHI · 音无</span><span class="index">PHIGROS · TABLE</span></div>
+    </div>
+  </div>
+</body>
+</html>

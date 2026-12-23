@@ -34,6 +34,7 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/notecard"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/p520"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/party"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/phigros"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/pixiv"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/reminder"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rhythmsign"
@@ -158,19 +159,19 @@ func resolveConfigPath(flagValue string, explicit bool, stat func(string) (os.Fi
 
 // extensionPlugins lists the built-in extension plugins with zero-dependency
 // defaults. It stays the canonical list for tests and offline callers; run()
-// mounts the same twenty-one plugins once through extensionPluginsWith so anime,
+// mounts the same twenty-two plugins once through extensionPluginsWith so anime,
 // party, rhythmsign, bakery and minigames can receive the shared illustration
 // provider.
 func extensionPlugins() []sdk.Plugin {
 	return extensionPluginsWith(app.ExtraPluginDeps{})
 }
 
-// extensionPluginsWith mounts the same twenty-one extension plugins once, wiring
-// anime, party, rhythmsign, bakery and minigames' optional shared illustration
-// providers when the built-in assembly supplied one. Each plugin reads its own plugins.settings.<id> switches and
+// extensionPluginsWith mounts the same twenty-two extension plugins once, wiring
+// anime, party, rhythmsign, bakery, minigames, mcbridge, pixiv and phigros's optional
+// shared illustration providers when the built-in assembly supplied one. Each plugin reads its own plugins.settings.<id> switches and
 // declares a control-plane ConfigSchema; most share the extension priority band
-// 40–49, mcbridge uses slot 50, pixiv uses slot 51, and gachasim uses the post-extension slot 52 so
-// its explicit wish commands sit after the established extensions, and the
+// 40–49, mcbridge uses slot 50, pixiv uses slot 51, gachasim uses the post-extension slot 52, and phigros uses slot 53 so
+// their explicit commands sit after the established extensions, and the
 // plugins with a help entry are grouped in #游艺帮助 / #工具帮助.
 func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 	var animeOptions anime.Options
@@ -178,6 +179,9 @@ func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 	var rhythmsignOptions rhythmsign.Options
 	var bakeryOptions bakery.Options
 	var minigamesOptions minigames.Options
+	var mcbridgeOptions mcbridge.Options
+	var pixivOptions pixiv.Options
+	var phigrosOptions phigros.Options
 	if deps.Illustration != nil {
 		animeOptions.BackgroundImageWithOrigin = func(ctx context.Context, request anime.BackgroundImageRequest) anime.BackgroundImage {
 			return animeCardBackground(ctx, deps, request)
@@ -193,6 +197,15 @@ func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 		}
 		minigamesOptions.BackgroundImageWithOrigin = func(ctx context.Context, request minigames.BackgroundImageRequest) minigames.BackgroundImage {
 			return minigamesCardBackground(ctx, deps, request)
+		}
+		mcbridgeOptions.BackgroundImageWithOrigin = func(ctx context.Context, request mcbridge.BackgroundImageRequest) mcbridge.BackgroundImage {
+			return mcbridgeCardBackground(ctx, deps, request)
+		}
+		pixivOptions.BackgroundImageWithOrigin = func(ctx context.Context, request pixiv.BackgroundImageRequest) pixiv.BackgroundImage {
+			return pixivCardBackground(ctx, deps, request)
+		}
+		phigrosOptions.BackgroundImageWithOrigin = func(ctx context.Context, request phigros.BackgroundImageRequest) phigros.BackgroundImage {
+			return phigrosCardBackground(ctx, deps, request)
 		}
 	}
 	return []sdk.Plugin{
@@ -210,13 +223,14 @@ func extensionPluginsWith(deps app.ExtraPluginDeps) []sdk.Plugin {
 		gamecalendar.New(),
 		wordcloud.New(),
 		zzzpanel.New(),
-		mcbridge.New(),
-		pixiv.New(),
+		mcbridge.NewWithOptions(mcbridgeOptions),
+		pixiv.NewWithOptions(pixivOptions),
 		bakery.NewWithOptions(bakeryOptions),
 		party.NewWithOptions(partyOptions),
 		p520.New(),
 		whoatme.New(),
 		gachasim.New(),
+		phigros.NewWithOptions(phigrosOptions),
 	}
 }
 
@@ -308,6 +322,27 @@ func bakeryCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request
 func minigamesCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request minigames.BackgroundImageRequest) minigames.BackgroundImage {
 	background := app.ResolveCardBackground(ctx, deps.Illustration, minigames.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
 	return minigames.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
+}
+
+// mcbridgeCardBackground adapts the shared illustration bridge to the
+// mcbridge help card backdrop.
+func mcbridgeCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request mcbridge.BackgroundImageRequest) mcbridge.BackgroundImage {
+	background := app.ResolveCardBackground(ctx, deps.Illustration, mcbridge.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return mcbridge.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
+}
+
+// pixivCardBackground adapts the shared illustration bridge to the pixiv help
+// card backdrop.
+func pixivCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request pixiv.BackgroundImageRequest) pixiv.BackgroundImage {
+	background := app.ResolveCardBackground(ctx, deps.Illustration, pixiv.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return pixiv.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
+}
+
+// phigrosCardBackground adapts the shared illustration bridge to the phigros
+// help card backdrop.
+func phigrosCardBackground(ctx context.Context, deps app.ExtraPluginDeps, request phigros.BackgroundImageRequest) phigros.BackgroundImage {
+	background := app.ResolveCardBackground(ctx, deps.Illustration, phigros.PluginID, request.AccountID, request.GroupID, request.UserID, request.Store)
+	return phigros.BackgroundImage{URI: background.URI, Original: background.Original, OriginalMIME: background.OriginalMIME}
 }
 
 // speechMemberAvatar resolves one member avatar through the shared provider.

@@ -21,7 +21,7 @@ import (
 // picture keeps the gradient backdrop instead of a broken subresource.
 const PosterGlassCSS = `*{margin:0;padding:0;box-sizing:border-box}
 html,body{background:transparent}
-body{position:relative;width:760px;min-height:100vh;padding:24px;font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#F6F7FF;text-shadow:0 0 2px rgba(8,12,34,.85),0 1px 3px rgba(8,12,34,.62)}
+body{position:relative;width:760px;min-height:100vh;padding:24px;font-family:"HarmonyOS Sans SC","MiSans","Sarasa UI SC","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:#F6F7FF;text-shadow:0 0 2px rgba(8,12,34,.85),0 1px 3px rgba(8,12,34,.62)}
 .backdrop{position:absolute;inset:24px;overflow:hidden;border-radius:22px;z-index:0;pointer-events:none;background-color:#242e64;background-image:radial-gradient(circle at 82% 8%,rgba(156,140,255,.24),transparent 40%),linear-gradient(160deg,#242e64 0%,#2f3c7d 52%,#3b4b96 100%);background-size:cover;background-position:center top;background-repeat:no-repeat}
 .backdrop::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(160deg,rgba(18,24,60,.34) 0%,rgba(22,30,72,.18) 55%,rgba(18,24,60,.30) 100%)}
 .container{--grid-pad:12px;--glass-edge:rgba(226,232,255,.30);position:relative;z-index:1;width:100%;min-height:calc(100vh - 48px);display:flex;flex-direction:column;overflow:hidden;border-radius:22px;padding:20px 24px;background:linear-gradient(168deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,.06) 46%,rgba(24,32,70,.10) 100%);box-shadow:inset 0 0 0 1px rgba(226,232,255,.34),inset 0 1px 0 rgba(255,255,255,.30),inset 0 0 28px rgba(255,255,255,.05);backdrop-filter:blur(2px) saturate(1.12);-webkit-backdrop-filter:blur(2px) saturate(1.12)}
@@ -100,7 +100,7 @@ const PosterCommandHelpHTML = `<!doctype html>
 .section-title .count{flex:0 0 auto;font-size:11px;line-height:20px;font-weight:600;letter-spacing:.06em;color:#BFCAF2}
 .row.command-row{min-height:52px;align-items:flex-start;padding-top:6px;padding-bottom:6px}
 .row .copy{display:flex;flex-direction:column;gap:2px}
-.cmd{display:block;font-family:"Cascadia Mono","Consolas","Microsoft YaHei",monospace;font-size:13px;line-height:18px;font-weight:700;color:#F3E9FF;white-space:normal;overflow-wrap:anywhere}
+.cmd{display:block;font-family:"JetBrains Mono","Cascadia Mono","Sarasa Mono SC","Consolas","HarmonyOS Sans SC","Microsoft YaHei",monospace;font-size:13px;line-height:18px;font-weight:700;color:#F3E9FF;white-space:normal;overflow-wrap:anywhere}
 .desc{display:block;font-size:12px;line-height:17px;color:#DCE1F5;white-space:normal;overflow-wrap:anywhere}
 .usage{margin-top:8px;padding:9px calc(var(--grid-pad) - 1px)}
 .usage p{font-size:12px;line-height:22px;color:#DBE1F5;overflow-wrap:anywhere}

@@ -196,7 +196,7 @@ func (*plugin) ConfigSchema() sdk.ConfigSchema {
 		Fields: []sdk.ConfigField{
 			{Key: "enabled", Kind: sdk.ConfigFieldBool, Default: true, Title: "启用 Pixiv 解析", Description: "关闭后停止响应 #pixiv帮助、#pid、#pnid、#pns、排行榜与 pixiv.net 作品/小说链接。"},
 			{Key: "cookie", Kind: sdk.ConfigFieldString, Secret: true, Title: "Pixiv Cookie（可选）", Description: "可填写 PHPSESSID 或完整 Cookie 字符串，仅用于访问受限作品，不会写入日志或回显。"},
-			{Key: "proxy_url", Kind: sdk.ConfigFieldString, Default: "", Title: "HTTP/HTTPS 代理（可选）", Description: "例如 http://127.0.0.1:7890；留空时直连 Pixiv。"},
+			{Key: "proxy_url", Kind: sdk.ConfigFieldString, Default: "", Title: "HTTP/HTTPS 代理（可选）", Description: "例如 http://127.0.0.1:7890；留空时自动跟随环境变量代理（HTTPS_PROXY / HTTP_PROXY），无环境代理时直连 Pixiv。"},
 			{Key: "pximg_mirror", Kind: sdk.ConfigFieldString, Default: "", Title: "pximg 镜像域名（可选）", Description: "例如 i.pixiv.re；仅接受合法域名，留空时使用 i.pximg.net。"},
 			{Key: "auto_parse_links", Kind: sdk.ConfigFieldBool, Default: true, Title: "自动解析作品链接", Description: "开启后自动识别消息中的 pixiv.net/artworks、pixiv.net/novel 作品与系列链接。"},
 			{Key: "send_images", Kind: sdk.ConfigFieldBool, Default: true, Title: "发送作品图片", Description: "开启后在信息卡片之后发送作品图片，最多发送 max_images 张。"},

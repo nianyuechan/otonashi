@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
@@ -139,29 +140,140 @@ func newPixivClient(options Options) *pixivClient {
 }
 
 // clientFor returns the HTTP client for one resolved configuration. An
-// injected test client is honoured as-is; otherwise the default transport
-// blocks private/loopback addresses, and a configured proxy_url switches to a
-// proxied transport while the request-level host allowlist still limits every
-// image request to the Pixiv hosts.
+// injected test client is honoured as-is; otherwise an explicit proxy_url wins,
+// falling back to live environment proxy variables when unset (respecting
+// NO_PROXY/no_proxy). Without any effective proxy the transport blocks
+// private/loopback addresses; with a proxy the request-level host allowlist
+// still limits every image request to the Pixiv hosts.
 func (c *pixivClient) clientFor(cfg Config) *http.Client {
 	if c.injected != nil {
 		return c.injected
 	}
-	key := cfg.ProxyURL
+	var proxy *url.URL
+	if raw := strings.TrimSpace(cfg.ProxyURL); raw != "" {
+		if parsed, err := url.Parse(raw); err == nil {
+			proxy = parsed
+		}
+	}
+	if proxy == nil {
+		proxy = resolveEnvProxy(c.apiBase)
+	}
+	key := ""
+	if proxy != nil {
+		key = proxy.String()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if client, ok := c.clients[key]; ok {
 		return client
 	}
-	var proxy *url.URL
-	if key != "" {
-		if parsed, err := url.Parse(key); err == nil {
-			proxy = parsed
-		}
-	}
 	client := newSafeHTTPClient(proxy)
 	c.clients[key] = client
 	return client
+}
+
+// resolveEnvProxy reads proxy environment variables live (avoiding
+// http.ProxyFromEnvironment's process-wide sync.Once cache) for rawTarget,
+// honouring NO_PROXY and no_proxy. Invalid candidates are skipped.
+func resolveEnvProxy(rawTarget string) *url.URL {
+	targetRaw := strings.TrimSpace(rawTarget)
+	if targetRaw == "" {
+		targetRaw = defaultAPIBase
+	}
+	target, err := url.Parse(targetRaw)
+	if err != nil {
+		return nil
+	}
+	host := target.Hostname()
+	if host == "" {
+		return nil
+	}
+	if hostMatchesNoProxy(host, os.Getenv("NO_PROXY")) || hostMatchesNoProxy(host, os.Getenv("no_proxy")) {
+		return nil
+	}
+	var candidates []string
+	if strings.EqualFold(target.Scheme, "http") {
+		candidates = []string{"HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"}
+	} else {
+		candidates = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"}
+	}
+	for _, name := range candidates {
+		if parsed := parseEnvProxyURL(os.Getenv(name)); parsed != nil {
+			return parsed
+		}
+	}
+	return nil
+}
+
+// hostMatchesNoProxy reports whether host matches any comma-separated entry in
+// rawNoProxy. It handles "*", CIDR ranges, optional :port suffixes without
+// breaking IPv6 literals, and leading-dot domain suffixes.
+func hostMatchesNoProxy(host, rawNoProxy string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	host = strings.TrimSuffix(host, ".")
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	host = strings.TrimSuffix(host, ".")
+	if host == "" || strings.TrimSpace(rawNoProxy) == "" {
+		return false
+	}
+	targetIP := net.ParseIP(host)
+	for _, part := range strings.Split(rawNoProxy, ",") {
+		entry := strings.ToLower(strings.TrimSpace(part))
+		if entry == "" {
+			continue
+		}
+		if entry == "*" {
+			return true
+		}
+		if _, cidr, err := net.ParseCIDR(entry); err == nil {
+			if targetIP != nil && cidr.Contains(targetIP) {
+				return true
+			}
+			continue
+		}
+		if h, _, err := net.SplitHostPort(entry); err == nil {
+			entry = h
+		}
+		if strings.HasPrefix(entry, "[") && strings.HasSuffix(entry, "]") {
+			entry = entry[1 : len(entry)-1]
+		}
+		entry = strings.TrimSuffix(entry, ".")
+		pattern := strings.TrimPrefix(entry, ".")
+		if pattern == "" {
+			continue
+		}
+		if host == pattern || strings.HasSuffix(host, "."+pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseEnvProxyURL validates one environment proxy value and returns a parsed
+// URL for allowed schemes (http, https, socks5, socks5h), prepending "http://"
+// when no scheme is present.
+func parseEnvProxyURL(raw string) *url.URL {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 512 || strings.ContainsAny(raw, " \t\r\n") {
+		return nil
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" {
+		return nil
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	switch scheme {
+	case "http", "https", "socks5", "socks5h":
+		parsed.Scheme = scheme
+		return parsed
+	default:
+		return nil
+	}
 }
 
 func (c *pixivClient) close() {

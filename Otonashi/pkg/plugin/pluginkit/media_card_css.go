@@ -27,7 +27,7 @@ const mediaCardBaseCSS = `:root {
 html, body {
   width: 760px;
   background: transparent;
-  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "HarmonyOS Sans SC", "MiSans", "Sarasa UI SC", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   color: var(--indigo-900);
   -webkit-font-smoothing: antialiased;
 }

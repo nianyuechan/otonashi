@@ -44,19 +44,22 @@ var (
 	rankingRE     = regexp.MustCompile(rankingPattern)
 )
 
-// Options injects test seams (HTTP client, API base, renderer, clock).
-// Production callers use New().
+// Options injects test seams (HTTP client, API base, renderer, clock) and the
+// optional shared illustration backdrop for the help card. Production callers
+// use New().
 type Options struct {
-	HTTPClient *http.Client
-	APIBase    string
-	Renderer   sdk.Renderer
-	Now        func() time.Time
+	HTTPClient                *http.Client
+	APIBase                   string
+	Renderer                  sdk.Renderer
+	Now                       func() time.Time
+	BackgroundImageWithOrigin func(context.Context, BackgroundImageRequest) BackgroundImage
 }
 
 type plugin struct {
-	client   *pixivClient
-	renderer sdk.Renderer
-	nowFn    func() time.Time
+	client            *pixivClient
+	renderer          sdk.Renderer
+	nowFn             func() time.Time
+	helpBackgroundFor func(context.Context, BackgroundImageRequest) BackgroundImage
 }
 
 // New builds the production plugin.
@@ -69,9 +72,10 @@ func NewWithOptions(options Options) sdk.Plugin {
 		now = time.Now
 	}
 	return &plugin{
-		client:   newPixivClient(options),
-		renderer: options.Renderer,
-		nowFn:    now,
+		client:            newPixivClient(options),
+		renderer:          options.Renderer,
+		nowFn:             now,
+		helpBackgroundFor: options.BackgroundImageWithOrigin,
 	}
 }
 
@@ -259,7 +263,12 @@ func (p *plugin) sendArtworkImages(ctx context.Context, c *sdk.Context, cfg Conf
 		}
 	}
 	if len(pageURLs) == 0 {
-		return nil
+		hint := "Pixiv 未返回该作品的图片链接（敏感或登录可见作品需要在控制面配置 Pixiv Cookie 后才可获取原图）。"
+		if strings.TrimSpace(cfg.Cookie) != "" {
+			hint = "Pixiv 未返回该作品的图片链接（Cookie 可能已失效或该作品受访问限制）。"
+		}
+		_, err := c.Reply(ctx, sdk.Text(hint))
+		return err
 	}
 	total := detail.PageCount
 	if total < len(pageURLs) {

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phigros 随机抽曲</title>
+  <style>
+    {{.PosterCSS}}
+    body { min-height: 0; padding: 0; }
+    .poster-frame { position: relative; width: 760px; padding: 0; }
+    .backdrop {
+      inset: 0;
+      border-radius: 0;
+      background-size: cover;
+      background-position: center center;
+      background-image: linear-gradient(180deg, rgba(10, 14, 34, .08) 0%, rgba(10, 14, 34, .02) 48%, rgba(10, 14, 34, .58) 100%), {{.BackgroundCSS}}, linear-gradient(160deg, #242e64 0%, #2f3c7d 52%, #3b4b96 100%);
+    }
+    .backdrop::after { content: none; }
+    .container {
+      min-height: 428px;
+      padding: 16px 18px;
+      justify-content: space-between;
+      border-radius: 0;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    .top-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .top-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .42);
+      border: 1px solid var(--glass-edge);
+      font-variant-numeric: tabular-nums;
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+    .pill-platform { color: #FFFFFF; }
+    .chapter-badge { flex: 0 0 auto; letter-spacing: 0.04em; }
+
+    .info-bar {
+      border-radius: 14px;
+      padding: 12px 16px;
+      background: rgba(14, 20, 48, .48);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(4px) saturate(1.1);
+      -webkit-backdrop-filter: blur(4px) saturate(1.1);
+    }
+    .info-main { display: flex; align-items: center; gap: 14px; }
+    .info-left { flex: 1; min-width: 0; }
+    .song-title {
+      font-size: 22px;
+      font-weight: 750;
+      line-height: 1.22;
+      color: #FFFFFF;
+      letter-spacing: 0.01em;
+      word-break: break-word;
+    }
+    .info-meta {
+      margin-top: 3px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #DCE5FF;
+      word-break: break-word;
+    }
+    .info-right { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+
+    .diff-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 56px;
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #FFFFFF;
+      text-shadow: 0 1px 2px rgba(8, 12, 34, .45);
+    }
+
+    .diff-EZ { background: #3b9d73; }
+    .diff-HD { background: #4778d9; }
+    .diff-IN { background: #d45b6f; }
+    .diff-AT { background: #2c3556; border: 1px solid rgba(226, 232, 255, .36); }
+
+    .info-const {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 28px;
+      font-weight: 750;
+      line-height: 1;
+      color: #FFFFFF;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .notes-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(14, 20, 48, .42);
+      border: 1px solid var(--glass-edge);
+      font-size: 12px;
+      font-weight: 600;
+      color: #F6F7FF;
+      font-variant-numeric: tabular-nums;
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+
+    .fallback-note {
+      margin-top: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--glass-edge);
+      border-left: 3px solid rgba(226, 232, 255, .65);
+      background: rgba(14, 20, 48, .30);
+      font-size: 12px;
+      font-weight: 600;
+      color: #DCE5FF;
+      line-height: 1.45;
+    }
+
+    .footer {
+      margin-top: 8px;
+      padding: 7px 0 0;
+      min-height: 0;
+      align-items: center;
+      border: none;
+      border-top: 1px solid rgba(226, 232, 255, .18);
+      border-radius: 0;
+      background: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      font-size: 11px;
+      line-height: 1.4;
+      color: #DCE5FF;
+    }
+    .footer span { transform: none; }
+    .footer .index { color: #DCE5FF; }
+  </style>
+</head>
+<body>
+  <div class="poster-frame">
+    <div class="backdrop" aria-hidden="true"></div>
+    <div class="container">
+      <div class="top-bar">
+        <div class="top-badges">
+          <span class="pill-badge pill-platform">PHIGROS</span>
+          <span class="pill-badge">RANDOM PICK</span>
+          {{if .FilterBadge}}<span class="pill-badge">{{.FilterBadge}}</span>{{end}}
+        </div>
+        {{if and .Chapter (ne .Chapter "—")}}<span class="pill-badge chapter-badge">{{.Chapter}}</span>{{end}}
+      </div>
+
+      <section class="info-bar">
+        <div class="info-main">
+          <div class="info-left">
+            <h1 class="song-title">{{.Title}}</h1>
+            <div class="info-meta">曲师 {{.Composer}} · 谱师 {{.Charter}} · BPM {{.BPM}}</div>
+          </div>
+          <div class="info-right">
+            <span class="diff-badge diff-{{.Difficulty}}">{{.Difficulty}}</span>
+            <span class="info-const">{{.ConstantText}}</span>
+            {{if gt .Notes 0}}<span class="notes-pill">{{.Notes}} notes</span>{{end}}
+          </div>
+        </div>
+        {{if .FallbackNotice}}<div class="fallback-note">{{.FallbackNotice}}</div>{{end}}
+        <div class="footer" id="ready"><span>OTONASHI · 音无</span><span class="index">PHIGROS · RANDOM</span></div>
+      </section>
+    </div>
+  </div>
+</body>
+</html>

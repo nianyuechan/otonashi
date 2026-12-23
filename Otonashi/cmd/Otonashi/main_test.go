@@ -16,8 +16,11 @@ import (
 	"github.com/nianyuechan/otonashi/Otonashi/internal/app"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/bakery"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/logier"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/mcbridge"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/minigames"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/party"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/phigros"
+	"github.com/nianyuechan/otonashi/Otonashi/plugins/pixiv"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/rhythmsign"
 	"github.com/nianyuechan/otonashi/Otonashi/plugins/yenai"
 )
@@ -140,13 +143,13 @@ func TestPartyCardBackgroundWiring(t *testing.T) {
 		provider.requests[0].GroupID != 20 || provider.requests[0].UserID != 30 {
 		t.Fatalf("illustration requests = %+v", provider.requests)
 	}
-	// extensionPluginsWith returns twenty-one plugins, including party, p520, whoatme, gachasim, textplay, daily, musiccard, gamecalendar, wordcloud, zzzpanel, mcbridge and pixiv.
+	// extensionPluginsWith returns twenty-two plugins, including party, p520, whoatme, gachasim, textplay, daily, musiccard, gamecalendar, wordcloud, zzzpanel, mcbridge, pixiv and phigros.
 	plugins := extensionPluginsWith(deps)
 	seen := map[string]bool{}
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 21 || !seen["party"] || !seen["anime"] || !seen["p520"] || !seen["whoatme"] || !seen["gachasim"] || !seen["textplay"] || !seen["daily"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] || !seen["pixiv"] {
+	if len(plugins) != 22 || !seen["party"] || !seen["anime"] || !seen["p520"] || !seen["whoatme"] || !seen["gachasim"] || !seen["textplay"] || !seen["daily"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] || !seen["pixiv"] || !seen["phigros"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }
@@ -185,7 +188,78 @@ func TestRhythmsignAndBakeryBackgroundWiring(t *testing.T) {
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 21 || !seen["rhythmsign"] || !seen["bakery"] || !seen["party"] || !seen["anime"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] || !seen["pixiv"] {
+	if len(plugins) != 22 || !seen["rhythmsign"] || !seen["bakery"] || !seen["party"] || !seen["anime"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] || !seen["pixiv"] || !seen["phigros"] {
+		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
+	}
+}
+
+func TestPixivAndMcbridgeCardBackgroundWiring(t *testing.T) {
+	if got := pixivCardBackground(context.Background(), app.ExtraPluginDeps{}, pixiv.BackgroundImageRequest{AccountID: 1, GroupID: 2, UserID: 3}); got.URI != "" || len(got.Original) != 0 {
+		t.Fatalf("pixiv nil illustration = %+v, want empty", got)
+	}
+	if got := mcbridgeCardBackground(context.Background(), app.ExtraPluginDeps{}, mcbridge.BackgroundImageRequest{AccountID: 1, GroupID: 2, UserID: 3}); got.URI != "" || len(got.Original) != 0 {
+		t.Fatalf("mcbridge nil illustration = %+v, want empty", got)
+	}
+
+	original := testProviderPNG(t)
+	provider := &fakeIllustrationProvider{image: logier.Illustration{
+		Data: append([]byte(nil), original...), MIME: "image/png", Original: original, OriginalMIME: "image/png", ID: "test",
+	}}
+	deps := app.ExtraPluginDeps{Illustration: provider}
+
+	pixivBG := pixivCardBackground(context.Background(), deps, pixiv.BackgroundImageRequest{AccountID: 10, GroupID: 20, UserID: 30})
+	if !strings.HasPrefix(pixivBG.URI, "data:image/png;base64,") || !bytes.Equal(pixivBG.Original, original) || pixivBG.OriginalMIME != "image/png" {
+		t.Fatalf("pixiv background = prefix %q original=%d mime=%q", pixivBG.URI[:min(24, len(pixivBG.URI))], len(pixivBG.Original), pixivBG.OriginalMIME)
+	}
+	if len(provider.requests) != 1 || provider.requests[0].Kind != pixiv.PluginID || provider.requests[0].AccountID != 10 ||
+		provider.requests[0].GroupID != 20 || provider.requests[0].UserID != 30 {
+		t.Fatalf("pixiv illustration requests = %+v", provider.requests)
+	}
+	mcBG := mcbridgeCardBackground(context.Background(), deps, mcbridge.BackgroundImageRequest{AccountID: 11, GroupID: 21, UserID: 31})
+	if !strings.HasPrefix(mcBG.URI, "data:image/png;base64,") || !bytes.Equal(mcBG.Original, original) || mcBG.OriginalMIME != "image/png" {
+		t.Fatalf("mcbridge background = prefix %q original=%d mime=%q", mcBG.URI[:min(24, len(mcBG.URI))], len(mcBG.Original), mcBG.OriginalMIME)
+	}
+	if len(provider.requests) != 2 || provider.requests[1].Kind != mcbridge.PluginID || provider.requests[1].AccountID != 11 ||
+		provider.requests[1].GroupID != 21 || provider.requests[1].UserID != 31 {
+		t.Fatalf("mcbridge illustration requests = %+v", provider.requests)
+	}
+
+	plugins := extensionPluginsWith(deps)
+	seen := map[string]bool{}
+	for _, plugin := range plugins {
+		seen[plugin.Descriptor().ID] = true
+	}
+	if len(plugins) != 22 || !seen["pixiv"] || !seen["mcbridge"] || !seen["phigros"] {
+		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
+	}
+}
+
+func TestPhigrosCardBackgroundWiring(t *testing.T) {
+	if got := phigrosCardBackground(context.Background(), app.ExtraPluginDeps{}, phigros.BackgroundImageRequest{AccountID: 1, GroupID: 2, UserID: 3}); got.URI != "" || len(got.Original) != 0 {
+		t.Fatalf("phigros nil illustration = %+v, want empty", got)
+	}
+
+	original := testProviderPNG(t)
+	provider := &fakeIllustrationProvider{image: logier.Illustration{
+		Data: append([]byte(nil), original...), MIME: "image/png", Original: original, OriginalMIME: "image/png", ID: "test",
+	}}
+	deps := app.ExtraPluginDeps{Illustration: provider}
+
+	got := phigrosCardBackground(context.Background(), deps, phigros.BackgroundImageRequest{AccountID: 10, GroupID: 20, UserID: 30})
+	if !strings.HasPrefix(got.URI, "data:image/png;base64,") || !bytes.Equal(got.Original, original) || got.OriginalMIME != "image/png" {
+		t.Fatalf("phigros background = prefix %q original=%d mime=%q", got.URI[:min(24, len(got.URI))], len(got.Original), got.OriginalMIME)
+	}
+	if len(provider.requests) != 1 || provider.requests[0].Kind != phigros.PluginID || provider.requests[0].AccountID != 10 ||
+		provider.requests[0].GroupID != 20 || provider.requests[0].UserID != 30 {
+		t.Fatalf("phigros illustration requests = %+v", provider.requests)
+	}
+
+	plugins := extensionPluginsWith(deps)
+	seen := map[string]bool{}
+	for _, plugin := range plugins {
+		seen[plugin.Descriptor().ID] = true
+	}
+	if len(plugins) != 22 || !seen["phigros"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }
@@ -211,7 +285,7 @@ func TestMinigamesCardBackgroundWiring(t *testing.T) {
 	for _, plugin := range plugins {
 		seen[plugin.Descriptor().ID] = true
 	}
-	if len(plugins) != 21 || !seen["minigames"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] || !seen["pixiv"] {
+	if len(plugins) != 22 || !seen["minigames"] || !seen["musiccard"] || !seen["gamecalendar"] || !seen["wordcloud"] || !seen["zzzpanel"] || !seen["mcbridge"] || !seen["pixiv"] || !seen["phigros"] {
 		t.Fatalf("extensionPluginsWith = %d plugins %v", len(plugins), seen)
 	}
 }

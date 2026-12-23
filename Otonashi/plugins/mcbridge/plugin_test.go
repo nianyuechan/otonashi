@@ -407,16 +407,18 @@ func TestHelpCardRendersGlassPoster(t *testing.T) {
 			}
 			request := fake.lastRequest()
 			options := request.Options
-			if options.Width != 760 || options.Height != 960 || options.DeviceScaleFactor != 2 ||
+			wantHeight := newHelpCardData("").Height
+			if options.Width != 760 || options.Height != wantHeight || wantHeight <= 0 || options.DeviceScaleFactor != 2 ||
 				options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" ||
-				options.CaptureSelector != "body" || !options.OmitBackground {
-				t.Fatalf("help options = %+v", options)
+				options.CaptureSelector != "" || !options.OmitBackground {
+				t.Fatalf("help options = %+v, want full-page height %d and no capture selector", options, wantHeight)
 			}
 			for _, want := range []string{
 				`<div class="backdrop" aria-hidden="true"></div>`,
 				`class="container"`, `class="header"`, `class="stats"`, `class="section-title"`,
 				`class="row command-row"`, `class="usage"`, `class="footer" id="ready"`,
 				`--glass-edge:rgba(226,232,255,.30)`,
+				`,none,`,
 				`<div class="title">Minecraft 桥接</div>`,
 				`<div class="subtitle">MCBRIDGE MENU · 状态查询与双向互通 · v1.0.0</div>`,
 				`#mcping &lt;地址&gt;`, `#mc状态`, `#mc帮助 / #mchelp`,
@@ -431,6 +433,64 @@ func TestHelpCardRendersGlassPoster(t *testing.T) {
 				t.Fatal("help card HTML leaks an external URL")
 			}
 		})
+	}
+}
+
+func TestHelpCardUsesInjectedBackdrop(t *testing.T) {
+	renderer := &fakeRenderer{outcome: sdk.RenderOutcome{Image: &sdk.RenderImage{Data: []byte("fake-png-help"), Width: 760, Height: 885, Format: "png"}}}
+	var gotRequest BackgroundImageRequest
+	var calls int
+	instance, _ := newRegisteredPlugin(t, Options{
+		Renderer: renderer,
+		BackgroundImageWithOrigin: func(_ context.Context, request BackgroundImageRequest) BackgroundImage {
+			calls++
+			gotRequest = request
+			return BackgroundImage{URI: "data:image/png;base64,QUJD", Original: []byte{1, 2, 3}, OriginalMIME: "image/png"}
+		},
+	})
+	sender := &captureSender{}
+	// newTestContext leaves Runtime zero, so the request maps to the Event
+	// SelfID / GroupID / UserID identifiers.
+	result, err := instance.handleHelp(context.Background(), newTestContext("#mc帮助", 100, 1, false, nil, nil, sender))
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("result=%v err=%v, want Stop nil", result, err)
+	}
+	if calls != 1 {
+		t.Fatalf("background provider calls = %d, want 1", calls)
+	}
+	if gotRequest.AccountID != 10000 || gotRequest.GroupID != 100 || gotRequest.UserID != 1 {
+		t.Fatalf("background request = %+v", gotRequest)
+	}
+	request := renderer.lastRequest()
+	options := request.Options
+	if options.CaptureSelector != "" {
+		t.Fatalf("help render must not capture a selector: %+v", options)
+	}
+	if want := newHelpCardData("").Height; options.Height != want || want <= 0 {
+		t.Fatalf("help height = %d, want dynamic %d", options.Height, want)
+	}
+	if !strings.Contains(request.HTML, `url("data:image/png;base64,QUJD")`) || !strings.Contains(request.HTML, "data:image/png;base64,QUJD") {
+		t.Fatal("help card HTML missing the injected backdrop URI")
+	}
+	if strings.Contains(request.HTML, ",none,") {
+		t.Fatal("injected backdrop should replace the none fallback")
+	}
+
+	// An empty provider image keeps the gradient-only none fallback.
+	emptyRenderer := &fakeRenderer{outcome: sdk.RenderOutcome{Image: &sdk.RenderImage{Data: []byte("fake-png-help"), Width: 760, Height: 885, Format: "png"}}}
+	emptyInstance, _ := newRegisteredPlugin(t, Options{
+		Renderer: emptyRenderer,
+		BackgroundImageWithOrigin: func(context.Context, BackgroundImageRequest) BackgroundImage {
+			return BackgroundImage{}
+		},
+	})
+	emptySender := &captureSender{}
+	if result, err := emptyInstance.handleHelp(context.Background(), newTestContext("#mchelp", 100, 1, false, nil, nil, emptySender)); err != nil || result != sdk.Stop {
+		t.Fatalf("empty backdrop result=%v err=%v", result, err)
+	}
+	emptyHTML := emptyRenderer.lastRequest().HTML
+	if !strings.Contains(emptyHTML, ",none,") || strings.Contains(emptyHTML, `url("data:image`) {
+		t.Fatal("empty backdrop URI should keep the gradient-only none fallback")
 	}
 }
 

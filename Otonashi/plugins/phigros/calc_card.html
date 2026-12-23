@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phigros RKS 计算</title>
+  <style>
+    {{.PosterCSS}}
+    body { min-height: 0; padding: 0; }
+    .poster-frame { position: relative; width: 760px; padding: 0; }
+    .backdrop {
+      inset: 0;
+      border-radius: 0;
+      background-position: center center;
+      background-image: linear-gradient(160deg, rgba(22, 28, 64, .18) 0%, rgba(16, 22, 54, .10) 55%, rgba(22, 28, 64, .22) 100%), {{.BackgroundCSS}}, linear-gradient(160deg, #242e64 0%, #2f3c7d 52%, #3b4b96 100%);
+    }
+    .container { min-height: 0; gap: 12px; border-radius: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+    .top-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .30);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+    }
+
+    .pill-platform {
+      background: rgba(14, 20, 48, .30);
+      color: #FFFFFF;
+    }
+
+    .result-panel {
+      padding: 16px 18px;
+      border-radius: 16px;
+      background: rgba(14, 20, 48, .24);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .result-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      color: #DCE5FF;
+    }
+
+    .result-main-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .result-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 40px;
+      font-weight: 750;
+      line-height: 1.15;
+      color: #FFFFFF;
+      letter-spacing: -0.025em;
+      font-variant-numeric: tabular-nums;
+      word-break: break-word;
+    }
+
+    .grade-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 56px;
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 999px;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #FFFFFF;
+      text-shadow: 0 1px 2px rgba(8, 12, 34, .48);
+    }
+
+    .grade-phi {
+      background: linear-gradient(135deg, #f0b93d 0%, #cc8818 100%);
+      box-shadow: 0 2px 10px rgba(204, 136, 24, 0.35);
+    }
+
+    .grade-v { background: #4778d9; }
+    .grade-s { background: #5f72e0; }
+    .grade-a { background: #3b9d73; }
+    .grade-b { background: #4e8ea8; }
+    .grade-c { background: #8c7aa9; }
+    .grade-f { background: #6b768e; }
+    .grade-over { background: #d45b6f; }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .meta-box {
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(14, 20, 48, .24);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .meta-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #DCE5FF;
+    }
+
+    .meta-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 18px;
+      font-weight: 700;
+      color: #FFFFFF;
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .note-bar {
+      padding: 8px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--glass-edge);
+      border-left: 3px solid rgba(226, 232, 255, .65);
+      background: rgba(14, 20, 48, .24);
+      font-size: 12px;
+      font-weight: 600;
+      color: #DCE5FF;
+      line-height: 1.45;
+      backdrop-filter: blur(2px) saturate(1.08);
+      -webkit-backdrop-filter: blur(2px) saturate(1.08);
+    }
+
+    .footer {
+      margin-top: 2px;
+      align-items: center;
+      padding: 10px 14px;
+      min-height: 42px;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .26);
+    }
+    .footer span { transform: none; }
+    .footer .index { color: #DCE5FF; }
+  </style>
+</head>
+<body>
+  <div class="poster-frame">
+    <div class="backdrop" aria-hidden="true"></div>
+    <div class="container">
+      <div class="top-badges">
+        <span class="pill-badge pill-platform">PHIGROS</span>
+        {{if .ModeBadge}}<span class="pill-badge">{{.ModeBadge}}</span>{{end}}
+      </div>
+
+      <section class="result-panel">
+        <span class="result-label">{{.ResultLabel}}</span>
+        <div class="result-main-row">
+          <div class="result-value">{{.ResultValue}}</div>
+          {{if .GradeBadge}}<span class="grade-badge grade-{{.GradeTone}}">{{.GradeBadge}}</span>{{end}}
+        </div>
+      </section>
+
+      <div class="meta-grid">
+        <div class="meta-box">
+          <span class="meta-label">定数 CONSTANT</span>
+          <span class="meta-value">{{.ConstantText}}</span>
+        </div>
+        <div class="meta-box">
+          <span class="meta-label">{{.ParamLabel}}</span>
+          <span class="meta-value">{{.ParamValue}}</span>
+        </div>
+      </div>
+
+      {{if .Note}}
+      <div class="note-bar">{{.Note}}</div>
+      {{end}}
+
+      <div class="footer" id="ready"><span>OTONASHI · 音无</span><span class="index">PHIGROS · CALC</span></div>
+    </div>
+  </div>
+</body>
+</html>

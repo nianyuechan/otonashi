@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phigros 猜曲绘</title>
+  <style>
+    {{.PosterCSS}}
+    body { min-height: 0; padding: 0; }
+    .poster-frame { position: relative; width: 760px; height: 428px; padding: 0; overflow: hidden; background: transparent; }
+    .full-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+    .backdrop {
+      position: absolute;
+      inset: 0;
+      border-radius: 0;
+      background-size: cover;
+      background-position: center center;
+      background-image: {{.BackgroundCSS}}, linear-gradient(160deg, #242e64 0%, #2f3c7d 52%, #3b4b96 100%);
+    }
+    .backdrop::after { content: none; }
+    .vignette {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 46%;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(10, 14, 34, 0) 0%, rgba(10, 14, 34, .55) 100%);
+    }
+    .pill-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #F6F7FF;
+      background: rgba(14, 20, 48, .48);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+    .pill-platform { color: #FFFFFF; }
+
+    /* ---- 出题模式：540 × 405 满铺无框 4:3（切片即整张画布，无模糊无遮罩）---- */
+    .prompt-mode .poster-frame { width: 540px; height: 405px; padding: 0; overflow: hidden; }
+    .prompt-top {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 14px;
+    }
+    .prompt-badges { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .ttl-pill { flex: 0 0 auto; }
+    .prompt-footer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 0;
+      padding: 10px 14px;
+      min-height: 0;
+      background: rgba(10, 14, 34, .62);
+      border: none;
+      border-top: 1px solid rgba(226, 232, 255, .16);
+      border-radius: 0;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      font-size: 11px;
+      line-height: 1.45;
+      letter-spacing: 0.04em;
+      color: #DCE5FF;
+    }
+    .prompt-footer .footer-cmds { color: #F6F7FF; font-weight: 600; word-break: break-word; }
+    .prompt-footer .footer-brand { flex: 0 0 auto; color: #DCE5FF; letter-spacing: 0.08em; }
+    .prompt-footer span { transform: none; }
+
+    /* ---- 揭晓模式：760 × 428 满铺无框 16:9（完整原图 + 底部柔和暗角）---- */
+    .reveal-mode .poster-frame { width: 760px; height: 428px; padding: 0; overflow: hidden; }
+    .reveal-mode .container {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      min-height: 0;
+      padding: 12px 14px;
+      background: none;
+      box-shadow: none;
+      border-radius: 0;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      justify-content: space-between;
+    }
+    .top-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .top-badges { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .reveal-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(14, 20, 48, .48);
+      border: 1px solid var(--glass-edge);
+      backdrop-filter: blur(4px) saturate(1.1);
+      -webkit-backdrop-filter: blur(4px) saturate(1.1);
+    }
+    .reveal-main { flex: 1; min-width: 0; }
+    .reveal-title { font-size: 20px; font-weight: 750; line-height: 1.22; color: #FFFFFF; letter-spacing: 0.01em; word-break: break-word; }
+    .reveal-sub { margin-top: 2px; font-size: 12px; line-height: 1.45; color: #DCE5FF; word-break: break-word; }
+    .reveal-side { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; text-align: right; }
+    .reveal-stats { font-size: 13px; font-weight: 700; color: #FFFFFF; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .reveal-side .footer {
+      margin: 0;
+      padding: 0;
+      min-height: 0;
+      align-items: center;
+      gap: 6px;
+      border: none;
+      border-radius: 0;
+      background: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      font-size: 10px;
+      line-height: 1.4;
+      color: #DCE5FF;
+      letter-spacing: 0.06em;
+    }
+    .reveal-side .footer span { transform: none; }
+    .reveal-side .footer .index { color: #BFCAF2; }
+  </style>
+</head>
+<body class="{{if .IsPrompt}}prompt-mode{{else}}reveal-mode{{end}}">
+  {{if .IsPrompt}}
+  <div class="poster-frame">
+    <img class="full-art" src="{{.ArtworkURI}}" alt="{{.Alt}}" />
+    <div class="prompt-top">
+      <div class="prompt-badges">
+        <span class="pill-badge pill-platform">PHIGROS</span>
+        <span class="pill-badge">{{.Badge}}</span>
+      </div>
+      <span class="pill-badge ttl-pill">{{.CornerPill}}</span>
+    </div>
+    <div class="footer prompt-footer" id="ready">
+      <span class="footer-cmds">{{.FooterLeft}}</span>
+      <span class="footer-brand">OTONASHI · 音无</span>
+    </div>
+  </div>
+  {{else}}
+  <div class="poster-frame">
+    <div class="backdrop" aria-hidden="true"></div>
+    {{if .HasArtwork}}<img class="full-art" src="{{.ArtworkURI}}" alt="{{.Alt}}" />{{end}}
+    <div class="vignette" aria-hidden="true"></div>
+    <div class="container">
+      <div class="top-bar">
+        <div class="top-badges">
+          <span class="pill-badge pill-platform">PHIGROS</span>
+          <span class="pill-badge">{{.Badge}}</span>
+        </div>
+      </div>
+      <section class="reveal-bar">
+        <div class="reveal-main">
+          <div class="reveal-title">{{.Headline}}</div>
+          <div class="reveal-sub">{{.Subline}}</div>
+        </div>
+        <div class="reveal-side">
+          {{if .Stats}}<div class="reveal-stats">{{.Stats}}</div>{{end}}
+          <div class="footer" id="ready"><span>OTONASHI · 音无</span><span class="index">PHIGROS · GUESS</span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  {{end}}
+</body>
+</html>

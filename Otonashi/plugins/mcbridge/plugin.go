@@ -38,13 +38,15 @@ var (
 )
 
 // Options allows tests to inject a custom dialer, ping function, RCON
-// executor, renderer, or WebSocket reconnect interval without changing
-// production defaults.
+// executor, renderer, help card backdrop or WebSocket reconnect interval
+// without changing production defaults.
 type Options struct {
 	Ping        func(ctx context.Context, address string, allowPrivate bool) (StatusResult, error)
 	ExecRCON    func(ctx context.Context, addr, password, command string) (string, error)
 	Renderer    sdk.Renderer
 	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	// BackgroundImageWithOrigin supplies the optional help card backdrop.
+	BackgroundImageWithOrigin func(context.Context, BackgroundImageRequest) BackgroundImage
 	// ReconnectInterval overrides the default 5s WebSocket reconnect delay.
 	ReconnectInterval time.Duration
 	// WSReconnectInterval is an alias for ReconnectInterval.
@@ -52,10 +54,11 @@ type Options struct {
 }
 
 type plugin struct {
-	ping     func(ctx context.Context, address string, allowPrivate bool) (StatusResult, error)
-	execRCON func(ctx context.Context, addr, password, command string) (string, error)
-	renderer sdk.Renderer
-	hub      *bridgeHub
+	ping              func(ctx context.Context, address string, allowPrivate bool) (StatusResult, error)
+	execRCON          func(ctx context.Context, addr, password, command string) (string, error)
+	renderer          sdk.Renderer
+	helpBackgroundFor func(context.Context, BackgroundImageRequest) BackgroundImage
+	hub               *bridgeHub
 }
 
 // New creates the production mcbridge plugin.
@@ -70,10 +73,11 @@ func NewWithOptions(options Options) sdk.Plugin {
 		reconnectInterval = options.WSReconnectInterval
 	}
 	instance := &plugin{
-		ping:     options.Ping,
-		execRCON: options.ExecRCON,
-		renderer: options.Renderer,
-		hub:      newBridgeHub(reconnectInterval),
+		ping:              options.Ping,
+		execRCON:          options.ExecRCON,
+		renderer:          options.Renderer,
+		helpBackgroundFor: options.BackgroundImageWithOrigin,
+		hub:               newBridgeHub(reconnectInterval),
 	}
 	if instance.ping == nil {
 		dial := options.DialContext

@@ -45,7 +45,7 @@ func CardDesignCSS(theme CardTheme) string {
 // frosted inner leaf, hairline border and four journal corner marks.
 const CardBaseCSS = `*{box-sizing:border-box;margin:0;padding:0}
 html,body{margin:0;padding:0}
-body{width:700px;min-height:100vh;font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);
+body{width:700px;min-height:100vh;font-family:"HarmonyOS Sans SC","MiSans","Sarasa UI SC","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:var(--ink);
 background-color:var(--page-bg);background-image:var(--page-decor);background-repeat:no-repeat;background-size:cover;color-scheme:var(--scheme)}
 .card{position:relative;width:700px;min-height:100vh;padding:14px;overflow:hidden}
 .paper{position:relative;min-height:calc(100vh - 28px);padding:22px;overflow:hidden;
@@ -138,7 +138,7 @@ func CoverScrimCSS() string {
 	return `:root{--scrim-ink:#282E4A;--scrim-muted:rgba(50,58,96,.66);--scrim-line:rgba(70,84,140,.08);--brand-title:#7680a6;--brand-sub:#919ab9;--brand-star-filter:none}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{margin:0;padding:0}
-body{width:700px;min-height:100vh;font-family:"PingFang SC","Microsoft YaHei",sans-serif;color:var(--scrim-ink);background:#F3F5FF}
+body{width:700px;min-height:100vh;font-family:"HarmonyOS Sans SC","MiSans","Sarasa UI SC","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:var(--scrim-ink);background:#F3F5FF}
 .scrim-card{position:relative;width:700px;min-height:100vh;padding:11px;background:#F3F5FF}
 .scrim-frame{position:relative;min-height:calc(100vh - 22px);overflow:hidden;border-radius:20px;
 border:1px solid rgba(255,255,255,.78);background:#F8FAFF;

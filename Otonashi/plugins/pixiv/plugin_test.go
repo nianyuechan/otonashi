@@ -505,10 +505,11 @@ func TestHelpCommand(t *testing.T) {
 	}
 	request := env.renderer.lastRequest()
 	options := request.Options
-	if options.Width != 760 || options.Height != 960 || options.DeviceScaleFactor != 2 ||
+	wantHeight := newHelpCardData("").Height
+	if options.Width != 760 || options.Height != wantHeight || wantHeight <= 0 || options.DeviceScaleFactor != 2 ||
 		options.WaitUntil != sdk.WaitDocumentStable || options.WaitSelector != "#ready" ||
-		options.CaptureSelector != "body" || !options.OmitBackground {
-		t.Fatalf("help render options = %+v", options)
+		options.CaptureSelector != "" || !options.OmitBackground {
+		t.Fatalf("help render options = %+v, want full-page height %d and no capture selector", options, wantHeight)
 	}
 	html := env.renderer.lastHTML()
 	for _, want := range []string{
@@ -516,8 +517,9 @@ func TestHelpCommand(t *testing.T) {
 		`class="container"`, `class="header"`, `class="stats"`, `class="section-title"`,
 		`class="row command-row"`, `class="usage"`, `class="footer" id="ready"`,
 		`--glass-edge:rgba(226,232,255,.30)`,
+		`,none,`,
 		`<div class="title">Pixiv 解析</div>`,
-		`<div class="subtitle">PIXIV MENU · 插画与漫画作品解析 · v1.0.0</div>`,
+		`<div class="subtitle">PIXIV MENU · 插画 / 小说 / 排行榜 · v1.0.0</div>`,
 		`#pixiv帮助 / #p站帮助`,
 		`#pid &lt;作品ID&gt; / #pixiv &lt;作品ID&gt;`,
 		`#pnid &lt;小说ID&gt; / #pixiv小说 &lt;小说ID&gt;`,
@@ -533,6 +535,89 @@ func TestHelpCommand(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Fatalf("help card HTML missing %q", want)
 		}
+	}
+}
+
+func TestHelpCardUsesInjectedBackdrop(t *testing.T) {
+	renderer := newFakeRenderer(t)
+	var gotRequest BackgroundImageRequest
+	var calls int
+	instance, ok := NewWithOptions(Options{
+		Renderer: renderer,
+		BackgroundImageWithOrigin: func(_ context.Context, request BackgroundImageRequest) BackgroundImage {
+			calls++
+			gotRequest = request
+			return BackgroundImage{URI: "data:image/png;base64,QUJD", Original: []byte{1, 2, 3}, OriginalMIME: "image/png"}
+		},
+	}).(*plugin)
+	if !ok {
+		t.Fatal("NewWithOptions did not return *plugin")
+	}
+	sender := &fakeSender{}
+	ctx := newTestContext(sender, nil, nil, "#pixiv帮助")
+	ctx.Runtime = sdk.RuntimeContext{AccountID: 5, GroupID: 6, UserID: 7, MessageType: "group"}
+	ctx.Event.UserID = 7
+	result, err := instance.handle(context.Background(), ctx)
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("result = %v err = %v", result, err)
+	}
+	if calls != 1 {
+		t.Fatalf("background provider calls = %d, want 1", calls)
+	}
+	if gotRequest.AccountID != 5 || gotRequest.GroupID != 6 || gotRequest.UserID != 7 {
+		t.Fatalf("background request = %+v", gotRequest)
+	}
+	request := renderer.lastRequest()
+	options := request.Options
+	if options.CaptureSelector != "" {
+		t.Fatalf("help render must not capture a selector: %+v", options)
+	}
+	if want := newHelpCardData("").Height; options.Height != want || want <= 0 {
+		t.Fatalf("help height = %d, want dynamic %d", options.Height, want)
+	}
+	html := request.HTML
+	if !strings.Contains(html, `url("data:image/png;base64,QUJD")`) || !strings.Contains(html, "data:image/png;base64,QUJD") {
+		t.Fatal("help card HTML missing the injected backdrop URI")
+	}
+	if strings.Contains(html, ",none,") {
+		t.Fatal("injected backdrop should replace the none fallback")
+	}
+
+	// Zero Runtime falls back to the Event SelfID / GroupID identifiers.
+	fallbackInstance, _ := NewWithOptions(Options{
+		Renderer: newFakeRenderer(t),
+		BackgroundImageWithOrigin: func(_ context.Context, request BackgroundImageRequest) BackgroundImage {
+			gotRequest = request
+			return BackgroundImage{URI: "data:image/png;base64,QUJD"}
+		},
+	}).(*plugin)
+	fallbackCtx := newTestContext(&fakeSender{}, nil, nil, "#pixiv帮助")
+	fallbackCtx.Runtime = sdk.RuntimeContext{}
+	fallbackCtx.Event.SelfID = 9
+	fallbackCtx.Event.GroupID = 10
+	fallbackCtx.Event.UserID = 11
+	if result, err := fallbackInstance.handle(context.Background(), fallbackCtx); err != nil || result != sdk.Stop {
+		t.Fatalf("fallback result = %v err = %v", result, err)
+	}
+	if gotRequest.AccountID != 9 || gotRequest.GroupID != 10 || gotRequest.UserID != 11 {
+		t.Fatalf("fallback request = %+v", gotRequest)
+	}
+
+	// An empty provider image keeps the gradient-only none fallback.
+	emptyRenderer := newFakeRenderer(t)
+	emptyInstance, _ := NewWithOptions(Options{
+		Renderer: emptyRenderer,
+		BackgroundImageWithOrigin: func(context.Context, BackgroundImageRequest) BackgroundImage {
+			return BackgroundImage{}
+		},
+	}).(*plugin)
+	emptySender := &fakeSender{}
+	if result, err := emptyInstance.handle(context.Background(), newTestContext(emptySender, nil, nil, "#pixiv帮助")); err != nil || result != sdk.Stop {
+		t.Fatalf("empty backdrop result = %v err = %v", result, err)
+	}
+	emptyHTML := emptyRenderer.lastHTML()
+	if !strings.Contains(emptyHTML, ",none,") || strings.Contains(emptyHTML, `url("data:image`) {
+		t.Fatal("empty backdrop URI should keep the gradient-only none fallback")
 	}
 }
 
@@ -1034,5 +1119,76 @@ func TestHandlerMapsUpstreamErrors(t *testing.T) {
 		if strings.Contains(text, "super-secret-cookie") || strings.Contains(text, "PHPSESSID") {
 			t.Fatalf("cookie leaked into reply: %q", text)
 		}
+	}
+}
+
+func TestResolveArtworkEmptyURLsHint(t *testing.T) {
+	emptyURLs := map[string]any{
+		"urls": map[string]any{
+			"original": "",
+			"regular":  "",
+			"small":    "",
+			"thumb":    "",
+			"mini":     "",
+		},
+	}
+
+	// Empty urls without cookie -> card first, then hint to configure Pixiv Cookie.
+	noCookieEnv := newPixivTestEnv(t, emptyURLs)
+	result, err, _ := noCookieEnv.run(t, "#pid 12345", nil)
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("no-cookie result = %v err = %v", result, err)
+	}
+	messages := noCookieEnv.sender.messages()
+	if len(messages) != 2 || len(messages[0].Message) != 1 || messages[0].Message[0].Type != "image" ||
+		len(messages[1].Message) != 1 || messages[1].Message[0].Type != "text" {
+		t.Fatalf("no-cookie message order = %+v, want [image, text]", messages)
+	}
+	texts := noCookieEnv.sender.texts()
+	if len(texts) != 1 || texts[0] != "Pixiv 未返回该作品的图片链接（敏感或登录可见作品需要在控制面配置 Pixiv Cookie 后才可获取原图）。" ||
+		!strings.Contains(texts[0], "配置 Pixiv Cookie") {
+		t.Fatalf("no-cookie reply = %v", texts)
+	}
+	if noCookieEnv.renderer.callCount() != 1 || noCookieEnv.sender.imageCount() != 1 {
+		t.Fatalf("no-cookie render=%d images=%d, want 1/1", noCookieEnv.renderer.callCount(), noCookieEnv.sender.imageCount())
+	}
+
+	// Empty urls with cookie set -> card first, then invalid-cookie hint without echoing cookie.
+	const secretCookie = "PHPSESSID=super-secret-cookie"
+	cookieEnv := newPixivTestEnv(t, emptyURLs)
+	result, err, _ = cookieEnv.run(t, "#pid 12345", staticConfig{"cookie": json.RawMessage(`"` + secretCookie + `"`)})
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("cookie result = %v err = %v", result, err)
+	}
+	messages = cookieEnv.sender.messages()
+	if len(messages) != 2 || len(messages[0].Message) != 1 || messages[0].Message[0].Type != "image" ||
+		len(messages[1].Message) != 1 || messages[1].Message[0].Type != "text" {
+		t.Fatalf("cookie message order = %+v, want [image, text]", messages)
+	}
+	texts = cookieEnv.sender.texts()
+	if len(texts) != 1 || texts[0] != "Pixiv 未返回该作品的图片链接（Cookie 可能已失效或该作品受访问限制）。" ||
+		!strings.Contains(texts[0], "Cookie 可能已失效") {
+		t.Fatalf("cookie reply = %v", texts)
+	}
+	for _, text := range texts {
+		if strings.Contains(text, secretCookie) || strings.Contains(text, "super-secret-cookie") || strings.Contains(text, "PHPSESSID") {
+			t.Fatalf("cookie leaked into reply: %q", text)
+		}
+	}
+	if cookieEnv.renderer.callCount() != 1 || cookieEnv.sender.imageCount() != 1 {
+		t.Fatalf("cookie render=%d images=%d, want 1/1", cookieEnv.renderer.callCount(), cookieEnv.sender.imageCount())
+	}
+
+	// Empty urls with send_images=false -> card only, no hint appended.
+	disabledEnv := newPixivTestEnv(t, emptyURLs)
+	result, err, _ = disabledEnv.run(t, "#pid 12345", staticConfig{"send_images": json.RawMessage("false")})
+	if err != nil || result != sdk.Stop {
+		t.Fatalf("send_images=false result = %v err = %v", result, err)
+	}
+	if got := disabledEnv.sender.messages(); len(got) != 1 || disabledEnv.sender.imageCount() != 1 || len(disabledEnv.sender.texts()) != 0 {
+		t.Fatalf("send_images=false messages=%+v images=%d texts=%v, want card only", got, disabledEnv.sender.imageCount(), disabledEnv.sender.texts())
+	}
+	if disabledEnv.renderer.callCount() != 1 {
+		t.Fatalf("send_images=false render=%d, want 1", disabledEnv.renderer.callCount())
 	}
 }

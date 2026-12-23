@@ -5,7 +5,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-brightgreen)
 ![Pure Go](https://img.shields.io/badge/Pure%20Go-no%20Node.js%20%2F%20Chromium-4B5563)
 
-Otonashi（音无）是一个面向 **OneBot v11** 的纯 Go 原生 QQ 机器人框架与开箱即用发行版。它将原 TRSS-Yunzai / logier / deer / xianxin / yenai / rconsole 等生态中的高频能力以净室方式重写为 **47 个内置纯 Go 插件**，彻底脱离 Node.js 与原版 JS 宿主独立运行。
+Otonashi（音无）是一个面向 **OneBot v11** 的纯 Go 原生 QQ 机器人框架与开箱即用发行版。它将原 TRSS-Yunzai / logier / deer / xianxin / yenai / rconsole 等生态中的高频能力以净室方式重写为 **50 个内置纯 Go 插件**，彻底脱离 Node.js 与原版 JS 宿主独立运行。
 
 主程序负责协议接入、事件分发、插件生命周期、分层配置、Web 控制面与存储，复杂卡片渲染交由独立的 `go-render` 进程处理；不随仓库捆绑 Node.js 或 Chromium，直接复用本机已安装的 Edge / Chrome / Chromium。
 
@@ -13,7 +13,8 @@ Otonashi（音无）是一个面向 **OneBot v11** 的纯 Go 原生 QQ 机器人
 
 - **纯 Go 单二进制，开箱即用**：主程序与 SQLite 引擎（`modernc.org/sqlite`）均为纯 Go 实现，支持零 DLL 静态分发；Windows 提供开箱即用便携包，双击即可通过浏览器向导完成配置。
 - **渲染物理隔离，失败自动降级**：`go-render` 为独立进程，仅通过 HTTP 与主程序通信；浏览器自动探测本机 Edge / Chrome，渲染失败或超时不阻塞消息链路，自动回退为纯文本回复。
-- **47 个内置插件与分层热生效**：覆盖签到运势、游戏游艺、二游活动日历、平台与音乐卡片解析、米游社社区与百科、网页检查、水群统计、群聊词云与周报、椰奶助手与定时日报；每个插件均声明 `ConfigSchema`，支持在 Web 控制面按全局 / 账号 / 群分层开关并热生效。
+- **50 个内置插件与分层热生效**：覆盖签到运势、游戏游艺、二游活动日历、平台与音乐卡片解析、米游社社区与百科、网页检查、水群统计、群聊词云与周报、椰奶助手与定时日报、Minecraft 互通、Pixiv 解析与 Phigros 音游工具；每个插件均声明 `ConfigSchema`，支持在 Web 控制面按全局 / 账号 / 群分层开关并热生效。
+- **晶透玻璃卡片与统一现代字体栈**：卡片统一由共享 `pluginkit` 玻璃样式驱动（强模糊无重影底图、原画优先画框、纯内联零外链）；全站字体栈优先 HarmonyOS Sans SC / MiSans / Sarasa UI SC，等宽命令字体优先 JetBrains Mono / Cascadia Mono，缺失时逐级回退系统字体。
 - **正/反向 WebSocket 与多账号隔离**：兼容 NapCat、Lagrange、SnowLuma 等 OneBot v11 协议端，支持正反向 WS 共存及多账号按 `self_id` 独立路由。
 - **工程级并发与安全边界**：分区保序分发、队列满快速丢弃计数、handler 超时与停机排空；出站请求统一公网 IP 校验、域名白名单与重定向约束；SQLite 默认 WAL + 定时清理，可选 Redis 后端。
 
@@ -24,7 +25,7 @@ OneBot v11 协议端（NapCat / Lagrange / SnowLuma）
         │  正向 WS / 反向 WS
         ▼
 ┌─────────────────────────────────────────┐
-│ Otonashi（纯 Go 主程序 · 47 个内置插件）  │
+│ Otonashi（纯 Go 主程序 · 50 个内置插件）  │
 │ 接入 → 分发 → 插件 → 存储 → Web 控制面   │
 └──────────────────┬──────────────────────┘
                    │ POST /v1/render（HTTP）
@@ -38,7 +39,7 @@ OneBot v11 协议端（NapCat / Lagrange / SnowLuma）
 ## 目录结构
 
 ```text
-Otonashi/                 主程序：协议、分发、47 个内置插件、存储、Web 控制面与渲染客户端
+Otonashi/                 主程序：协议、分发、50 个内置插件、存储、Web 控制面与渲染客户端
 go-render/                独立渲染服务：Chromium 页面池、网页检查池、健康探针与指标
 bench/                    基准测试、压测与 SQLite 诊断工具
 docs/                     设计文档与架构决策记录（docs/adr/）
@@ -200,16 +201,16 @@ control:
 - **一次性直达登录**：主人私聊机器人发送 `#音无登录` 即可获取一次性登录链接，前端自动兑换 HMAC 会话。
 - **安全约束**：`control.listen` 强制仅允许回环地址，`control.token` 必填（支持 `OTONASHI_CONTROL_TOKEN` 覆盖），未鉴权的 `/api/*` 一律返回 `401`。
 
-## 内置插件（47 个）
+## 内置插件（50 个）
 
-默认装配共运行 **47 个**纯 Go 插件（不含仅在 `debug.enabled: true` 时加载的 `builtin.debug`），分为三类：
+默认装配共运行 **50 个**纯 Go 插件（不含仅在 `debug.enabled: true` 时加载的 `builtin.debug`），分为三类：
 
 - **基础与互动插件（16 个）**：`builtin.system`、`logier.*`（13 个）、`deer.core`、`speech`。
-- **领域与社区插件（12 个）**：`memes.core`、`miao.profile`、`rconsole`、`xianxin`、`genshinhistory`、`webpage` / `webpage.github` / `webpage.auto`、`stats`、`yenai.assistant` / `yenai.state` / `yenai.nsfw`。
-- **扩展与游艺插件（19 个）**：`gomoku`、`texttools`、`textplay`、`reminder`、`idiom`、`minigames`、`rhythmsign`、`anime`、`notecard`、`daily`、`musiccard`、`gamecalendar`、`wordcloud`、`zzzpanel`、`bakery`、`party`、`p520`、`whoatme`、`gachasim`。
+- **领域与社区插件（14 个）**：`memes.core`、`miao.profile`、`rconsole`、`xianxin`、`genshinhistory`、`webpage` / `webpage.github` / `webpage.auto`、`stats`、`yenai.assistant` / `yenai.state` / `yenai.nsfw`、`mcbridge`、`pixiv`。
+- **扩展与游艺插件（20 个）**：`gomoku`、`texttools`、`textplay`、`reminder`、`idiom`、`minigames`、`rhythmsign`、`anime`、`notecard`、`daily`、`musiccard`、`gamecalendar`、`wordcloud`、`zzzpanel`、`bakery`、`party`、`p520`、`whoatme`、`gachasim`、`phigros`。
 
 <details>
-<summary>展开查看全部 47 个内置插件明细</summary>
+<summary>展开查看全部 50 个内置插件明细</summary>
 
 ### 基础与互动插件（16 个 + 可选 `builtin.debug`）
 
@@ -232,7 +233,7 @@ control:
 | `speech` | 群聊发言次数/字数日周月年与总榜、个人跨群报告、群/全局统计与分级成就 |
 | `builtin.debug` | 仅 `debug.enabled: true` 时加载：`#note`、`#render`、`#session` 调试能力 |
 
-### 领域与社区插件（12 个）
+### 领域与社区插件（14 个）
 
 | 插件 | 功能 |
 | --- | --- |
@@ -244,8 +245,10 @@ control:
 | `webpage` / `webpage.github` / `webpage.auto` | 网页检查三切片：`#网页截图`、`#解析网页`、`#http状态`；GitHub 裸链预览；普通裸链自动解析（默认关闭，已默认忽略腾讯频道与音乐域名并带空白截图拦截；浏览器路径需 `go-render -allow-webpage`） |
 | `stats` | 指令触发统计只读展示：`#指令排行`、`#全局指令统计`、`#指令统计 <关键词>` |
 | `yenai.assistant` / `yenai.state` / `yenai.nsfw` | 椰奶插件组：事件通知、助手发送、申请登记、成员查询、引用撤回与 `#椰奶帮助`；`#椰奶状态` 状态卡；默认关闭的 NSFW 子组（白名单 + 显式开启双门禁） |
+| `mcbridge` | Minecraft 服务器互通：`#mcping <地址>` 查询 Java 版服务器状态（纯 Go SLP）、`#mc状态` 实时状态与连接概览、`#mcst` / `#mcsa` 发送 Title / Actionbar、`/mc <命令>` 执行 RCON，并支持 QQ 群与游戏聊天双向同步（`#mc帮助` 晶透帮助卡） |
+| `pixiv` | Pixiv 插画 / 漫画 / 小说解析与晶透卡片：`#pid <作品ID>`、`#pnid <小说ID>`、`#pns <系列ID>`、`#pixiv日榜` / `#p站周榜` / `#p站月榜`，pixiv.net 作品与小说链接自动解析（多页图片与小说分段发送，R-18 默认拦截） |
 
-### 扩展与游艺插件（19 个）
+### 扩展与游艺插件（20 个）
 
 仅依赖 `pkg/plugin/sdk`、`pkg/plugin/pluginkit` 与标准库；默认启用，控制面可按账号/群即时开关，关闭后指令静默且帮助目录同步隐藏。
 
@@ -270,6 +273,7 @@ control:
 | `p520` | 年度 520 限定卡池（每年 5 月 20 日开放）：`520卡池`、`咱俩试试？` |
 | `whoatme` | 群聊艾特记录（保留最近 7 天）：`谁艾特我` / `谁@我` / `whoatme`、`清空艾特记录` |
 | `gachasim` | 离线三池抽卡模拟器（含定轨命定值与 760px 玻璃卡）：`#单抽`、`#十连`、`#定轨`、`#抽卡保底` / `#我的抽卡`、`#领取纠缠之缘` |
+| `phigros` | Phigros 音游工具（阶段 1–3，v1.2.0）：`#phi帮助` 晶透帮助卡、`#phi算分` / `#phi反推` RKS 计算、`#phi曲` 原画优先查曲卡、`#phi定数`、`#phi随机` 原画优先抽曲卡、`#phi绑定` / `#phi解绑` / `#phi更新` TapTap 云存档、`#phi b30` 晶透 B30 查分卡、`#phi单曲` 个人成绩卡、`#phi猜曲绘` 与 `#phi开字母` 小游戏（中文指令免空格、包裹符号清洗、5 分钟 TTL 自动续期） |
 
 </details>
 
@@ -321,10 +325,22 @@ control:
 | `gachasim` | `#单抽[武器池\|常驻\|2]`、`#十连[武器池\|常驻\|2]`、`#定轨[1\|2\|取消]`、`#抽卡保底`、`#领取纠缠之缘` |
 | `textplay` | `#抽象 <文本>`、`#还抽 <文本>`、`#化学 <文本>`、`#转拼 <文本>`、`#抽象帮助` |
 | `idiom` | `#猜成语`、`#表情猜成语`、`#成语答案`、`#跳过成语`、`#结束猜成语`、`#成语排行榜` |
+| `mcbridge` | `#mcping <地址>`、`#mc状态`、`#mc帮助`、`#mcst <主标题>`、`#mcsa <文本>`、`/mc <命令>`（RCON）；双向聊天互通按配置启用 |
+| `pixiv` | `#pid <作品ID>` / `#pixiv <作品ID>`、`#pnid <小说ID>`、`#pns <系列ID>`、`#pixiv日榜` / `#p站周榜` / `#p站月榜`、Pixiv 作品与小说链接自动解析 |
+| `phigros` | `#phi帮助`、`#phi算分 <定数> <ACC>`、`#phi反推 <定数> <目标RKS>`、`#phi曲 <关键词>`、`#phi定数 <定数或范围>`、`#phi随机 [定数或范围] [EZ\|HD\|IN\|AT]`、`#phi绑定 <sessionToken>` / `#phi解绑` / `#phi更新`、`#phi b30`、`#phi单曲 <曲名/别名/ID>`、`#phi猜曲绘` / `#phi开字母`、`#phi提示` / `#phi猜 <曲名>` / `#phi放弃` |
 
 </details>
 
 戳一戳回应（`logier.poke`）与入群/退群通知（`logier.welcome` / `logier.exit`）由 OneBot 通知事件自动触发。
+
+## 更新日志
+
+### v0.6.0
+
+- **新增 `phigros` 音游工具插件（阶段 1–3，插件版本 1.2.0）**：晶透帮助卡、RKS 算分 / 反推、原画优先的查曲与随机抽曲卡（强模糊无重影底图）、定数表与随机抽曲；TapTap 云存档绑定（`#phi绑定` / `#phi解绑` / `#phi更新`），纯 Go 标准库二进制存档解码（兼容 v3.x 版本字节与 `.0` 曲目键、五档 Data 单位格式化）、Phi 3 + Best 27 总 RKS 计算与历史对比；低清缩略图优先的 760px 晶透 B30 查分卡；单曲个人成绩卡（EZ/HD/IN/AT）；满铺无框猜曲绘（540×405 / 760×428）与开字母小游戏（中文指令免空格、包裹符号清洗、5 分钟 TTL 互动自动续期）。
+- **全站卡片字体栈升级（`pkg/plugin/pluginkit`）**：玻璃海报与媒体卡片统一优先使用 HarmonyOS Sans SC / MiSans / Sarasa UI SC / PingFang SC / Noto Sans CJK SC 主字体栈，等宽命令字体优先 JetBrains Mono / Cascadia Mono / Sarasa Mono SC，逐级回退系统字体；仓库不分发任何字体文件。
+- **`pixiv` 与 `mcbridge` 修复**：`pixiv` 与 `mcbridge` 帮助卡接入共享晶透背景与标准海报几何；`pixiv` 补齐未配置代理时继承环境代理、不再向图片域名转发 Cookie、作品缺图时给出明确提示。
+- 内置插件总数更新为 50 个，并同步补齐 `mcbridge` / `pixiv` / `phigros` 的文档与指令速查条目。
 
 ## 开发与验证
 

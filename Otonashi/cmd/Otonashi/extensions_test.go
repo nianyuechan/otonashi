@@ -11,7 +11,7 @@ func TestExtensionPluginsContract(t *testing.T) {
 		"gomoku": true, "texttools": true, "reminder": true, "idiom": true,
 		"minigames": true, "rhythmsign": true, "anime": true, "notecard": true, "bakery": true, "party": true, "p520": true, "whoatme": true,
 		"gachasim": true, "textplay": true, "daily": true, "musiccard": true, "gamecalendar": true, "wordcloud": true, "zzzpanel": true,
-		"mcbridge": true, "pixiv": true,
+		"mcbridge": true, "pixiv": true, "phigros": true,
 	}
 	plugins := extensionPlugins()
 	if len(plugins) != len(want) {
@@ -41,11 +41,18 @@ func TestExtensionPluginsContract(t *testing.T) {
 			// post-extension gachasim slot (52).
 			bandMax = 51
 		}
+		if descriptor.ID == "phigros" {
+			// phigros intentionally uses slot 53, right after gachasim (52).
+			bandMax = 53
+		}
 		if descriptor.Priority < 40 || descriptor.Priority > bandMax {
 			t.Fatalf("%s priority = %d, want 40..%d", descriptor.ID, descriptor.Priority, bandMax)
 		}
 		if descriptor.ID == "mcbridge" && descriptor.Priority != 50 {
 			t.Fatalf("mcbridge priority = %d, want 50", descriptor.Priority)
+		}
+		if descriptor.ID == "phigros" && descriptor.Priority != 53 {
+			t.Fatalf("phigros priority = %d, want 53", descriptor.Priority)
 		}
 		if descriptor.ID == "pixiv" {
 			if descriptor.Priority != 51 {
